@@ -21,6 +21,7 @@ use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Auth\SessionGuard;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Queue\Events\JobExceptionOccurred;
@@ -374,14 +375,21 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         ];
 
         foreach ($events as $event) {
-            $this->app->make('events')->listen($event, function () {
-                if ($this->app->resolved('tenant')) {
-                    $this->app->make('tenant')->forget();
-                    $this->app->make('tenant')->flushSessionState();
+            $this->app->make('events')->listen($event, function (?object $event = null) {
+                // Octane handles each request with a clone of the booted
+                // application (the sandbox), which may be the first to resolve
+                // the tenant manager: reset the sandbox, not the booted app.
+                $app = isset($event->sandbox) && $event->sandbox instanceof Container
+                    ? $event->sandbox
+                    : Container::getInstance();
+
+                if ($app->resolved('tenant')) {
+                    $app->make('tenant')->forget();
+                    $app->make('tenant')->flushSessionState();
                 }
 
-                if ($this->app->resolved('url')) {
-                    $this->app->make('url')->defaults([$this->tenantParameter() => null]);
+                if ($app->resolved('url')) {
+                    $app->make('url')->defaults([$this->tenantParameter() => null]);
                 }
             });
         }
