@@ -9,8 +9,11 @@ use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\DatabaseStore;
+use Illuminate\Cache\FailoverStore;
 use Illuminate\Cache\FileStore;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Cache\NullStore;
+use Illuminate\Cache\SessionStore;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -32,11 +35,6 @@ class TenantManager
      * @var array<string, mixed>
      */
     protected array $snapshot = [];
-
-    /**
-     * Original directory of a file cache store, while it is tenant-scoped.
-     */
-    protected ?string $cacheDirectory = null;
 
     public function identify(string $tenant): void
     {
@@ -98,16 +96,9 @@ class TenantManager
             }
         }
 
-        if (config('cache.default') === 'database') {
-            Config::set('cache.stores.database.connection', $connection);
-            $this->pointDatabaseCacheAtConfiguredConnection();
-        }
-
         $this->pinDatabaseQueuesToCentral();
 
-        if (config('easy-multitenancy.cache.prefix_enabled', true)) {
-            $this->setCachePrefix($tenant);
-        }
+        $this->scopeCacheStores($tenant, $connection);
 
         if (config('easy-multitenancy.session.suffix_enabled', true)) {
             $this->setSessionSuffix($tenant);
@@ -143,8 +134,7 @@ class TenantManager
             'session.path' => config('session.path'),
             'session.driver' => config('session.driver'),
             'session.connection' => config('session.connection'),
-            'cache.stores.database.connection' => config('cache.stores.database.connection'),
-            'cache.stores.database.lock_connection' => config('cache.stores.database.lock_connection'),
+            'cache.stores' => config('cache.stores'),
         ];
     }
 
@@ -177,48 +167,100 @@ class TenantManager
     }
 
     /**
-     * Point the database cache store at the configured connection, in place:
-     * the cache repository and the rate limiter are resolved once and kept by
-     * long-running processes (queue workers, Octane), so replacing the store
-     * would leave them on the first context's database, shared by every
-     * tenant (cache values, rate limits, unique job locks).
+     * Scope every cache store to the tenant: the configuration, for stores
+     * resolved from now on, and the stores already resolved, in place. Those
+     * are kept by long-running processes (queue workers, Octane) and by the
+     * services holding them (the cache repository, the rate limiter), so
+     * replacing them would leave these on the previous context.
+     *
+     * Database stores use the tenant database; with cache.prefix_enabled the
+     * keys of every store get the tenant prefix, file stores a tenant folder
+     * and in-memory stores start empty.
      */
-    protected function pointDatabaseCacheAtConfiguredConnection(): void
+    protected function scopeCacheStores(string $tenant, string $connection): void
     {
-        $store = Cache::getStore();
+        $isolate = (bool) config('easy-multitenancy.cache.prefix_enabled', true);
 
-        if (! $store instanceof DatabaseStore) {
+        if ($isolate) {
+            Config::set('cache.prefix', $this->snapshot['cache.prefix'].$tenant.'_');
+        }
+
+        foreach ((array) $this->snapshot['cache.stores'] as $name => $store) {
+            if (! is_array($store)) {
+                continue;
+            }
+
+            if (($store['driver'] ?? null) === 'database') {
+                $store['connection'] = $connection;
+                $store['lock_connection'] = $connection;
+            }
+
+            if ($isolate) {
+                if (isset($store['prefix'])) {
+                    $store['prefix'] .= $tenant.'_';
+                }
+
+                if (($store['driver'] ?? null) === 'file' && isset($store['path'])) {
+                    $store['path'] = rtrim((string) $store['path'], '/').'/'.$tenant;
+
+                    if (isset($store['lock_path'])) {
+                        $store['lock_path'] = rtrim((string) $store['lock_path'], '/').'/'.$tenant;
+                    }
+                }
+            }
+
+            Config::set("cache.stores.{$name}", $store);
+        }
+
+        $this->realignResolvedCacheStores($isolate ? $tenant : null);
+    }
+
+    /**
+     * Apply the current cache configuration to the stores already resolved.
+     */
+    protected function realignResolvedCacheStores(?string $tenant): void
+    {
+        if (! app()->resolved('cache')) {
             return;
         }
 
-        $connection = config('cache.stores.database.connection');
+        $manager = app('cache');
+        $repositories = (fn () => $this->stores)->call($manager);
 
-        $store->setConnection(DB::connection($connection));
-        $store->setLockConnection(DB::connection(config('cache.stores.database.lock_connection') ?? $connection));
-    }
+        foreach ($repositories as $name => $repository) {
+            // Memoized values were read in the previous context.
+            app()->forgetInstance("cache.__memoized:{$name}");
 
-    protected function setCachePrefix(string $tenant): void
-    {
-        $base = $this->snapshot['cache.prefix'] ?? config('cache.prefix');
-        $prefix = $base.$tenant.'_';
+            if (! $repository instanceof Repository) {
+                continue;
+            }
 
-        Config::set('cache.prefix', $prefix);
+            $config = (array) config("cache.stores.{$name}");
+            $store = $repository->getStore();
 
-        $store = Cache::getStore();
-
-        if ($store instanceof FileStore) {
-            $this->cacheDirectory ??= $store->getDirectory();
-            $store->setDirectory($this->cacheDirectory.'/'.$tenant);
-        } elseif ($store instanceof ArrayStore) {
-            // In-memory and keyless: start every tenant context from a fresh store.
-            Cache::forgetDriver(config('cache.default'));
-        } elseif (method_exists($store, 'setPrefix')) {
-            $store->setPrefix($prefix);
-        } else {
-            Log::warning('Cache store does not support setPrefix, tenant cache isolation may not work', [
-                'store' => get_class($store),
-                'tenant' => $tenant,
-            ]);
+            if ($store instanceof FileStore) {
+                if (isset($config['path'])) {
+                    $store->setDirectory($config['path']);
+                    $store->setLockDirectory($config['lock_path'] ?? null);
+                }
+            } elseif ($store instanceof ArrayStore) {
+                // Keyless: every context starts from an empty store.
+                (function () {
+                    $this->storage = [];
+                    $this->locks = [];
+                })->call($store);
+            } elseif ($store instanceof DatabaseStore) {
+                $store->setConnection(DB::connection($config['connection'] ?? null));
+                $store->setLockConnection(DB::connection($config['lock_connection'] ?? $config['connection'] ?? null));
+                $store->setPrefix($config['prefix'] ?? config('cache.prefix'));
+            } elseif (method_exists($store, 'setPrefix')) {
+                $store->setPrefix($config['prefix'] ?? config('cache.prefix'));
+            } elseif ($tenant !== null && ! $store instanceof NullStore && ! $store instanceof FailoverStore && ! $store instanceof SessionStore) {
+                Log::warning('Cache store does not support setPrefix, tenant cache isolation may not work', [
+                    'store' => get_class($store),
+                    'tenant' => $tenant,
+                ]);
+            }
         }
     }
 
@@ -765,20 +807,8 @@ class TenantManager
 
             $this->resetCookieJarDefaults();
 
-            // Reset the active cache store back to its pristine namespace.
-            $store = Cache::getStore();
-            if ($store instanceof FileStore && $this->cacheDirectory !== null) {
-                $store->setDirectory($this->cacheDirectory);
-                $this->cacheDirectory = null;
-            } elseif ($store instanceof ArrayStore) {
-                Cache::forgetDriver(config('cache.default'));
-            } elseif (method_exists($store, 'setPrefix')) {
-                $store->setPrefix((string) ($this->snapshot['cache.prefix'] ?? ''));
-            }
-
-            if (config('cache.default') === 'database') {
-                $this->pointDatabaseCacheAtConfiguredConnection();
-            }
+            // The configuration is back to the central one: so are the stores.
+            $this->realignResolvedCacheStores(null);
 
             foreach (array_keys($this->snapshot) as $key) {
                 if (str_starts_with($key, 'filesystems.disks.')) {

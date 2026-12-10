@@ -5,6 +5,7 @@ use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /*
@@ -70,16 +71,23 @@ it('isolates tenants in the rate limiter', function () {
     expect($limiter->attempts('send-report'))->toBe(0);
 });
 
-it('isolates tenants in cache locks, such as those of unique jobs', function () {
+it('isolates tenants in cache locks, such as those of unique jobs', function (bool $prefixed) {
+    // Without key prefixes only the database keeps the tenants apart.
+    config()->set('easy-multitenancy.cache.prefix_enabled', $prefixed);
     $cache = app(Repository::class);
 
     Tenant::identify('acme');
-    expect($cache->lock('report', 60)->get())->toBeTrue();
+    expect($cache->lock('report', 60)->get())->toBeTrue()
+        ->and(DB::table('cache_locks')->count())->toBe(1);
     Tenant::forget();
 
     Tenant::identify('globex');
-    expect($cache->lock('report', 60)->get())->toBeTrue();
-});
+    expect($cache->lock('report', 60)->get())->toBeTrue()
+        ->and(DB::table('cache_locks')->count())->toBe(1);
+    Tenant::forget();
+
+    expect(DB::connection('testing')->table('cache_locks')->count())->toBe(0);
+})->with(['prefixed keys' => true, 'unprefixed keys' => false]);
 
 it('keeps the tenant cache in the tenant database', function () {
     Tenant::identify('acme');
