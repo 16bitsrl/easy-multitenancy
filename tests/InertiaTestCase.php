@@ -56,7 +56,21 @@ class InertiaTestCase extends TestCase
 
         $router->middleware(['web', HandleInertiaRequests::class])->get('settings/profile', fn () => Inertia::render('Profile', ['name' => 'Ada']));
 
+        // Props with URLs of the tenant, and text that looks like the
+        // placeholder of the tenant.
+        $router->middleware(['web', HandleInertiaRequests::class])->get('settings/links', fn () => Inertia::render('Links', [
+            'here' => route('links', [], false),
+            'hereAbsolute' => route('links'),
+            'text' => 'literal __em_tenant__ and /__em_tenant__/x in a prop',
+        ]))->name('links');
+
         Tenant::centralRoutes(function (Router $router) {
+            $router->middleware(['web', HandleInertiaRequests::class])->get('central-links', fn () => Inertia::render('Links', [
+                'here' => '/central-links',
+                'hereAbsolute' => url('/central-links'),
+                'text' => 'literal __em_tenant__ and /__em_tenant__/x in a prop',
+            ]));
+
             $router->middleware(['web', HandleInertiaRequests::class])->get('welcome', fn () => Inertia::render('Welcome'));
             $router->middleware(['web', HandleInertiaRequests::class])->get('pricing', fn () => Inertia::render('Pricing'));
         });
@@ -82,6 +96,11 @@ class InertiaTestCase extends TestCase
                     .'<a href="/__em_tenant__/login">Login</a>'
                     .'<a href="/pricing">Pricing</a>'
                     .'<a href="'.$profile.'" data-active="'.($profile === $page['url'] ? 'yes' : 'no').'">Profile</a>'
+                    .(isset($page['props']['here'])
+                        ? '<p data-here="'.($page['props']['here'] === $page['url'] ? 'active' : 'inactive').'"'
+                            .' data-here-absolute="'.($page['props']['hereAbsolute'] === 'http://localhost'.$page['url'] ? 'active' : 'inactive').'">'
+                            .$page['props']['text'].'</p>'
+                        : '')
                     .'</div>',
             ]);
         }]);
