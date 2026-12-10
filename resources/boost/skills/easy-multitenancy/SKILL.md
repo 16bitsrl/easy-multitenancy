@@ -152,8 +152,8 @@ abstract class TestCase extends BaseTestCase
 ```
 
 - `actingAsTenant('acme')` creates the tenant if needed (migrated, seeded with
-  `seeders.on_create`), makes it current for the test body and sets the URL default, so `route()`
-  includes `/acme`. Tenant databases live in a temporary folder and are removed after each test.
+  `seeders.on_create`) and makes it current for the test body, so `route()` includes `/acme`.
+  Tenant databases live in a temporary folder and are removed after each test.
 - Each request made by the test runs in the tenant of its URL (central URLs run without a tenant);
   the tenant the test acts as is current again afterwards.
 - `createTenant('globex')` adds more tenants; assert isolation by writing in one and reading from another.
@@ -161,3 +161,5 @@ abstract class TestCase extends BaseTestCase
   (central, each tenant) keeps its own session from one request to the next.
 - `Storage::fake('public')` stays a fake inside tenants, with a folder per tenant: assert on
   `Storage::disk('public')` while acting as the tenant that stored the file.
+- With the `array` cache store each context keeps its cache across requests: throttles,
+  `RateLimiter::increment()` in the test and `Cache::put()` before a request work as without tenants.

@@ -25,9 +25,9 @@ missing tenant should check `Tenant::current()` instead. A tenant passed positio
 domain and routes whose tenant is not the first segment still throw.
 
 The picker accepts 20 tenant names per minute from one client (each answer tells whether a tenant
-exists); change it with `central.picker_attempts` (`TENANT_PICKER_ATTEMPTS`). If you published the
-`central-home` view, add the hidden field that carries the page, inside the form (the check flags a
-view without it):
+exists); change it with `central.picker_attempts` (`TENANT_PICKER_ATTEMPTS`), `0` to turn the limit
+off. If you published the `central-home` view, add the hidden field that carries the page, inside the
+form (the check flags a view without it):
 
 ```blade
 @if(! empty($to))
@@ -59,12 +59,35 @@ central context: values written there before the upgrade are not seen from tenan
 the default store. Database stores keep their values and locks in the tenant database even when
 `cache.stores.*.connection` or `lock_connection` name another connection.
 
+File stores now keep each tenant under `tenants/` (`storage/framework/cache/data/tenants/acme`
+instead of `.../data/acme`): the tenants' file caches start empty once. The old folders are left
+behind; `php artisan cache:clear` (central) removes them.
+
+The throttle middleware on Redis (`$middleware->throttleWithRedis()`) now counts per tenant: its
+counters start again once.
+
 ### Transactions
 
 A global job run synchronously inside a tenant's `DB::transaction()` keeps the transaction (it was
 rolled back). Switching to another tenant inside a transaction throws a `LogicException` and leaves
 the current tenant active. A transaction left open at the end of a request or job is still rolled
 back.
+
+### URL defaults
+
+The package no longer keeps the tenant of a request in the URL default of the `tenant` parameter.
+`route()` fills the tenant as before, also after the tenant middleware has left the tenant (Livewire's
+update URL), but `URL::getDefaultParameters()['tenant']` no longer gives the tenant inside a tenant
+request: read it with `Tenant::current()`. A URL default the app sets itself for `tenant` belongs to
+the app: on routes with their own `{tenant}` parameter it fills that parameter, and it is no longer
+replaced or cleared at the end of each request or on Octane events. `tenant:upgrade-check` lists code
+reading the URL defaults.
+
+### Work after the response
+
+Callbacks of `defer()`, jobs dispatched with `dispatchAfterResponse()` and the `terminate()` of
+middleware now run in the tenant of the request (they ran in the central context, on the central
+database). The tenant's events (`TenantIdentified`) are not dispatched again for them.
 
 ### Tests
 
@@ -74,10 +97,18 @@ trait to them, or set `testing.tenants_only_with_trait` to `false`.
 
 With the trait, each context (central, each tenant) keeps its own session across the requests of a
 test, as a browser does: a central request no longer sees the session of the previous tenant
-request.
+request. `withSession()` writes to the session of the tenant the test acts as.
 
-A disk faked with `Storage::fake()` stays a fake in tenants, with a folder per tenant: what a tenant
-request stores is in the fake, not in the app's storage.
+With the `array` cache store (the default of `phpunit.xml`), the test and its requests share the
+cache of each context, as without tenants: `RateLimiter::increment()` in the test, a `throttle`
+reached over several requests and `Cache::put()` before a request work as before.
+
+A disk faked with `Storage::fake()` stays a fake in tenants, with a folder per tenant next to the
+fake's own: what a tenant request stores is in the fake, not in the app's storage, and the context
+where the disk was faked sees only its own files.
+
+`actingAsTenant()` no longer sets the `tenant` URL default (see above); `route()` includes the tenant
+the test acts as, as before.
 
 ### Routes with their own `tenant` parameter
 

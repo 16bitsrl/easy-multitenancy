@@ -376,7 +376,7 @@ A central page can still link tenant pages: `route('login')` there points at the
 (`/?to=%2Flogin`), which sends the user to `/{tenant}/login` once they choose a tenant. Forms,
 endpoints and signed URLs cannot go through the picker and still need the tenant
 (`route('logout', ['tenant' => 'acme'])` or `route('logout', 'acme')`). The picker accepts 20 tenant
-names per minute from one client (`central.picker_attempts`).
+names per minute from one client (`central.picker_attempts`, `0` for no limit).
 
 ### Recently Visited Tenants
 
@@ -562,15 +562,18 @@ php artisan vendor:publish --tag="easy-multitenancy-translations"
 
 ### Octane, Livewire and Redis
 
-The tenant context, the session, the logged-in user and the tenant URL default are reset between
-requests, so the package works under Octane. Livewire update requests go through the tenant URL
-(`/{tenant}/livewire-…/update`) and run in the tenant; the tenant middleware is one of Livewire's
-persistent middleware, so a page of another tenant is never updated there. With Redis as cache or
-session store, keys are prefixed per tenant.
+The tenant context, the session, the logged-in user and the tenant of the URL generator are reset
+between requests, tasks and ticks, so the package works under Octane. Livewire update requests go
+through the tenant URL (`/{tenant}/livewire-…/update`) and run in the tenant; the tenant middleware
+is one of Livewire's persistent middleware, so a page of another tenant is never updated there. With Redis as cache or
+session store, keys are prefixed per tenant, and so are the counters of `throttleWithRedis()`.
+`Redis::throttle()` and `Redis::funnel()` use the keys the app gives them: add the tenant
+(`Tenant::current()`) to keys that must be per tenant.
 
 Streamed responses (`response()->streamDownload()`, `stream()`, `eventStream()`,
 `Storage::download()`) write their body in the tenant of the request, although it is sent after the
-request has left the tenant.
+request has left the tenant. So does the work left for after the response: `defer()`, jobs
+dispatched with `dispatchAfterResponse()`, the `terminate()` of middleware.
 
 The package works with Filament panels, also with Filament's own tenancy (teams inside each tenant),
 and with `php artisan optimize`.
@@ -619,6 +622,9 @@ it('lists the invoices of the tenant', function () {
   (`assertSessionHasErrors()`) see the session of the request.
 - A disk faked with `Storage::fake()` stays a fake in every tenant, with a folder per tenant: what a
   tenant request stores is where `Storage::disk(...)->assertExists()` looks inside that tenant.
+- With the `array` cache store, each context keeps its cache across the requests of the test:
+  throttles and rate limiters count as without tenants, also when the test hits them itself.
+- It works with `Event::fake()`.
 
 ## Testing
 
