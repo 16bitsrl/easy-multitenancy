@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Once;
 use Illuminate\Support\Str;
 use WeakMap;
 use Closure;
@@ -106,8 +107,14 @@ class TenantManager
         $this->ensureNoTransactionOfAnotherTenant($tenant, $database);
 
         try {
+            $previous = $this->currentTenant;
+
             $this->currentTenant = $tenant;
             $this->currentDatabase = $database;
+
+            if ($previous !== $tenant) {
+                $this->leaveContextState();
+            }
 
             $this->switchDatabase($tenant, $database);
 
@@ -194,6 +201,16 @@ class TenantManager
         } finally {
             $this->announce = true;
         }
+    }
+
+    /**
+     * Drop what the app memoized in the context being left: values of once()
+     * computed there would be served to the next tenant by a process serving
+     * many (queue workers, Octane, tenant:run).
+     */
+    protected function leaveContextState(): void
+    {
+        Once::flush();
     }
 
     /**
@@ -1051,6 +1068,10 @@ class TenantManager
      */
     public function forget(bool $keepOpenTransaction = false): void
     {
+        if ($this->currentTenant !== null) {
+            $this->leaveContextState();
+        }
+
         if (! empty($this->snapshot)) {
             $connection = config('easy-multitenancy.database.connection', 'tenant');
 
