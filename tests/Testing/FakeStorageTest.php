@@ -2,6 +2,7 @@
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\ParallelTesting;
 use Illuminate\Support\Facades\Storage;
 
 /*
@@ -47,5 +48,84 @@ it('keeps the files of each tenant apart in a faked disk', function () {
 
     Tenant::forget();
     Storage::disk('local')->assertMissing('report.txt');
+    expect(is_dir($this->tenantTestPath.'/real'))->toBeFalse();
+});
+
+it('shows the context the disk was faked in only its own files', function () {
+    $this->actingAsTenant('acme');
+    Storage::fake('local');
+    $this->createTenant('globex');
+
+    $this->get('/globex/files/x.txt')->assertOk();
+    Tenant::identify('globex');
+    Storage::disk('local')->put('g.txt', 'globex');
+    Tenant::forget();
+    Storage::disk('local')->put('central.txt', 'central');
+    Tenant::identify('acme');
+
+    Storage::disk('local')->assertDirectoryEmpty('/');
+    expect(Storage::disk('local')->allFiles())->toBe([]);
+});
+
+it('shows the central context only its own files when the disk was faked there', function () {
+    Storage::fake('public');
+
+    $this->actingAsTenant('acme');
+    Storage::disk('public')->put('invoice.pdf', 'acme');
+    Tenant::forget();
+
+    expect(Storage::disk('public')->allFiles())->toBe([]);
+});
+
+it('starts each fake of a context empty when the disk is faked again', function () {
+    Storage::fake('local');
+    $this->actingAsTenant('acme');
+    Storage::disk('local')->put('old.txt', 'old');
+    Tenant::forget();
+
+    Storage::fake('local');
+    Tenant::identify('acme');
+
+    Storage::disk('local')->assertMissing('old.txt');
+});
+
+it('builds temporary URLs in every context of a faked disk', function () {
+    Storage::fake('local');
+    $this->actingAsTenant('acme');
+
+    expect(Storage::disk('local')->temporaryUrl('a.txt', now()->addMinute()))->toContain('a.txt?expiration=')
+        ->and(Storage::disk('local')->temporaryUploadUrl('a.txt', now()->addMinute())['url'])->toContain('a.txt?expiration=');
+});
+
+it('keeps a disk faked again in the middle of a test', function () {
+    $this->actingAsTenant('acme');
+    Storage::fake('local');
+    Storage::disk('local')->put('first.txt', 'first');
+
+    Storage::fake('local');
+    Storage::disk('local')->put('second.txt', 'second');
+
+    $this->get('/acme/files/second.txt')->assertOk()->assertSee('second');
+    $this->get('/acme/files/first.txt')->assertOk()->assertSee('missing');
+});
+
+it('follows a disk faked again in another context than the first time', function () {
+    Storage::fake('local');
+
+    $this->actingAsTenant('acme');
+    Storage::fake('local');
+    Storage::disk('local')->put('report.txt', 'acme');
+
+    $this->get('/acme/files/report.txt')->assertOk()->assertSee('acme');
+    Storage::disk('local')->assertExists('report.txt');
+});
+
+it('keeps a disk faked in a parallel test process in the requests of its tenant', function () {
+    ParallelTesting::resolveTokenUsing(fn () => '7');
+    $this->actingAsTenant('acme');
+    Storage::fake('local');
+    Storage::disk('local')->put('import.csv', 'rows');
+
+    $this->get('/acme/files/import.csv')->assertOk()->assertSee('rows');
     expect(is_dir($this->tenantTestPath.'/real'))->toBeFalse();
 });

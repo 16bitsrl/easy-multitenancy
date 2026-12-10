@@ -17,14 +17,15 @@ use Illuminate\Cache\NullStore;
 use Illuminate\Cache\SessionStore;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\Filesystem as Files;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use WeakMap;
+use Closure;
 
 class TenantManager
 {
@@ -611,15 +612,36 @@ class TenantManager
                 'config' => $resolved->getConfig(),
                 'fakes' => [$this->diskContext => $resolved],
             ];
+
+            // Storage::fake() starts empty, persistentFake() keeps its files;
+            // only the former builds temporary URLs.
+            if ((fn () => $this->temporaryUrlCallback)->call($resolved) !== null) {
+                (new Files())->deleteDirectory($this->fakeContextsRoot($record['root']));
+            }
         }
 
         if (! isset($record['fakes'][$context])) {
+            // Next to the fake, not inside it: the context it was made in
+            // must not see the files of the others.
             $segment = $context === '' ? 'central' : $this->storageSegment($context);
 
-            $fake = Storage::createLocalDriver(array_merge($record['config'], ['root' => $record['root'].'/'.$segment]));
+            $fake = Storage::createLocalDriver(array_merge($record['config'], [
+                'root' => $this->fakeContextsRoot($record['root']).'/'.$segment,
+            ]));
+
+            $origin = $record['fakes'][$record['origin']];
+            [$urls, $uploadUrls] = $origin instanceof FilesystemAdapter
+                ? (fn () => [$this->temporaryUrlCallback, $this->temporaryUploadUrlCallback])->call($origin)
+                : [null, null];
 
             if ($fake instanceof FilesystemAdapter) {
-                $fake->buildTemporaryUrlsUsing(fn ($path, $expiration) => URL::to($path.'?expiration='.$expiration->getTimestamp()));
+                if ($urls instanceof Closure) {
+                    $fake->buildTemporaryUrlsUsing($urls);
+                }
+
+                if ($uploadUrls instanceof Closure) {
+                    $fake->buildTemporaryUploadUrlsUsing($uploadUrls);
+                }
             }
 
             $record['fakes'][$context] = $fake;
@@ -629,6 +651,14 @@ class TenantManager
         $manager->set($disk, $record['fakes'][$context]);
 
         return true;
+    }
+
+    /**
+     * The folder of the fakes of the other contexts of a faked disk.
+     */
+    protected function fakeContextsRoot(string $root): string
+    {
+        return $root.'__contexts';
     }
 
     /**
