@@ -76,7 +76,7 @@ class TestCase extends Orchestra
                 return 'stored';
             });
             $router->get('session/get', fn () => 'who='.(session('who') ?? 'null'));
-            $router->post('session/post', fn () => 'posted:'.Tenant::current());
+            $router->post('session/post', fn () => 'posted:'.Tenant::current())->name('session.post');
 
             $router->post('remember-login', function () {
                 Auth::login(User::query()->firstOrFail(), true);

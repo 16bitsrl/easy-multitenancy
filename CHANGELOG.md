@@ -4,8 +4,7 @@
 
 ### Changed
 - The route named `home` is no longer excluded from tenant prefixing by default. Laravel's starter kits name their `/` welcome page `home` and link it to `login`, `register` and `dashboard`: it answered 500 outside a tenant, and `/{tenant}` (where logout redirects) answered 404. Now the app's `/` is each tenant's root page (`/acme`) and `/` shows the package's tenant picker. A published config that still lists `home` keeps the old behaviour; `tenant:upgrade-check` flags it.
-
-- Generating the URL of a tenant route outside any tenant (a central page linking `route('login')`, a job without tenant) no longer throws: it links the tenant picker at `/` with the page to continue to (`/?to=%2Flogin`), and the picker sends the user to `/{tenant}/login` once the tenant is chosen. Signed URLs still require the tenant. A published `central-home` view needs the new hidden `to` field to continue to the page. Applies only while the package's tenant picker serves `/`.
+- Generating the URL of a tenant page (a GET route) outside any tenant (a central page linking `route('login')`, a job without tenant) no longer throws: it links the tenant picker at `/` with the page to continue to (`/?to=%2Flogin`), and the picker sends the user to `/{tenant}/login` once the tenant is chosen. Other routes (forms, endpoints) and signed URLs still require the tenant. A published `central-home` view needs the new hidden `to` field to continue to the page. Applies only while the package's tenant picker serves `/`.
 
 ### Added
 - An app's existing tests keep passing after installing the package. While PHPUnit or Pest runs, only tests using `InteractsWithTenants` get tenant routes; the other tests see the app as before (routes without the tenant segment, default database). `testing.tenants_only_with_trait` (default `true`) turns this off.

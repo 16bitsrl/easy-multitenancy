@@ -41,3 +41,9 @@ it('ignores a destination that is not a path of the site', function (string $to)
 
     $this->post('/', ['tenant' => 'acme', 'to' => $to])->assertRedirect('/acme');
 })->with(['//evil.example/x', 'https://evil.example', 'dashboard', '/\\evil.example']);
+
+it('still requires the tenant for routes that are not pages', function () {
+    // A form or an endpoint (such as Livewire's update route) cannot go
+    // through the tenant picker.
+    route('session.post');
+})->throws(UrlGenerationException::class);

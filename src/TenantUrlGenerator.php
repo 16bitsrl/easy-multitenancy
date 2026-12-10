@@ -80,9 +80,9 @@ class TenantUrlGenerator extends UrlGenerator
         // Outside tenants a tenant page cannot be linked directly (a central
         // page such as a welcome page or a well-known URL linking "login"):
         // link the tenant picker, which continues to the page once a tenant
-        // is chosen. Signed URLs still need the tenant: their signature
-        // covers the final URL.
-        if (! $tenant && $routeIsTenantScoped && ! $excluded
+        // is chosen. Only pages: forms and endpoints still need the tenant,
+        // and so do signed URLs, whose signature covers the final URL.
+        if (! $tenant && $routeIsTenantScoped && ! $excluded && in_array('GET', $route->methods(), true)
             && ! isset($parameters[$parameter]) && ! isset($parameters['signature'])
             && ($picker = $this->routes->getByAction(CentralHomeController::class.'@show'))) {
             $path = parent::toRoute($route, array_merge([$parameter => self::PICKER_PLACEHOLDER], $parameters), false);
