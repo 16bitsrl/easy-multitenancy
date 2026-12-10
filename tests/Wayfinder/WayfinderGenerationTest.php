@@ -44,6 +44,11 @@ it('generates tenant routes without the tenant segment, as in the app without te
     expect($passkeys)
         ->toContain("url: '/user/passkeys/{passkey}'")
         ->toContain("typeof args === 'string' || typeof args === 'number'");
+
+    // The field of a model binding stays: show({ slug }) reads post.slug.
+    expect(File::get($this->generatedPath.'/routes/posts/index.ts'))
+        ->toContain("url: '/posts/{post}'")
+        ->toContain('slug');
 });
 
 it('links the tenant of the page in the browser', function () {

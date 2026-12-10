@@ -2,7 +2,9 @@
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Facades\Schema;
 
 /*
  * Each tenant must get its own session: the session is started with the
@@ -76,6 +78,28 @@ it('resolves route model bindings against the tenant database', function () {
 
     $this->get('/acme/bound-posts/1')->assertOk()->assertSee('title:hello from acme');
     $this->get('/contoso/bound-posts/1')->assertNotFound();
+});
+
+it('keeps the field of a route model binding of a tenant route', function () {
+    Tenant::identify('acme');
+    Post::create(['title' => 'first']);
+    Post::create(['title' => 'second']);
+    Tenant::forget();
+
+    $this->get('/acme/posts-by-title/second')->assertOk()->assertSee('id:2');
+    $this->get('/acme/posts-by-title/2')->assertNotFound();
+});
+
+it('keeps the field of a route model binding of a central route', function () {
+    Schema::connection('testing')->create('posts', function (Blueprint $table) {
+        $table->id();
+        $table->string('title');
+    });
+    Post::create(['title' => 'first']);
+    Post::create(['title' => 'second']);
+
+    $this->get('/central-posts/second')->assertOk()->assertSee('central-id:2');
+    $this->get('/central-posts/2')->assertNotFound();
 });
 
 it('does not echo the requested tenant name in the not found response', function () {

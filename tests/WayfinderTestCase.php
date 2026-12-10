@@ -58,6 +58,7 @@ class WayfinderTestCase extends TestCase
             $router->get('user/passkeys/options', [PasskeyController::class, 'options'])->name('passkey.registration-options');
             $router->delete('user/passkeys/{passkey}', [PasskeyController::class, 'destroy'])->name('passkey.destroy');
             $router->get('.well-known/passkey-endpoints', fn () => [])->name('well-known.passkeys');
+            $router->get('posts/{post:slug}', fn () => 'post')->name('posts.show');
             $router->get('up', fn () => 'up')->name('health');
             $router->get('page', fn () => response(static::PAGE))->name('page');
             $router->get('data', fn () => ['page' => 'data'])->name('data');

@@ -97,6 +97,7 @@ class TestCase extends Orchestra
             $router->get('posts/{post}', fn (string $post) => 'post:'.$post);
             $router->get('legacy/{item}', fn ($tenant, $item) => 'legacy:'.$item)->name('legacy');
             $router->get('bound-posts/{post}', fn (Post $post) => 'title:'.$post->title);
+            $router->get('posts-by-title/{post:title}', fn (Post $post) => 'id:'.$post->id)->name('posts.by-title');
 
             $router->get('links', fn () => [
                 'dashboard' => route('dashboard', [], false),
@@ -150,6 +151,7 @@ class TestCase extends Orchestra
         Tenant::centralRoutes(function (Router $router) {
             $router->middleware('web')->get('pricing', fn () => 'pricing:'.(Tenant::current() ?? 'none'))->name('pricing');
             $router->middleware('web')->get('recent', fn () => Tenant::getRecentTenants())->name('recent');
+            $router->middleware('web')->get('central-posts/{post:title}', fn (Post $post) => 'central-id:'.$post->id)->name('central.posts.by-title');
             $router->middleware('web')->get('central-session', fn () => 'session:'.session()->getName().' who='.(session('who') ?? 'null'));
         });
     }

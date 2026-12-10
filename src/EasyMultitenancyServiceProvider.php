@@ -19,6 +19,7 @@ use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
+use Bit16\EasyMultitenancy\Routing\RouteUri;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
@@ -601,7 +602,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         }
 
         $cleanUri = $uri === '__central-route__' ? '/' : substr($uri, strlen('__central-route__/'));
-        $route->setUri($cleanUri === '' ? '/' : $cleanUri);
+        RouteUri::set($route, $cleanUri === '' ? '/' : $cleanUri);
 
         $action = $route->getAction();
         $action['central'] = true;
@@ -627,7 +628,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         // prefix() also records the segment in the action's "prefix", which
         // the route cache relies on to rebuild the URI of grouped routes.
-        $route->prefix('{'.$parameter.'}');
+        RouteUri::prefix($route, '{'.$parameter.'}');
 
         // Parameter names, when read before, describe the URI without the
         // tenant segment.

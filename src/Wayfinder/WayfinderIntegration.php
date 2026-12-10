@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy\Wayfinder;
 
 use Bit16\EasyMultitenancy\Exceptions\WayfinderPatchException;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Routing\RouteUri;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Illuminate\Filesystem\Filesystem;
 use Illuminate\Routing\Route;
@@ -122,7 +123,7 @@ class WayfinderIntegration
         $uri = ltrim($route->uri(), '/');
         $uri = $uri === $placeholder ? '/' : substr($uri, strlen($placeholder) + 1);
 
-        $route->setUri($uri);
+        RouteUri::set($route, $uri);
 
         // The route cache rebuilds the URI of grouped routes from the prefix.
         $action = $route->getAction();
