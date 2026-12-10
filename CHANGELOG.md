@@ -17,6 +17,7 @@
 - `tenant:create` and `tenant:rename` reject names taken by any route left unprefixed (such as Flux's `flux/flux.js` or Livewire's `livewire-<hash>/livewire.js`) or by a file or folder of `public/` (`build`, `storage`), not only by central routes.
 - `/.well-known/*` URLs (such as the starter kits' `/.well-known/passkey-endpoints`) stay at the root of the site instead of moving under each tenant, where clients never look for them.
 - The worker output shows the real duration of a job failed by strict mode (it showed the time since 1970, such as "61yrs 10mos ... FAIL"). The failure now happens after the worker's own "before job" listener: `QueueTenantInjector::beginJob()` only records a missing tenant, and `failJobWithoutTenant()` fails the job. Code calling `beginJob()` directly should call both.
+- Database cache store (Laravel's default): a cache repository or rate limiter resolved before a tenant (queue workers, Octane, injected `Illuminate\Contracts\Cache\Repository`) kept using the first context's database, so cache values, rate limits and unique job locks were shared by every tenant. The store now follows the current tenant in place.
 - Testing trait: session assertions (`assertSessionHas`, `assertSessionHasErrors`) after a tenant request now see the session that request wrote.
 
 ## v1.1.0 - 2026-10-19

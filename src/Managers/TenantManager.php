@@ -8,6 +8,7 @@ use Bit16\EasyMultitenancy\Events\TenantNotFound;
 use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\DatabaseStore;
 use Illuminate\Cache\FileStore;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -89,7 +90,7 @@ class TenantManager
 
         if (config('cache.default') === 'database') {
             Config::set('cache.stores.database.connection', $connection);
-            Cache::forgetDriver('database');
+            $this->pointDatabaseCacheAtConfiguredConnection();
         }
 
         $this->pinDatabaseQueuesToCentral();
@@ -133,6 +134,7 @@ class TenantManager
             'session.driver' => config('session.driver'),
             'session.connection' => config('session.connection'),
             'cache.stores.database.connection' => config('cache.stores.database.connection'),
+            'cache.stores.database.lock_connection' => config('cache.stores.database.lock_connection'),
         ];
     }
 
@@ -162,6 +164,27 @@ class TenantManager
             'driver' => 'sqlite',
             'database' => $database,
         ]));
+    }
+
+    /**
+     * Point the database cache store at the configured connection, in place:
+     * the cache repository and the rate limiter are resolved once and kept by
+     * long-running processes (queue workers, Octane), so replacing the store
+     * would leave them on the first context's database, shared by every
+     * tenant (cache values, rate limits, unique job locks).
+     */
+    protected function pointDatabaseCacheAtConfiguredConnection(): void
+    {
+        $store = Cache::getStore();
+
+        if (! $store instanceof DatabaseStore) {
+            return;
+        }
+
+        $connection = config('cache.stores.database.connection');
+
+        $store->setConnection(DB::connection($connection));
+        $store->setLockConnection(DB::connection(config('cache.stores.database.lock_connection') ?? $connection));
     }
 
     protected function setCachePrefix(string $tenant): void
@@ -704,7 +727,10 @@ class TenantManager
             } elseif (method_exists($store, 'setPrefix')) {
                 $store->setPrefix((string) ($this->snapshot['cache.prefix'] ?? ''));
             }
-            Cache::forgetDriver('database');
+
+            if (config('cache.default') === 'database') {
+                $this->pointDatabaseCacheAtConfiguredConnection();
+            }
 
             foreach (array_keys($this->snapshot) as $key) {
                 if (str_starts_with($key, 'filesystems.disks.')) {
