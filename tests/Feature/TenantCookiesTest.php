@@ -3,7 +3,6 @@
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Auth\User;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie as CookieFacade;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
