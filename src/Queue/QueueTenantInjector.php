@@ -153,8 +153,10 @@ class QueueTenantInjector
             ? ($payload['tenant_id'] ?? null)
             : null;
 
+        // The tenant is left only for the job: a sync job comes back to it,
+        // into the transaction it may have been dispatched from.
         if (empty($tenantId)) {
-            $this->leaveTenant();
+            $this->leaveTenant(keepOpenTransaction: true);
 
             return;
         }
@@ -165,7 +167,7 @@ class QueueTenantInjector
                 'job' => $payload['displayName'] ?? 'unknown',
             ]);
 
-            $this->leaveTenant();
+            $this->leaveTenant(keepOpenTransaction: true);
 
             if (config('easy-multitenancy.queue.strict_mode', true)) {
                 $this->missingTenants[spl_object_id($job)] = $tenantId;
@@ -239,7 +241,7 @@ class QueueTenantInjector
         }
     }
 
-    protected function leaveTenant(): void
+    protected function leaveTenant(bool $keepOpenTransaction = false): void
     {
         if (! Tenant::current()) {
             return;
@@ -251,6 +253,6 @@ class QueueTenantInjector
             ]);
         }
 
-        Tenant::forget();
+        Tenant::forget($keepOpenTransaction);
     }
 }

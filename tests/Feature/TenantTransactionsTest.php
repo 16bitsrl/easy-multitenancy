@@ -52,3 +52,31 @@ it('refuses to switch to another tenant inside a transaction, staying in the ten
     Tenant::identify('globex');
     expect(Post::count())->toBe(0);
 });
+
+it('rolls back a transaction a request left open, so later requests of every tenant persist', function () {
+    $this->createTenant('acme');
+    $this->createTenant('globex');
+
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/open-transaction', function () {
+        DB::beginTransaction();
+        Post::create(['title' => 'never committed']);
+
+        abort(500, 'failed before commit');
+    });
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/write', function () {
+        Post::create(['title' => 'by '.Tenant::current()]);
+
+        return 'level:'.DB::transactionLevel();
+    });
+
+    // Requests served one after the other by the same process (Octane).
+    $this->get('/acme/open-transaction')->assertStatus(500);
+    $this->get('/globex/write')->assertOk()->assertSee('level:0');
+    $this->get('/acme/write')->assertOk()->assertSee('level:0');
+
+    foreach (['acme', 'globex'] as $tenant) {
+        $pdo = new PDO('sqlite:'.Tenant::getDatabasePath($tenant));
+
+        expect($pdo->query('select title from posts')->fetchAll(PDO::FETCH_COLUMN))->toBe(['by '.$tenant]);
+    }
+});

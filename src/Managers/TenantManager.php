@@ -738,7 +738,17 @@ class TenantManager
         return trim(config('easy-multitenancy.storage.path', 'tenants'), '/').'/'.$tenant;
     }
 
-    public function forget(): void
+    /**
+     * Leave the tenant and put the central context back.
+     *
+     * The tenant connection is closed, rolling back any transaction left open:
+     * this is where a request, a job or an Octane task ends, and a long-running
+     * process must not carry a forgotten transaction (and its lock on the
+     * database) into the next one. Leaving the tenant only for a while, to come
+     * back to it (e.g. around a job run synchronously inside DB::transaction()),
+     * pass $keepOpenTransaction to keep the transaction and its connection.
+     */
+    public function forget(bool $keepOpenTransaction = false): void
     {
         if (! empty($this->snapshot)) {
             $connection = config('easy-multitenancy.database.connection', 'tenant');
@@ -749,10 +759,7 @@ class TenantManager
 
             DB::setDefaultConnection($this->snapshot['database.default']);
 
-            // Closing the connection would roll back an open transaction
-            // without a word (e.g. a global job dispatched synchronously inside
-            // DB::transaction()): keep it, the tenant comes back to it.
-            if (! $this->inTransaction($connection)) {
+            if (! ($keepOpenTransaction && $this->inTransaction($connection))) {
                 DB::purge($connection);
             }
 

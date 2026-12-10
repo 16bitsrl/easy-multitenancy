@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\Facade;
  * @method static string backup(string $tenant)
  * @method static void delete(string $tenant, bool $withFiles = false)
  * @method static void rename(string $from, string $to)
- * @method static void forget()
+ * @method static void forget(bool $keepOpenTransaction = false)
+ * @method static string baseCookiePath()
  * @method static void flushSessionState()
  *
  * @see \Bit16\EasyMultitenancy\Managers\TenantManager

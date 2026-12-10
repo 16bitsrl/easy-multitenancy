@@ -2,6 +2,7 @@
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\FailingTenantJob;
+use Bit16\EasyMultitenancy\Tests\Fixtures\LeavesTransactionOpenJob;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordGlobalJob;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
@@ -132,4 +133,34 @@ it('keeps the request tenant after running sync jobs', function () {
 
     expect(RecordTenantJob::$seen)->toBe(['acme'])
         ->and(RecordGlobalJob::$seen)->toBe([null]);
+});
+
+it('rolls back a transaction a job left open, so later jobs of every tenant run and persist', function () {
+    $this->createTenant('globex');
+
+    Tenant::identify('acme');
+    LeavesTransactionOpenJob::dispatch();
+    Tenant::forget();
+    Tenant::identify('globex');
+    RecordTenantJob::dispatch();
+    Tenant::forget();
+    Tenant::identify('acme');
+    RecordTenantJob::dispatch();
+    Tenant::forget();
+
+    work();
+
+    expect(RecordTenantJob::$seen)->toBe(['globex', 'acme']);
+
+    // Read through new connections: what was committed to the files.
+    foreach (['acme', 'globex'] as $tenant) {
+        $pdo = new PDO('sqlite:'.Tenant::getDatabasePath($tenant));
+        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $pdo->exec('PRAGMA busy_timeout = 100');
+
+        expect($pdo->query('select title from posts')->fetchAll(PDO::FETCH_COLUMN))->toBe(['from-job']);
+
+        // Nothing keeps the database locked once the jobs are done.
+        expect($pdo->exec("insert into posts (title) values ('another process')"))->toBe(1);
+    }
 });
