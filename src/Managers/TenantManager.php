@@ -48,6 +48,9 @@ class TenantManager
             throw new TenantNotFoundException($tenant);
         }
 
+        // Refused before anything changes: the current tenant stays active.
+        $this->ensureNoTransactionOfAnotherTenant($tenant, $database);
+
         try {
             $this->currentTenant = $tenant;
             $this->currentDatabase = $database;
@@ -65,20 +68,20 @@ class TenantManager
 
     public function switchDatabase(string $tenant, string $database): void
     {
+        $this->ensureNoTransactionOfAnotherTenant($tenant, $database);
+
         $this->captureSnapshot();
 
         $connection = config('easy-multitenancy.database.connection', 'tenant');
 
         $this->configureConnection($connection, $database);
 
+        // A connection kept open with its transaction belongs to this tenant
+        // (e.g. back from a job run synchronously outside it): reuse it.
         if (! $this->inTransaction($connection)) {
             DB::purge($connection);
             DB::reconnect($connection);
-        } elseif (DB::connection($connection)->getDatabaseName() !== $database) {
-            throw new \LogicException("Cannot switch to tenant '{$tenant}' inside a database transaction of another tenant.");
         }
-        // Otherwise this tenant's connection was kept open with its transaction
-        // (e.g. back from a job run synchronously outside the tenant): reuse it.
 
         DB::setDefaultConnection($connection);
 
@@ -395,6 +398,21 @@ class TenantManager
 
             Config::set($key, $config);
             Storage::forgetDisk($disk);
+        }
+    }
+
+    /**
+     * Switching database inside a transaction would leave it behind: what
+     * follows would be written to the other tenant, outside the transaction.
+     *
+     * @throws \LogicException
+     */
+    protected function ensureNoTransactionOfAnotherTenant(string $tenant, string $database): void
+    {
+        $connection = config('easy-multitenancy.database.connection', 'tenant');
+
+        if ($this->inTransaction($connection) && DB::connection($connection)->getDatabaseName() !== $database) {
+            throw new \LogicException("Cannot switch to tenant '{$tenant}' inside a database transaction of another tenant.");
         }
     }
 

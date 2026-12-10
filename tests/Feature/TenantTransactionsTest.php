@@ -29,7 +29,7 @@ it('keeps a tenant transaction open across a synchronous global job', function (
         ->and(Post::pluck('title')->all())->toBe(['before', 'after']);
 });
 
-it('refuses to switch to another tenant inside a transaction', function () {
+it('refuses to switch to another tenant inside a transaction, staying in the tenant', function () {
     $this->createTenant('acme');
     $this->createTenant('globex');
     Tenant::identify('acme');
@@ -38,9 +38,17 @@ it('refuses to switch to another tenant inside a transaction', function () {
         Post::create(['title' => 'acme only']);
 
         expect(fn () => Tenant::identify('globex'))->toThrow(LogicException::class);
+
+        // The refused switch left the tenant and its transaction as they were.
+        expect(Tenant::current())->toBe('acme')
+            ->and(DB::getDefaultConnection())->toBe(config('easy-multitenancy.database.connection'))
+            ->and(DB::transactionLevel())->toBe(1);
+
+        Post::create(['title' => 'still acme']);
     });
 
-    Tenant::identify('acme');
+    expect(Post::pluck('title')->all())->toBe(['acme only', 'still acme']);
 
-    expect(Post::pluck('title')->all())->toBe(['acme only']);
+    Tenant::identify('globex');
+    expect(Post::count())->toBe(0);
 });
