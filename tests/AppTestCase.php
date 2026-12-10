@@ -51,10 +51,17 @@ class AppTestCase extends Orchestra
                 return 'flashed';
             })->name('session.flash');
             $router->get('session/read', fn () => 'value='.session('value', 'none'))->name('session.read');
+            $router->get('session/write', function (Request $request) {
+                auth()->check();
+                session(['value' => $request->query('value')]);
+
+                return 'written';
+            })->name('session.write');
         });
 
         Tenant::centralRoutes(function (Router $router) {
             $router->middleware('web')->get('pricing', fn () => 'pricing:'.(Tenant::current() ?? 'none'));
+            $router->middleware('web')->get('central-session', fn () => 'value='.session('value', 'none').' cookie='.session()->getName());
         });
     }
 }

@@ -3,9 +3,13 @@
 namespace Bit16\EasyMultitenancy\Testing;
 
 use Bit16\EasyMultitenancy\EasyMultitenancyServiceProvider;
+use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Auth\SessionGuard;
+use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\URL;
 use RuntimeException;
@@ -24,6 +28,14 @@ trait InteractsWithTenants
 
     protected ?string $tenantTestPath = null;
 
+    /**
+     * The session of each context the test made requests in (central, each
+     * tenant), by session cookie name.
+     *
+     * @var array<string, Session>
+     */
+    private array $tenantTestSessions = [];
+
     protected function setUpInteractsWithTenants(): void
     {
         $this->tenantTestPath = sys_get_temp_dir().'/easy-multitenancy-'.getmypid().'-'.spl_object_id($this);
@@ -39,6 +51,8 @@ trait InteractsWithTenants
         }
 
         $this->leaveTenantBeforeOtherTeardowns();
+
+        Event::listen(TenantIdentified::class, fn () => $this->resumeContextSession());
     }
 
     /**
@@ -100,6 +114,10 @@ trait InteractsWithTenants
      * Each request starts without a tenant, as in production, so its URL alone
      * decides the tenant. The tenant the test acts as is current again after it.
      *
+     * Each context (the central one, each tenant) keeps its own session, as a
+     * browser keeps a session cookie per tenant: a request continues the
+     * session of its context, never the one of another.
+     *
      * @param  array<string, mixed>  $parameters
      * @param  array<string, mixed>  $cookies
      * @param  array<string, mixed>  $files
@@ -110,7 +128,9 @@ trait InteractsWithTenants
     {
         $tenant = Tenant::current();
 
+        $this->keepContextSessions();
         Tenant::forget();
+        $this->resumeContextSession();
 
         try {
             $response = parent::call($method, $uri, $parameters, $cookies, $files, $server, $content);
@@ -128,8 +148,8 @@ trait InteractsWithTenants
     /**
      * A tenant request drops its session store once it ends, so that a later
      * request never reuses it. In a test the store is what session assertions
-     * read and what the next request continues (the array driver keeps its
-     * data in the store), as without tenants: put it back.
+     * read and what the next request of the same context continues (the array
+     * driver keeps its data in the store), as without tenants: put it back.
      */
     private function keepRequestSession(?Request $request): void
     {
@@ -138,10 +158,62 @@ trait InteractsWithTenants
         }
 
         $session = $request->session();
+
+        $this->tenantTestSessions[$session->getName()] = $session;
+        $this->useSession($session);
+    }
+
+    /**
+     * Remember the sessions opened so far (by the test, e.g. withSession(),
+     * or by requests), each for its own context.
+     */
+    private function keepContextSessions(): void
+    {
+        if (! app()->resolved('session')) {
+            return;
+        }
+
+        foreach (app('session')->getDrivers() as $session) {
+            if ($session instanceof Session) {
+                $this->tenantTestSessions[$session->getName()] = $session;
+            }
+        }
+    }
+
+    /**
+     * Continue the session of the current context, or start a new one.
+     */
+    private function resumeContextSession(): void
+    {
+        $session = $this->tenantTestSessions[config('session.cookie')] ?? null;
+
+        if ($session === null) {
+            Tenant::flushSessionState();
+
+            return;
+        }
+
+        $this->useSession($session);
+    }
+
+    /**
+     * Make a session the current one: for the session manager, the container
+     * and the session guards (keeping their user).
+     */
+    private function useSession(Session $session): void
+    {
         $manager = app('session');
 
         app()->instance('session.store', $session);
         (fn () => $this->drivers[$this->getDefaultDriver()] = $session)->call($manager);
+
+        if (app()->resolved('auth')) {
+            foreach ((fn () => $this->guards)->call(app('auth')) as $guard) {
+                if ($guard instanceof SessionGuard) {
+                    (fn () => $this->session = $session)->call($guard);
+                }
+            }
+        }
     }
 
     private function tenantTemplate(): string
