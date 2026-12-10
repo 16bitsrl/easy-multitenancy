@@ -22,12 +22,14 @@ use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
 use Bit16\EasyMultitenancy\Routing\RouteUri;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Routing\TenantThrottleRequestsWithRedis;
+use Bit16\EasyMultitenancy\Scheduling\TenantSchedule;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
@@ -178,6 +180,31 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         }
 
         $this->registerWayfinderIntegration();
+
+        $this->registerTenantSchedule();
+    }
+
+    /**
+     * Run the scheduled tasks in every tenant (see TenantSchedule). The
+     * events are set up when a schedule:* command starts: by then the app and
+     * its libraries have added theirs, and every command reading them
+     * (schedule:run, schedule:finish of a task run in the background,
+     * schedule:list) sees the same commands and mutexes.
+     */
+    protected function registerTenantSchedule(): void
+    {
+        TenantSchedule::registerMacros();
+
+        if (! $this->app->runningInConsole()) {
+            return;
+        }
+
+        Event::listen(CommandStarting::class, function (CommandStarting $event) {
+            if (is_string($event->command) && str_starts_with($event->command, 'schedule:')
+                && config('easy-multitenancy.schedule.tenant_aware', true)) {
+                $this->app->make(TenantSchedule::class)->prepare($this->app->make(Schedule::class));
+            }
+        });
     }
 
     /**

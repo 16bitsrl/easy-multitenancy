@@ -82,6 +82,37 @@ return [
         'exclusion_interface' => \Bit16\EasyMultitenancy\Contracts\GlobalJob::class,
     ],
 
+    'schedule' => [
+        // Run the scheduled tasks (schedule:run) in every tenant: before the
+        // package they worked on the app's database, now each tenant's.
+        // Artisan commands run through tenant:run, callbacks and jobs in each
+        // tenant in turn. Mark a task with ->inCentral() to run it once
+        // outside tenants, or with ->everyTenant() to run a command listed
+        // below in every tenant.
+        'tenant_aware' => env('TENANT_SCHEDULE_AWARE', true),
+
+        // Commands of the infrastructure, run once outside tenants (Str::is
+        // patterns against the command name).
+        'central_commands' => [
+            'tenant:*',
+            'schedule:*',
+            'queue:*',
+            'horizon:*',
+            'telescope:*',
+            'pulse:*',
+            'backup:*',
+            'octane:*',
+            'reverb:*',
+            'up',
+            'down',
+            'optimize*',
+            'config:*',
+            'route:*',
+            'view:*',
+            'event:*',
+        ],
+    ],
+
     'broadcasting' => [
         // Broadcast the events of each tenant on its own channels
         // ("private-tenant.acme.orders.1") and authorize, in a tenant, only
