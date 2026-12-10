@@ -81,6 +81,13 @@ return [
         'exclusion_interface' => \Bit16\EasyMultitenancy\Contracts\GlobalJob::class,
     ],
 
+    'broadcasting' => [
+        // Broadcast the events of each tenant on its own channels
+        // ("private-tenant.acme.orders.1") and authorize, in a tenant, only
+        // the channels of that tenant. Public channels stay public.
+        'tenant_channels' => env('TENANT_BROADCASTING_CHANNELS', true),
+    ],
+
     'seeders' => [
         'on_create' => [
             // eventual Seeder to run after new tenant database creation

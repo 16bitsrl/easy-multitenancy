@@ -62,6 +62,17 @@ it('flags tenants named like the first segment of the app routes', function () {
         ->assertExitCode(1);
 });
 
+it('notes that broadcast channels now belong to tenants in apps with channels', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    $this->app->setBasePath($this->tenantPath);
+    mkdir($this->tenantPath.'/routes', 0755, true);
+    touch($this->tenantPath.'/routes/channels.php');
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Tenant::channel(')
+        ->assertExitCode(0);
+});
+
 it('flags files left in the previous tenant storage folder', function () {
     $this->createTenant('acme');
     config()->set('filesystems.disks.local.root', $this->tenantPath.'/storage/app/private');

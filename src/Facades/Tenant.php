@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static void identify(string $tenant)
  * @method static void switchDatabase(string $tenant, string $database)
  * @method static string|null current()
+ * @method static string channel(string $name)
  * @method static string centralConnection()
  * @method static void centralRoutes(\Closure $callback)
  * @method static array<string, int> getRecentTenants()

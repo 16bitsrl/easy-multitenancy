@@ -1,6 +1,7 @@
 <?php
 
 use Bit16\EasyMultitenancy\Tests\AppTestCase;
+use Bit16\EasyMultitenancy\Tests\BroadcastingTestCase;
 use Bit16\EasyMultitenancy\Tests\CentralTestCase;
 use Bit16\EasyMultitenancy\Tests\CustomParameterTestCase;
 use Bit16\EasyMultitenancy\Tests\InertiaTestCase;
@@ -24,6 +25,7 @@ uses(AppTestCase::class)->in(__DIR__.'/Testing');
 uses(LaravelAppTestCase::class)->in(__DIR__.'/LaravelApp');
 uses(LaravelAppWithTenantsTestCase::class)->in(__DIR__.'/LaravelAppWithTenants');
 uses(WayfinderTestCase::class)->in(__DIR__.'/Wayfinder');
+uses(BroadcastingTestCase::class)->in(__DIR__.'/Broadcasting');
 uses(InertiaTestCase::class)->in(__DIR__.'/Inertia');
 uses(PasskeysTestCase::class)->in(__DIR__.'/Passkeys');
 uses(TestCase::class)->in(__DIR__.'/Feature');

@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Managers;
 
+use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Events\DatabaseSwitched;
 use Bit16\EasyMultitenancy\Events\TenantIdentified;
@@ -571,6 +572,19 @@ class TenantManager
         $open = DB::getConnections()[$connection] ?? null;
 
         return $open !== null && $open->transactionLevel() > 0;
+    }
+
+    /**
+     * The name of a broadcasting channel of the current tenant, for the
+     * frontend: "orders.1" is "tenant.acme.orders.1" in the tenant "acme"
+     * (Echo.private(name) adds the "private-" itself). Outside tenants the
+     * name is returned as it is.
+     */
+    public function channel(string $name): string
+    {
+        $tenant = $this->current();
+
+        return $tenant === null ? $name : TenantBroadcaster::channelOf($tenant, $name);
     }
 
     public function current(): ?string

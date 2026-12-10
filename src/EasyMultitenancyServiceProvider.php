@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy;
 
+use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcastManager;
 use Bit16\EasyMultitenancy\Commands\CreateTenantCommand;
 use Bit16\EasyMultitenancy\Commands\DeleteTenantCommand;
 use Bit16\EasyMultitenancy\Commands\ListTenantsCommand;
@@ -22,6 +23,7 @@ use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Auth\Middleware\Authenticate;
+use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Container\Container;
@@ -84,6 +86,12 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->singleton(WayfinderIntegration::class);
 
         $this->registerInertiaSsrGateway();
+
+        // Each tenant broadcasts on its own channels (see TenantBroadcaster).
+        $this->app->extend(BroadcastManager::class, fn (BroadcastManager $manager, $app) => $manager instanceof TenantBroadcastManager
+            || ! config('easy-multitenancy.broadcasting.tenant_channels', true)
+                ? $manager
+                : new TenantBroadcastManager($app));
 
         $this->app->singleton('url', function ($app) {
             $routes = $app['router']->getRoutes();

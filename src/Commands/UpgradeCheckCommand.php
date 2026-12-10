@@ -42,6 +42,7 @@ class UpgradeCheckCommand extends Command
         $this->checkPublishedViews();
         $this->checkCentralAppRoot();
         $this->checkTenantAppRoot();
+        $this->checkBroadcastChannels();
 
         if ($this->notes !== []) {
             $this->components->warn('Behaviour changes to check (nothing to fix)');
@@ -279,6 +280,19 @@ class UpgradeCheckCommand extends Command
         }
 
         $this->notes[] = "The route \"home\" is now the page of each tenant at /{$route->uri()}, and \"/\" shows the tenant picker: until v1.2 it stayed central. If it must stay central, register it with Tenant::centralRoutes() (it must then link only to central routes).";
+    }
+
+    /**
+     * Each tenant now broadcasts on its own channels: the frontend
+     * subscribes to the names with the tenant, under the tenant URL.
+     */
+    protected function checkBroadcastChannels(): void
+    {
+        if (! file_exists(base_path('routes/channels.php')) || ! config('easy-multitenancy.broadcasting.tenant_channels', true)) {
+            return;
+        }
+
+        $this->notes[] = 'Events broadcast in a tenant now go to the channels of that tenant ("private-orders.1" becomes "private-tenant.acme.orders.1"), authorized at /{tenant}/broadcasting/auth only. Subscribe in the frontend to the name given by Tenant::channel(\'orders.1\'), with the authorization endpoint of the tenant.';
     }
 
     /**
