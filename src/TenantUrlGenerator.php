@@ -30,7 +30,7 @@ class TenantUrlGenerator extends UrlGenerator
     {
         $tenant = app('tenant')->current();
 
-        if ($tenant && ! $this->isValidUrl($path)) {
+        if ($tenant && ! $this->isValidUrl($path) && ! $this->isZiggyRoot($path)) {
             $normalizedPath = ltrim($path, '/');
             $firstSegment = explode('/', ltrim($this->parseUriPath($normalizedPath), '/'))[0];
 
@@ -42,6 +42,27 @@ class TenantUrlGenerator extends UrlGenerator
         }
 
         return parent::to($path, $extra, $secure);
+    }
+
+    /**
+     * Ziggy (tightenco/ziggy) takes url('/') as the root of the URLs it builds
+     * in the browser, from route URIs that already have the tenant segment
+     * (filled from the URL defaults): in a tenant it must be the root of the
+     * site, not the tenant root, or its URLs have the tenant twice.
+     */
+    protected function isZiggyRoot(string $path): bool
+    {
+        if (trim($path, '/') !== '' || ! class_exists('Tighten\Ziggy\Ziggy', false)) {
+            return false;
+        }
+
+        foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 4) as $frame) {
+            if (($frame['class'] ?? null) === 'Tighten\Ziggy\Ziggy') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<string, mixed> */

@@ -92,6 +92,7 @@ class TestCase extends Orchestra
             // Well-known URLs only make sense at the root of the site.
             $router->get('.well-known/passkey-endpoints', fn () => ['enroll' => route('dashboard')]);
             $router->get('whoami', fn () => 'user:'.(Auth::user()->name ?? 'guest'));
+            $router->get('ziggy', fn () => (new \Tighten\Ziggy\Ziggy())->toArray());
 
             $router->get('posts/{post}', fn (string $post) => 'post:'.$post);
             $router->get('legacy/{item}', fn ($tenant, $item) => 'legacy:'.$item)->name('legacy');
