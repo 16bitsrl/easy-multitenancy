@@ -41,7 +41,31 @@ it('ignores a destination that is not a path of the site', function (string $to)
     $this->createTenant('acme');
 
     $this->post('/', ['tenant' => 'acme', 'to' => $to])->assertRedirect('/acme');
-})->with(['//evil.example/x', 'https://evil.example', 'dashboard', '/\\evil.example']);
+})->with([
+    'another host' => '//evil.example/x',
+    'an absolute URL' => 'https://evil.example',
+    'a relative path' => 'dashboard',
+    'a backslash' => '/\\evil.example',
+    'a control character' => "/dash\nboard",
+    // The browser resolves dot segments: they would leave the chosen tenant.
+    'a parent segment' => '/../pricing',
+    'parent segments to another tenant' => '/../../globex/dashboard',
+    'a parent segment after a page' => '/dashboard/../../globex',
+    'an encoded parent segment' => '/%2e%2e/pricing',
+    'a double encoded parent segment' => '/%252E%252E/pricing',
+    'a current segment' => '/./dashboard',
+]);
+
+it('keeps dots that are not path segments in the destination', function () {
+    $this->createTenant('acme');
+
+    $this->post('/', ['tenant' => 'acme', 'to' => '/files/report..v2.pdf?back=../list'])
+        ->assertRedirect('/acme/files/report..v2.pdf?back=../list');
+});
+
+it('does not offer a destination outside the tenant on the tenant picker', function () {
+    $this->get('/?to=%2F..%2Fpricing')->assertOk()->assertDontSee('name="to"', false);
+});
 
 it('still requires the tenant for routes that are not pages', function () {
     // A form or an endpoint (such as Livewire's update route) cannot go

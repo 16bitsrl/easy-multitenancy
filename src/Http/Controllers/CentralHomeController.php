@@ -62,11 +62,30 @@ class CentralHomeController
             || ! str_starts_with($to, '/')
             || str_starts_with($to, '//')
             || str_contains($to, '\\')
-            || preg_match('/[\x00-\x1F\x7F]/', $to)) {
+            || preg_match('/[\x00-\x1F\x7F]/', $to)
+            || $this->leavesTheTenant($to)) {
             return '';
         }
 
         return $to === '/' ? '' : $to;
+    }
+
+    /**
+     * Whether the path has "." or ".." segments, even percent-encoded:
+     * browsers resolve them, so "/acme" + "/../globex" would land outside
+     * the chosen tenant.
+     */
+    protected function leavesTheTenant(string $to): bool
+    {
+        $path = explode('?', explode('#', $to, 2)[0], 2)[0];
+
+        for ($i = 0; $i < 3 && str_contains($path, '%'); $i++) {
+            $path = rawurldecode($path);
+        }
+
+        $segments = explode('/', str_replace('\\', '/', $path));
+
+        return in_array('.', $segments, true) || in_array('..', $segments, true);
     }
 
     /**
