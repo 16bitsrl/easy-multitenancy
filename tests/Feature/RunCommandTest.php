@@ -68,3 +68,18 @@ it('refuses unknown tenants before running anything', function () {
 
     expect(postsOf('acme'))->toBe([]);
 });
+
+it('reads the command as a shell does, keeping the backslashes of class names', function (string $command, string $title) {
+    $this->artisan('tenant:run', ['artisan' => $command, '--tenant' => ['acme']])->assertExitCode(0);
+
+    expect(postsOf('acme'))->toBe([$title]);
+})->with([
+    'double quotes' => ['posts:add "App\Models\Song"', 'App\Models\Song'],
+    'single quotes' => ["posts:add 'App\\Models\\Song'", 'App\Models\Song'],
+    'unquoted' => ['posts:add App\Models\Song', 'App\Models\Song'],
+    'escaped backslashes' => ['posts:add "App\\\\Models\\\\Song"', 'App\Models\Song'],
+    'spaces' => ['posts:add "two words"', 'two words'],
+    'escaped quote' => ['posts:add "say \"hi\""', 'say "hi"'],
+    'quote inside single quotes, as escapeshellarg() writes it' => ["posts:add 'it'\\''s'", "it's"],
+    'option value' => ['posts:add --no-interaction "a\b"', 'a\b'],
+]);

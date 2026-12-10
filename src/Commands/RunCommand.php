@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Commands;
 
+use Bit16\EasyMultitenancy\Console\CommandLine;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
@@ -30,6 +31,10 @@ class RunCommand extends Command
             }
         }
 
+        // Read as a shell does: Artisan::call() would drop the backslashes
+        // of class names ("App\Models\Song" became "AppModelsSong").
+        $command = CommandLine::forArtisan(CommandLine::split((string) $this->argument('artisan')));
+
         $failed = [];
 
         foreach ($tenants as $tenant) {
@@ -38,7 +43,7 @@ class RunCommand extends Command
             Tenant::identify($tenant);
 
             try {
-                $exitCode = Artisan::call($this->argument('artisan'), [], $this->output);
+                $exitCode = Artisan::call($command, [], $this->output);
             } catch (\Throwable $e) {
                 $this->error($e->getMessage());
                 $exitCode = self::FAILURE;
