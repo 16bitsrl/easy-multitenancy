@@ -18,46 +18,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *   routes to prefix their URLs (see WayfinderIntegration);
  * - laravel/passkeys: a small script sending the fixed paths of its
  *   JavaScript client to the tenant (resources/js/passkeys-fetch.js).
- *
- * Inertia visits reaching another tenant without reloading the page are
- * turned into full visits, so the page never keeps the previous tenant.
  */
 class TenantPage
 {
     protected static ?string $passkeysScript = null;
-
-    /**
-     * A 409 making Inertia load the page in full, as when the assets change,
-     * for a visit from a page of another tenant (or outside tenants).
-     */
-    public function guardInertiaVisit(Request $request, string $tenant): ?Response
-    {
-        if (! $request->isMethod('GET') || ! $request->headers->has('X-Inertia')) {
-            return null;
-        }
-
-        // Without a referer (Referrer-Policy: no-referrer) the generated routes
-        // check the page on the client.
-        $referer = (string) $request->headers->get('referer');
-        $referer = $referer === '' ? null : (parse_url($referer) ?: null);
-        $referer = $referer === null ? null : ($referer['path'] ?? '/');
-
-        if (! is_string($referer)) {
-            return null;
-        }
-
-        $base = rtrim($request->getBasePath(), '/');
-
-        if ($base !== '' && str_starts_with($referer, $base.'/')) {
-            $referer = substr($referer, strlen($base));
-        }
-
-        if (explode('/', ltrim($referer, '/'))[0] === $tenant) {
-            return null;
-        }
-
-        return new \Illuminate\Http\Response('', 409, ['X-Inertia-Location' => $request->fullUrl()]);
-    }
 
     public function decorate(Request $request, Response $response, string $tenant): Response
     {

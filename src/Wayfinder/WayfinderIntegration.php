@@ -343,29 +343,6 @@ export const withTenantPrefix = (url: string): string => {
 export const withTenantUrl = <T extends (...args: never[]) => string>(fn: T): T =>
     ((...args: Parameters<T>) => withTenantPrefix(fn(...args))) as T
 
-// A visit of the Inertia router reaching a page of another tenant (or
-// outside tenants) without reloading would keep this page's tenant: reload.
-if (typeof document !== 'undefined') {
-    document.addEventListener('inertia:navigate', (event) => {
-        const tenant = __emTenant()
-        const url = (event as CustomEvent<{ page?: { url?: unknown } }>).detail?.page?.url
-
-        if (!tenant || typeof url !== 'string') {
-            return
-        }
-
-        let path = new URL(url, window.location.href).pathname
-
-        if (__emBasePath && path.startsWith(__emBasePath)) {
-            path = path.slice(__emBasePath.length)
-        }
-
-        if (path.split('/')[1] !== tenant) {
-            window.location.href = url
-        }
-    })
-}
-
 TS;
     }
 }

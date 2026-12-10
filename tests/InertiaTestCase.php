@@ -3,6 +3,7 @@
 namespace Bit16\EasyMultitenancy\Tests;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Tests\Fixtures\Inertia\HandleInertiaRequests;
 use Illuminate\Http\Client\Request;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Http;
@@ -44,6 +45,7 @@ class InertiaTestCase extends TestCase
     {
         parent::setUp();
 
+        HandleInertiaRequests::$assetVersion = 'build-1';
         View::addLocation(__DIR__.'/Fixtures/views');
         Inertia::setRootView('inertia.app');
     }
@@ -52,10 +54,11 @@ class InertiaTestCase extends TestCase
     {
         parent::defineRoutes($router);
 
-        $router->middleware('web')->get('settings/profile', fn () => Inertia::render('Profile', ['name' => 'Ada']));
+        $router->middleware(['web', HandleInertiaRequests::class])->get('settings/profile', fn () => Inertia::render('Profile', ['name' => 'Ada']));
 
         Tenant::centralRoutes(function (Router $router) {
-            $router->middleware('web')->get('welcome', fn () => Inertia::render('Welcome'));
+            $router->middleware(['web', HandleInertiaRequests::class])->get('welcome', fn () => Inertia::render('Welcome'));
+            $router->middleware(['web', HandleInertiaRequests::class])->get('pricing', fn () => Inertia::render('Pricing'));
         });
     }
 

@@ -14,6 +14,7 @@ use Bit16\EasyMultitenancy\Commands\SeedAllTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Inertia\TenantResponseFactory;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
@@ -44,6 +45,7 @@ use Illuminate\Routing\Router;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
+use Inertia\ResponseFactory;
 use Inertia\Ssr\Gateway;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -93,6 +95,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->singleton(WayfinderIntegration::class);
 
         $this->registerInertiaSsrGateway();
+        $this->registerInertiaTenantVersion();
 
         // Each tenant broadcasts on its own channels (see TenantBroadcaster).
         $this->app->extend(BroadcastManager::class, fn (BroadcastManager $manager, $app) => $manager instanceof TenantBroadcastManager
@@ -149,6 +152,21 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->extend(Gateway::class, fn (Gateway $gateway) => $gateway instanceof TenantSsrGateway
             ? $gateway
             : new TenantSsrGateway($gateway));
+    }
+
+    /**
+     * Load in full the Inertia visits from or to another tenant (see
+     * TenantResponseFactory). An app with its own factory keeps it.
+     */
+    protected function registerInertiaTenantVersion(): void
+    {
+        if (! class_exists(ResponseFactory::class)) {
+            return;
+        }
+
+        $this->app->extend(ResponseFactory::class, fn (ResponseFactory $factory) => $factory::class === ResponseFactory::class
+            ? TenantResponseFactory::from($factory)
+            : $factory);
     }
 
     public function bootingPackage(): void
