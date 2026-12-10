@@ -17,6 +17,8 @@ class WayfinderTestCase extends TestCase
 {
     use WithConsoleEvents;
 
+    protected const PAGE = '<!DOCTYPE html><html lang="en"><head>'."\n".'<meta charset="utf-8"><title>Page</title></head><body>Page</body></html>';
+
     protected string $generatedPath;
 
     protected function setUp(): void
@@ -53,10 +55,13 @@ class WayfinderTestCase extends TestCase
             $router->delete('user/passkeys/{passkey}', [PasskeyController::class, 'destroy'])->name('passkey.destroy');
             $router->get('.well-known/passkey-endpoints', fn () => [])->name('well-known.passkeys');
             $router->get('up', fn () => 'up')->name('health');
+            $router->get('page', fn () => response(static::PAGE))->name('page');
+            $router->get('data', fn () => ['page' => 'data'])->name('data');
         });
 
         Tenant::centralRoutes(function (Router $router) {
             $router->middleware('web')->get('pricing', fn () => 'pricing')->name('pricing');
+            $router->middleware('web')->get('about', fn () => response(static::PAGE))->name('about');
         });
     }
 

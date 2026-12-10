@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy\Middleware;
 
 use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Frontend\TenantPage;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Closure;
 use Illuminate\Http\Request;
@@ -66,7 +67,13 @@ class IdentifyTenant
             // positionally to controllers and closures.
             $route->forgetParameter($segment);
 
-            $response = $next($request);
+            $page = app(TenantPage::class);
+
+            if ($reload = $page->guardInertiaVisit($request, $tenant)) {
+                return $reload;
+            }
+
+            $response = $page->decorate($request, $next($request), $tenant);
 
             Tenant::scopeQueuedRememberCookies();
 
