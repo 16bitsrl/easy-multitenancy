@@ -44,11 +44,15 @@ it('keeps a redirect in the tenant under the path of a forced root URL', functio
     expect($response->headers->get('Location'))->toBe('/app/acme/account');
 });
 
-it('keeps a redirect in the tenant in an app served from a folder', function () {
-    $server = ['SCRIPT_NAME' => '/sub/index.php', 'SCRIPT_FILENAME' => '/var/www/sub/index.php'];
+it('keeps a redirect in the tenant in an app served from a folder', function (string $folder) {
+    $server = ['SCRIPT_NAME' => "/{$folder}/index.php", 'SCRIPT_FILENAME' => "/var/www/{$folder}/index.php"];
 
-    $response = $this->call('GET', '/sub/acme/old/account', [], [], [], $server)->assertRedirect();
+    $response = $this->call('GET', "/{$folder}/acme/old/account", [], [], [], $server)->assertRedirect();
 
     // Relative to the site, without the folder, as Laravel generates it.
     expect($response->headers->get('Location'))->toBe('/acme/account');
-});
+})->with([
+    'a folder' => 'sub',
+    // The destination path is not taken for the folder.
+    'a folder named like the destination' => 'account',
+]);
