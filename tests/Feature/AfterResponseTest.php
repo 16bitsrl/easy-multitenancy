@@ -17,7 +17,7 @@ beforeEach(function () {
 it('runs deferred work and jobs dispatched after the response in the tenant of the request', function () {
     $this->get('/acme/jobs/after-response')->assertOk();
 
-    expect(RecordTenantJob::$seen)->toContain('acme', 'deferred in acme', 'terminated in acme')
+    expect(RecordTenantJob::$seen)->toContain('acme', 'deferred in acme', 'terminated in acme', 'terminating in acme')
         ->and(Tenant::current())->toBeNull();
 
     Tenant::identify('acme');
@@ -35,4 +35,18 @@ it('leaves the tenant once the work after the response is done', function () {
     // Later requests do not run it again in their tenant.
     $this->get('/acme/dashboard')->assertOk();
     expect(Tenant::current())->toBeNull();
+});
+
+it('runs the work after the response of each request in its own tenant', function () {
+    $this->createTenant('globex');
+
+    $this->get('/acme/jobs/after-response')->assertOk();
+    RecordTenantJob::$seen = [];
+
+    // The app keeps the terminating callbacks of the earlier request.
+    $this->get('/globex/jobs/after-response')->assertOk();
+
+    expect(RecordTenantJob::$seen)->toContain('globex', 'deferred in globex', 'terminated in globex', 'terminating in globex')
+        ->not->toContain(null)
+        ->not->toContain('terminating in none');
 });

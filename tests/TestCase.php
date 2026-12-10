@@ -146,6 +146,7 @@ class TestCase extends Orchestra
             $router->get('jobs/after-response', function () {
                 RecordTenantJob::dispatchAfterResponse();
                 defer(fn () => RecordTenantJob::$seen[] = 'deferred in '.(Tenant::current() ?? 'none'));
+                app()->terminating(fn () => RecordTenantJob::$seen[] = 'terminating in '.(Tenant::current() ?? 'none'));
 
                 return 'dispatched';
             })->middleware(RecordTenantOnTerminate::class);
