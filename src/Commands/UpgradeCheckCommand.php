@@ -43,6 +43,7 @@ class UpgradeCheckCommand extends Command
         $this->checkCentralAppRoot();
         $this->checkTenantAppRoot();
         $this->checkBroadcastChannels();
+        $this->checkApiRoutes();
 
         if ($this->notes !== []) {
             $this->components->warn('Behaviour changes to check (nothing to fix)');
@@ -161,6 +162,7 @@ class UpgradeCheckCommand extends Command
             "/getDefaultParameters\\(\\s*\\)\\s*\\[\\s*['\"]{$parameter}['\"]\\s*\\]/" => 'reads the tenant from the URL defaults, which no longer hold it: use Tenant::current()',
             "/disk\\(\\s*['\"]tenant['\"]\\s*\\)/" => 'uses the removed "tenant" disk: use the disks listed in storage.disks, they are tenant-scoped',
             '/\b(shouldRestoreTenant|restoreTenant|cleanupTenant)\s*\(/' => 'calls a removed QueueTenantInjector method: use beginJob() / endJob()',
+            '/(?:\brequest\(\)\s*->|\$request\s*->|\bRequest::)\s*is\(\s*[\'"](?!\*)/' => 'compares the request path, which in a tenant starts with the tenant ("acme/api/users"): add the pattern with the tenant segment ("api/*", "*/api/*"), or use routeIs()',
         ];
 
         foreach ($this->scanPaths() as $directory) {
@@ -298,6 +300,51 @@ class UpgradeCheckCommand extends Command
         }
 
         $this->notes[] = 'Events broadcast in a tenant now go to the channels of that tenant ("private-orders.1" becomes "private-tenant.acme.orders.1"), authorized at /{tenant}/broadcasting/auth only. Subscribe in the frontend to the name given by Tenant::channel(\'orders.1\'), with the authorization endpoint of the tenant.';
+    }
+
+    /**
+     * Before v1.2 the default config excluded "api/*" from tenant prefixing:
+     * the app's API answered outside tenants, on the central database, while
+     * url('/') in a tenant page, from which a frontend builds the API URLs,
+     * has the tenant. It is now served in each tenant.
+     */
+    protected function checkApiRoutes(): void
+    {
+        $tenant = [];
+        $central = [];
+
+        foreach (app('router')->getRoutes()->getRoutes() as $route) {
+            $uri = ltrim($route->uri(), '/');
+            $parameter = TenantParameter::of($route);
+
+            if ($parameter !== null) {
+                $rest = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/?#', '', $uri);
+
+                if ($rest === 'api' || str_starts_with($rest, 'api/')) {
+                    $tenant[] = '/'.$uri;
+                }
+            } elseif ($route->getAction('central') !== true && ($uri === 'api' || str_starts_with($uri, 'api/'))) {
+                $central[] = '/'.$uri;
+            }
+        }
+
+        if ($tenant !== []) {
+            $this->notes[] = 'The routes of the app\'s API are now served in each tenant, at /{tenant}/api/... (before v1.2 "api/*" was excluded from tenants, and they read the central database): '.$this->listOf($tenant).'. API clients call them with the tenant in the URL and authenticate with the tokens of that tenant (Sanctum keeps them in the tenant database). To keep an API central, register it with Tenant::centralRoutes() or add \'api/*\' to routes.excluded_patterns.';
+        }
+
+        $patterns = (array) config('easy-multitenancy.routes.excluded_patterns', []);
+
+        if ($central !== [] && array_intersect(['api/*', 'api*'], $patterns) !== []) {
+            $this->notes[] = 'routes.excluded_patterns keeps "api/*" central (the default before v1.2): '.$this->listOf($central).' read the central database, also when a tenant page calls them, and url(\'/\') in a tenant page has the tenant (/acme/api/... answers 404). Remove \'api/*\' from config/easy-multitenancy.php to serve the API in each tenant.';
+        }
+    }
+
+    /**
+     * @param  array<int, string>  $items
+     */
+    protected function listOf(array $items): string
+    {
+        return implode(', ', array_slice($items, 0, 5)).(count($items) > 5 ? ' and '.(count($items) - 5).' more' : '');
     }
 
     /**
