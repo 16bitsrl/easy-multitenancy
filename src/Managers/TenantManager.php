@@ -282,11 +282,14 @@ class TenantManager
                     $store['prefix'] .= $tenant.'_';
                 }
 
+                // Under "tenants/": the store keeps its entries in folders
+                // named after two hexadecimal characters, which a tenant ("de")
+                // may be named too, and would clear with its own entries.
                 if (($store['driver'] ?? null) === 'file' && isset($store['path'])) {
-                    $store['path'] = rtrim((string) $store['path'], '/').'/'.$tenant;
+                    $store['path'] = rtrim((string) $store['path'], '/').'/tenants/'.$tenant;
 
                     if (isset($store['lock_path'])) {
-                        $store['lock_path'] = rtrim((string) $store['lock_path'], '/').'/'.$tenant;
+                        $store['lock_path'] = rtrim((string) $store['lock_path'], '/').'/tenants/'.$tenant;
                     }
                 }
             }

@@ -108,6 +108,65 @@ it('keeps a database store with another name in the tenant database', function (
     expect(Cache::get('greeting'))->toBe('hello from acme');
 });
 
+it('keeps a database store with its own connection and prefix in the tenant database', function (bool $prefixed) {
+    config()->set('cache.default', 'file');
+    config()->set('cache.stores.database', ['driver' => 'database', 'connection' => 'testing', 'table' => 'cache', 'prefix' => 'app_']);
+    config()->set('easy-multitenancy.cache.prefix_enabled', $prefixed);
+
+    Tenant::identify('acme');
+    Cache::store('database')->put('secret', 'acme secret');
+    Tenant::forget();
+
+    expect(DB::connection('testing')->table('cache')->count())->toBe(0);
+
+    Tenant::identify('globex');
+    expect(Cache::store('database')->get('secret'))->toBeNull();
+    Tenant::forget();
+
+    $pdo = new PDO('sqlite:'.Tenant::getDatabasePath('acme'));
+
+    expect($pdo->query('select key from cache')->fetchAll(PDO::FETCH_COLUMN))
+        ->toBe([$prefixed ? 'app_acme_secret' : 'app_secret']);
+})->with(['prefixed keys' => true, 'unprefixed keys' => false]);
+
+it('keeps the locks of a file store with its own lock folder apart for each tenant', function () {
+    config()->set('cache.stores.file', ['driver' => 'file', 'path' => $this->tenantPath.'/cache', 'lock_path' => $this->tenantPath.'/locks']);
+
+    Tenant::identify('acme');
+    expect(Cache::store('file')->lock('report', 60)->get())->toBeTrue();
+    Tenant::forget();
+
+    expect(Cache::store('file')->lock('report', 60)->get())->toBeTrue();
+
+    Tenant::identify('globex');
+    expect(Cache::store('file')->lock('report', 60)->get())->toBeTrue();
+    Tenant::forget();
+
+    Tenant::identify('acme');
+    expect(Cache::store('file')->lock('report', 60)->get())->toBeFalse();
+    Tenant::forget();
+
+    expect(is_dir($this->tenantPath.'/locks/tenants/acme'))->toBeTrue()
+        ->and(is_dir($this->tenantPath.'/cache/tenants/acme'))->toBeFalse();
+});
+
+it('never clears central file cache entries when a tenant named like a cache folder clears its own', function () {
+    config()->set('cache.default', 'file');
+    $this->createTenant('de');
+
+    // The file store keeps a key in a folder named after the first two
+    // characters of its hash: find a key in the folder "de".
+    for ($i = 0; ! str_starts_with(sha1($key = 'key-'.$i), 'de'); $i++);
+
+    Cache::put($key, 'central value');
+
+    Tenant::identify('de');
+    Cache::flush();
+    Tenant::forget();
+
+    expect(Cache::get($key))->toBe('central value');
+});
+
 it('keeps tenant locks in the tenant database when a lock connection is configured', function (bool $prefixed) {
     config()->set('cache.default', 'database');
     config()->set('cache.stores.database.lock_connection', 'testing');
