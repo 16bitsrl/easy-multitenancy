@@ -94,3 +94,10 @@ it('refuses to rename onto an invalid, reserved or existing tenant', function (s
     ['pricing', 'is reserved'],
     ['globex', "Tenant 'globex' already exists."],
 ]);
+
+it('refuses to rename a tenant onto a reserved name from code', function (string $to) {
+    expect(fn () => Tenant::rename('acme', $to))->toThrow(InvalidArgumentException::class, 'reserved');
+
+    expect(Tenant::exists('acme'))->toBeTrue()
+        ->and(file_exists($this->tenantPath.'/'.$to.'.sqlite'))->toBeFalse();
+})->with(['an excluded pattern' => 'up', 'a central route' => 'pricing']);

@@ -720,6 +720,11 @@ class TenantManager
             throw new \InvalidArgumentException("'{$to}' is not a valid tenant identifier.");
         }
 
+        // The tenant would be unreachable, at least in part.
+        if ($this->isReserved($to)) {
+            throw new \InvalidArgumentException("The tenant name '{$to}' is reserved by the application.");
+        }
+
         // Claim the new name first, so a tenant created meanwhile is never overwritten.
         $handle = @fopen($target, 'x');
 
