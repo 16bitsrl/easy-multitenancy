@@ -174,7 +174,10 @@ class TenantUrlGenerator extends UrlGenerator
             return $this->routes->getByName(CentralLivewireUpdateController::ROUTE) ?? $route;
         }
 
-        if ($central && $tenant !== null) {
+        // With routes cached Livewire keeps the update route it registered
+        // while booting, before the cached routes replaced it: it has no
+        // tenant segment.
+        if ($tenant !== null && ($central || TenantParameter::of($route) === null)) {
             foreach ($this->routes->getRoutes() as $candidate) {
                 if (TenantParameter::of($candidate) !== null && str_ends_with((string) $candidate->getName(), 'livewire.update')) {
                     return $candidate;

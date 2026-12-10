@@ -1,7 +1,9 @@
 <?php
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Routing\Route;
 use Livewire\Mechanisms\HandleComponents\Checksum;
+use Livewire\Mechanisms\HandleRequests\HandleRequests;
 
 /*
  * Livewire pages on central routes (Tenant::centralRoutes()) post their
@@ -92,5 +94,34 @@ it('updates the pages of tenants with the routes cached', function () {
     $html = $this->get('/acme/save')->assertOk()->getContent();
 
     expect(parse_url(updateUriIn($html), PHP_URL_PATH))->toStartWith('/acme/livewire-');
+    saveIn($this, $html)->assertOk();
+});
+
+// With routes cached, Livewire registers its update route while booting,
+// before the cached routes replace it, and keeps that route object (without
+// the tenant segment) to build the update URL.
+it('updates the pages of tenants with the route Livewire kept while booting with the routes cached', function () {
+    $router = app('router');
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+    app(HandleRequests::class)->setUpdateRoute(
+        fn ($handle, $path) => (new Route(['POST'], $path, $handle))->name('default-livewire.update')
+    );
+
+    $html = $this->get('/acme/save')->assertOk()->getContent();
+
+    expect(parse_url(updateUriIn($html), PHP_URL_PATH))->toStartWith('/acme/livewire-');
+    saveIn($this, $html)->assertOk();
+});
+
+it('updates central pages with the route Livewire kept while booting with the routes cached', function () {
+    $router = app('router');
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+    app(HandleRequests::class)->setUpdateRoute(
+        fn ($handle, $path) => (new Route(['POST'], $path, $handle))->name('default-livewire.update')
+    );
+
+    $html = $this->get('/central-save')->assertOk()->getContent();
+
+    expect(parse_url(updateUriIn($html), PHP_URL_PATH))->toStartWith('/livewire-');
     saveIn($this, $html)->assertOk();
 });
