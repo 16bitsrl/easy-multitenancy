@@ -230,7 +230,8 @@ trait InteractsWithTenants
     private function tenantTemplate(): string
     {
         $seeders = config('easy-multitenancy.seeders.on_create', []);
-        $key = md5(serialize($seeders));
+        // Test cases of one process may load different migrations.
+        $key = md5(serialize([$seeders, app('migrator')->paths()]));
 
         if (isset(self::$tenantTemplates[$key]) && file_exists(self::$tenantTemplates[$key])) {
             return self::$tenantTemplates[$key];
