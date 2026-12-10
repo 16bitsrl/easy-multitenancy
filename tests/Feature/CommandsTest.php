@@ -18,7 +18,7 @@ it('rejects tenant names that collide with reserved paths', function (string $na
     ])->assertExitCode(1);
 
     expect(Tenant::exists($name))->toBeFalse();
-})->with(['api', 'horizon', 'up', 'pricing']);
+})->with(['horizon', 'up', 'pricing']);
 
 it('rejects tenant names taken by the first segment of the app routes', function (string $name) {
     // "/settings/profile" would read as the "profile" page of a tenant named

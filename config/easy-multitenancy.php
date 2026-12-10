@@ -105,11 +105,13 @@ return [
         'excluded_routes' => [
             //
         ],
+        // The app's API ("api/*") is not here: it works on the data of the
+        // tenant, at /{tenant}/api/..., like the pages calling it. Keep an API
+        // central with Tenant::centralRoutes() or by adding 'api/*' here.
         'excluded_patterns' => [
             'up',
             'horizon*',
             'telescope*',
-            'api/*',
             '_debugbar/*',
             '_boost/*',
             // Well-known URLs (RFC 8615) belong to the root of the site.
