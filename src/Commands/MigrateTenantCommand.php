@@ -2,12 +2,15 @@
 
 namespace Bit16\EasyMultitenancy\Commands;
 
+use Bit16\EasyMultitenancy\Commands\Concerns\SeedsTenants;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
 
 class MigrateTenantCommand extends Command
 {
+    use SeedsTenants;
+
     protected $signature = 'tenant:migrate {tenant : The tenant identifier} {--fresh : Drop all tables and re-run migrations} {--seed : Seed the database after migration}';
 
     protected $description = 'Run migrations for a specific tenant';
@@ -43,16 +46,7 @@ class MigrateTenantCommand extends Command
             if ($this->option('seed')) {
                 $this->info("Seeding database for tenant '{$name}'...");
 
-                $exitCode = Artisan::call('db:seed', [
-                    '--database' => config('easy-multitenancy.database.connection', 'tenant'),
-                    '--force' => true,
-                ]);
-
-                $this->line(Artisan::output());
-
-                if ($exitCode !== self::SUCCESS) {
-                    $this->error("Seeding failed for tenant '{$name}'.");
-
+                if (! $this->seedTenant($name, null)) {
                     return self::FAILURE;
                 }
             }

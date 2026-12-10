@@ -3,11 +3,13 @@
 namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Commands\Concerns\SeedsTenants;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Artisan;
 
 class SeedAllTenantsCommand extends Command
 {
+    use SeedsTenants;
+
     protected $signature = 'tenant:seed-all {--class= : The class name of the seeder}';
 
     protected $description = 'Seed all tenant databases';
@@ -27,21 +29,10 @@ class SeedAllTenantsCommand extends Command
         foreach ($tenants as $tenant) {
             $this->line("Seeding: {$tenant}");
 
-            $options = ['--force' => true];
-
-            if ($class = $this->option('class')) {
-                $options['--class'] = $class;
-            }
-
             Tenant::identify($tenant);
 
             try {
-                $exitCode = Artisan::call('db:seed', $options);
-                $this->line(Artisan::output());
-
-                if ($exitCode !== self::SUCCESS) {
-                    $this->error("Seeding failed for tenant '{$tenant}'.");
-
+                if (! $this->seedTenant($tenant, $this->option('class'))) {
                     return self::FAILURE;
                 }
             } finally {

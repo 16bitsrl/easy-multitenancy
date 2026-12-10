@@ -2,6 +2,7 @@
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
+use Bit16\EasyMultitenancy\Tests\Fixtures\Seeders\FailingPostSeeder;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Seeders\LinkingPostSeeder;
 
 beforeEach(function () {
@@ -23,3 +24,14 @@ it('fills the tenant parameter passed empty inside a tenant', function () {
     expect(route('dashboard', ['tenant' => null], false))->toBe('/acme/dashboard')
         ->and(route('legacy', ['tenant' => '', 'item' => 5], false))->toBe('/acme/legacy/5');
 });
+
+it('reports a failed seeding and what it left in the tenant database', function (string $command) {
+    $arguments = $command === 'tenant:seed' ? ['tenant' => 'acme'] : [];
+
+    $this->artisan($command, $arguments + ['--class' => FailingPostSeeder::class])
+        ->expectsOutputToContain("Seeding failed for tenant 'acme': The seeder broke.")
+        ->expectsOutputToContain('php artisan tenant:migrate acme --fresh && php artisan tenant:seed acme --class=')
+        ->assertExitCode(1);
+
+    expect(Tenant::current())->toBeNull();
+})->with(['tenant:seed', 'tenant:seed-all']);

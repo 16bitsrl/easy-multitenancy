@@ -3,10 +3,13 @@
 namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Commands\Concerns\SeedsTenants;
 use Illuminate\Console\Command;
 
 class SeedTenantCommand extends Command
 {
+    use SeedsTenants;
+
     protected $signature = 'tenant:seed {tenant} {--class= : The class name of the seeder}';
 
     protected $description = 'Seed a specific tenant database';
@@ -26,17 +29,7 @@ class SeedTenantCommand extends Command
         try {
             $this->info("Seeding tenant: {$tenant}");
 
-            $options = ['--force' => true];
-
-            if ($class = $this->option('class')) {
-                $options['--class'] = $class;
-            }
-
-            $exitCode = $this->call('db:seed', $options);
-
-            if ($exitCode !== self::SUCCESS) {
-                $this->error("Seeding failed for tenant '{$tenant}'.");
-
+            if (! $this->seedTenant($tenant, $this->option('class'))) {
                 return self::FAILURE;
             }
         } finally {
