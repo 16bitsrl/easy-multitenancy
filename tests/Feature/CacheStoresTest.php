@@ -140,6 +140,33 @@ it('isolates tenants in an array store kept by the rate limiter and a resolved r
         ->and($cache->get('greeting'))->toBeNull();
 });
 
+it('gives each context its own array store, kept when the context comes back', function () {
+    config()->set('cache.default', 'array');
+    $limiter = app(RateLimiter::class);
+
+    $limiter->hit('picker');
+
+    Tenant::identify('acme');
+    $limiter->hit('login:1');
+    Cache::put('greeting', 'hello from acme');
+    expect(Cache::lock('report', 60)->get())->toBeTrue();
+    Tenant::forget();
+
+    expect($limiter->attempts('picker'))->toBe(1)
+        ->and($limiter->attempts('login:1'))->toBe(0)
+        ->and(Cache::get('greeting'))->toBeNull();
+
+    Tenant::identify('globex');
+    expect($limiter->attempts('login:1'))->toBe(0)
+        ->and(Cache::lock('report', 60)->get())->toBeTrue();
+    Tenant::forget();
+
+    Tenant::identify('acme');
+    expect($limiter->attempts('login:1'))->toBe(1)
+        ->and(Cache::get('greeting'))->toBe('hello from acme')
+        ->and(Cache::lock('report', 60)->get())->toBeFalse();
+});
+
 it('isolates tenants in the rate limiter on a store that is not the default one', function () {
     config()->set('cache.default', 'array');
     config()->set('cache.limiter', 'file');

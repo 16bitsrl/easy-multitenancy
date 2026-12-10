@@ -35,7 +35,7 @@ it('isolates cache stores without key prefix support', function (string $store) 
     Tenant::forget();
 
     Tenant::identify('acme');
-    expect(Cache::get('shared-key'))->toBe($store === 'file' ? 'acme-value' : null);
+    expect(Cache::get('shared-key'))->toBe('acme-value');
 })->with(['file', 'array']);
 
 it('restores the tenant connection configuration on forget', function () {

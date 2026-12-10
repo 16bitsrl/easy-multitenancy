@@ -85,3 +85,17 @@ it('limits how many tenant names one client can try on the tenant picker', funct
     // Showing the picker is not limited.
     $this->get('/')->assertOk();
 });
+
+it('keeps counting the tries on the tenant picker across tenant requests with an in-memory cache', function () {
+    config()->set('cache.default', 'array');
+    $this->createTenant('acme');
+
+    for ($attempt = 1; $attempt <= 19; $attempt++) {
+        $this->post('/', ['tenant' => 'guess-'.$attempt])->assertRedirect('/');
+    }
+
+    $this->get('/acme/dashboard')->assertOk();
+
+    $this->post('/', ['tenant' => 'guess-20'])->assertRedirect('/');
+    $this->post('/', ['tenant' => 'guess-21'])->assertTooManyRequests();
+});

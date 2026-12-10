@@ -8,6 +8,8 @@ use Bit16\EasyMultitenancy\Testing\InteractsWithTenants;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Orchestra\Testbench\TestCase as Orchestra;
 
@@ -48,6 +50,14 @@ class AppTestCase extends Orchestra
             })->name('posts.validate');
             $router->post('files', fn (Request $request) => $request->file('photo')->store('photos', 'public'))->name('files.store');
             $router->get('files/{name}', fn (string $name) => Storage::disk('local')->get($name) ?? 'missing')->name('files.show');
+            $router->get('limited', fn () => 'limited')->middleware('throttle:2,1')->name('limited');
+            $router->get('limiter/read', fn () => 'attempts='.RateLimiter::attempts('probe'))->name('limiter.read');
+            $router->get('cache/read', fn () => 'cached='.Cache::get('greeting', 'none'))->name('cache.read');
+            $router->get('cache/write', function () {
+                Cache::put('greeting', 'from the request');
+
+                return 'written';
+            })->name('cache.write');
             $router->get('session/flash', function () {
                 session()->flash('status', 'saved in '.Tenant::current());
 

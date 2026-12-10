@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use WeakMap;
 
 class TenantManager
 {
@@ -53,6 +54,19 @@ class TenantManager
      * The context the resolved disks belong to: a tenant, or "" central.
      */
     protected string $diskContext = '';
+
+    /**
+     * The context the resolved cache stores belong to: a tenant, or "" central
+     * (also for every tenant when cache isolation is disabled).
+     */
+    protected string $cacheContext = '';
+
+    /**
+     * The content set aside of each in-memory cache store, by context.
+     *
+     * @var WeakMap<ArrayStore, array{context: string, contents: array<string, array{0: array<string, mixed>, 1: array<string, mixed>}>}>|null
+     */
+    protected ?WeakMap $arrayStores = null;
 
     public function identify(string $tenant): void
     {
@@ -193,7 +207,7 @@ class TenantManager
      *
      * Database stores use the tenant database; with cache.prefix_enabled the
      * keys of every store get the tenant prefix, file stores a tenant folder
-     * and in-memory stores start empty.
+     * and in-memory stores the content of the tenant.
      */
     protected function scopeCacheStores(string $tenant, string $connection): void
     {
@@ -238,6 +252,9 @@ class TenantManager
      */
     protected function realignResolvedCacheStores(?string $tenant): void
     {
+        $previous = $this->cacheContext;
+        $context = $this->cacheContext = $tenant ?? '';
+
         if (! app()->resolved('cache')) {
             return;
         }
@@ -262,11 +279,7 @@ class TenantManager
                     $store->setLockDirectory($config['lock_path'] ?? null);
                 }
             } elseif ($store instanceof ArrayStore) {
-                // Keyless: every context starts from an empty store.
-                (function () {
-                    $this->storage = [];
-                    $this->locks = [];
-                })->call($store);
+                $this->switchArrayStore($store, $previous, $context);
             } elseif ($store instanceof DatabaseStore) {
                 $store->setConnection(DB::connection($config['connection'] ?? null));
                 $store->setLockConnection(DB::connection($config['lock_connection'] ?? $config['connection'] ?? null));
@@ -280,6 +293,37 @@ class TenantManager
                 ]);
             }
         }
+    }
+
+    /**
+     * An in-memory store has no key prefix: it holds the content of one
+     * context at a time. Set aside the content of the context being left and
+     * bring back the one of the context entered, so each context finds what
+     * it stored, as a process without tenants would (a test and its requests
+     * share the store: throttles and rate limiters keep counting).
+     */
+    protected function switchArrayStore(ArrayStore $store, string $previous, string $context): void
+    {
+        $this->arrayStores ??= new WeakMap();
+
+        // A store resolved since the last change belongs to the context left.
+        $state = $this->arrayStores[$store] ?? ['context' => $previous, 'contents' => []];
+
+        if ($state['context'] !== $context) {
+            $state['contents'][$state['context']] = (fn () => [$this->storage, $this->locks])->call($store);
+
+            [$storage, $locks] = $state['contents'][$context] ?? [[], []];
+            unset($state['contents'][$context]);
+
+            (function () use ($storage, $locks) {
+                $this->storage = $storage;
+                $this->locks = $locks;
+            })->call($store);
+
+            $state['context'] = $context;
+        }
+
+        $this->arrayStores[$store] = $state;
     }
 
     /**
