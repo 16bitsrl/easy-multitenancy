@@ -10,6 +10,7 @@ use Bit16\EasyMultitenancy\Tests\NoAutoPrefixTestCase;
 use Bit16\EasyMultitenancy\Tests\ParameterCollisionTestCase;
 use Bit16\EasyMultitenancy\Tests\RootRouteTestCase;
 use Bit16\EasyMultitenancy\Tests\TestCase;
+use Bit16\EasyMultitenancy\Tests\WayfinderTestCase;
 
 uses(CentralTestCase::class)->in(__DIR__.'/Central');
 uses(RootRouteTestCase::class)->in(__DIR__.'/RootRoute');
@@ -20,4 +21,5 @@ uses(LivewireTestCase::class)->in(__DIR__.'/Livewire');
 uses(AppTestCase::class)->in(__DIR__.'/Testing');
 uses(LaravelAppTestCase::class)->in(__DIR__.'/LaravelApp');
 uses(LaravelAppWithTenantsTestCase::class)->in(__DIR__.'/LaravelAppWithTenants');
+uses(WayfinderTestCase::class)->in(__DIR__.'/Wayfinder');
 uses(TestCase::class)->in(__DIR__.'/Feature');

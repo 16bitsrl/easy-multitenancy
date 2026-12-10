@@ -1,0 +1,180 @@
+<?php
+
+use Bit16\EasyMultitenancy\Exceptions\WayfinderPatchException;
+use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\View;
+use Bit16\EasyMultitenancy\Tests\WayfinderTestCase;
+use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
+
+// Contract tests against the installed laravel/wayfinder: they read and run
+// the files it generates.
+
+function generateWayfinder(string $path): int
+{
+    return Artisan::call('wayfinder:generate', ['--path' => $path, '--with-form' => true]);
+}
+
+/** @return array<string, string> */
+function generatedFiles(string $path): array
+{
+    $files = [];
+
+    foreach (File::allFiles($path) as $file) {
+        $files[$file->getRelativePathname()] = $file->getContents();
+    }
+
+    return $files;
+}
+
+it('generates tenant routes without the tenant segment, as in the app without tenants', function () {
+    expect(generateWayfinder($this->generatedPath))->toBe(0);
+
+    foreach (generatedFiles($this->generatedPath) as $name => $content) {
+        expect($content)->not->toContain('{tenant}', $name);
+    }
+
+    $passkeys = File::get($this->generatedPath.'/routes/passkey/index.ts');
+
+    // A single parameter keeps its scalar shorthand: destroy(passkey.id).
+    expect($passkeys)
+        ->toContain("url: '/user/passkeys/{passkey}'")
+        ->toContain("typeof args === 'string' || typeof args === 'number'");
+});
+
+it('links the tenant of the page in the browser', function () {
+    generateWayfinder($this->generatedPath);
+
+    expect($this->runGenerated([
+        'home' => ['routes/index.ts', 'm.home().url'],
+        'home_query' => ['routes/index.ts', "m.home.url({ query: { tab: 'a' } })"],
+        'login' => ['routes/index.ts', 'm.login().url'],
+        'login_form' => ['routes/login/index.ts', 'm.store.form().action'],
+        'profile_form' => ['routes/profile/index.ts', 'm.update.form().action'],
+        'passkey' => ['routes/passkey/index.ts', 'm.destroy(42).url'],
+        'passkey_action' => ['actions/Bit16/EasyMultitenancy/Tests/Fixtures/Wayfinder/PasskeyController.ts', 'm.destroy({ passkey: 7 }).url'],
+        'pricing' => ['routes/index.ts', 'm.pricing().url'],
+        'health' => ['routes/index.ts', 'm.health().url'],
+        'well_known' => ['routes/well-known/index.ts', 'm.passkeys().url'],
+    ], 'acme'))->toBe([
+        'home' => '/acme',
+        'home_query' => '/acme?tab=a',
+        'login' => '/acme/login',
+        'login_form' => '/acme/login',
+        'profile_form' => '/acme/settings/profile?_method=PATCH',
+        'passkey' => '/acme/user/passkeys/42',
+        'passkey_action' => '/acme/user/passkeys/7',
+        'pricing' => '/pricing',
+        'health' => '/up',
+        'well_known' => '/.well-known/passkey-endpoints',
+    ]);
+})->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
+
+it('prefixes the tenant even when it is named like the first segment of a route', function () {
+    generateWayfinder($this->generatedPath);
+
+    expect($this->runGenerated(['profile' => ['routes/profile/index.ts', 'm.edit().url']], 'settings'))
+        ->toBe(['profile' => '/settings/settings/profile'])
+        ->and($this->runGenerated(['passkey' => ['routes/passkey/index.ts', 'm.destroy(7).url']], 'user'))
+        ->toBe(['passkey' => '/user/user/passkeys/7']);
+})->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
+
+it('leaves the links of a page outside tenants unprefixed, instead of guessing the tenant from its URL', function () {
+    generateWayfinder($this->generatedPath);
+
+    expect($this->runGenerated(['login' => ['routes/index.ts', 'm.login().url']], null))
+        ->toBe(['login' => '/login']);
+})->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
+
+it('links a placeholder for the tenant during server-side rendering, without state shared between requests', function () {
+    generateWayfinder($this->generatedPath);
+
+    expect($this->runGenerated([
+        'login' => ['routes/index.ts', 'm.login().url'],
+        'home' => ['routes/index.ts', 'm.home().url'],
+        'pricing' => ['routes/index.ts', 'm.pricing().url'],
+    ], null, browser: false))->toBe([
+        'login' => '/__em_tenant__/login',
+        'home' => '/__em_tenant__',
+        'pricing' => '/pricing',
+    ]);
+})->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
+
+it('patches each generated file once', function () {
+    generateWayfinder($this->generatedPath);
+    $patched = generatedFiles($this->generatedPath);
+
+    app(WayfinderIntegration::class)->patch($this->generatedPath, config('app.url'));
+
+    expect(generatedFiles($this->generatedPath))->toBe($patched)
+        ->and(substr_count($patched['routes/index.ts'], 'login.url = __emWithTenantUrl(login.url)'))->toBe(1)
+        ->and(substr_count($patched['wayfinder/index.ts'], 'export const withTenantPrefix'))->toBe(1);
+});
+
+it('keeps the package tenant picker out of the generated actions', function () {
+    generateWayfinder($this->generatedPath);
+
+    expect(File::exists($this->generatedPath.'/actions/Bit16/EasyMultitenancy/Http/Controllers/CentralHomeController.ts'))->toBeFalse();
+});
+
+it('puts the tenant routes back after generating in the same process', function () {
+    $routes = app(Router::class)->getRoutes();
+
+    generateWayfinder($this->generatedPath);
+
+    expect(app(Router::class)->getRoutes())->toBe($routes)
+        ->and($routes->getByName('login')->uri())->toBe('{tenant}/login')
+        ->and(route('login', ['tenant' => 'acme'], false))->toBe('/acme/login');
+
+    $this->createTenant('acme');
+    $this->get('/acme/login')->assertOk()->assertSee('login');
+});
+
+it('generates the routes from cached routes as well', function () {
+    // What the route cache loads: a compiled collection, whose routes are new
+    // objects each time they are read.
+    $router = app(Router::class);
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+
+    expect(generateWayfinder($this->generatedPath))->toBe(0);
+
+    foreach (generatedFiles($this->generatedPath) as $name => $content) {
+        expect($content)->not->toContain('{tenant}', $name);
+    }
+
+    expect($this->runGenerated([
+        'login' => ['routes/index.ts', 'm.login().url'],
+        'passkey' => ['routes/passkey/index.ts', 'm.destroy(42).url'],
+        'passkey_action' => ['actions/Bit16/EasyMultitenancy/Tests/Fixtures/Wayfinder/PasskeyController.ts', 'm.destroy(7).url'],
+    ], 'acme'))->toBe([
+        'login' => '/acme/login',
+        'passkey' => '/acme/user/passkeys/42',
+        'passkey_action' => '/acme/user/passkeys/7',
+    ]);
+})->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
+
+it('fails loudly when it cannot recognize the files Wayfinder generates', function () {
+    // A future Wayfinder writing its route definitions another way.
+    View::prependNamespace('wayfinder', __DIR__.'/../Fixtures/Wayfinder/unknown-layout');
+
+    generateWayfinder($this->generatedPath);
+})->throws(WayfinderPatchException::class, 'could not add the tenant');
+
+it('puts the tenant after the path of an app served from a folder', function () {
+    config()->set('app.url', 'http://localhost/shop');
+
+    generateWayfinder($this->generatedPath);
+
+    expect($this->runGenerated([
+        'home' => ['routes/index.ts', 'm.home().url'],
+        'home_query' => ['routes/index.ts', "m.home.url({ query: { tab: 'a' } })"],
+        'login' => ['routes/index.ts', 'm.login().url'],
+        'pricing' => ['routes/index.ts', 'm.pricing().url'],
+    ], 'acme'))->toBe([
+        'home' => '/shop/acme',
+        'home_query' => '/shop/acme?tab=a',
+        'login' => '/shop/acme/login',
+        'pricing' => '/shop/pricing',
+    ]);
+})->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');

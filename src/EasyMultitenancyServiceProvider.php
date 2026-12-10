@@ -19,7 +19,10 @@ use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
+use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Auth\Middleware\Authenticate;
+use Illuminate\Console\Events\CommandFinished;
+use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
@@ -76,6 +79,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->alias('tenant', TenantManager::class);
 
         $this->app->singleton(QueueTenantInjector::class);
+        $this->app->singleton(WayfinderIntegration::class);
 
         $this->app->singleton('url', function ($app) {
             $routes = $app['router']->getRoutes();
@@ -134,6 +138,60 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         if (config('easy-multitenancy.queue.tenant_aware', true)) {
             $this->registerQueueTenantInjection();
         }
+
+        $this->registerWayfinderIntegration();
+    }
+
+    /**
+     * Generate the TypeScript routes of laravel/wayfinder as in the app
+     * without tenants, then add the tenant of the page to their URLs (see
+     * WayfinderIntegration). The build runs the command in its own process,
+     * often with the routes cached.
+     */
+    protected function registerWayfinderIntegration(): void
+    {
+        if (! $this->app->runningInConsole()) {
+            return;
+        }
+
+        Event::listen(CommandStarting::class, function (CommandStarting $event) {
+            if ($event->command === 'wayfinder:generate') {
+                $this->app->make(WayfinderIntegration::class)->hideTenantSegment($this->app->make(Router::class));
+            }
+        });
+
+        Event::listen(CommandFinished::class, function (CommandFinished $event) {
+            $integration = $this->app->make(WayfinderIntegration::class);
+
+            if ($event->command !== 'wayfinder:generate' || ! $integration->hidingTenantSegment()) {
+                return;
+            }
+
+            $integration->restoreTenantSegment($this->app->make(Router::class));
+
+            if ($event->exitCode !== 0) {
+                return;
+            }
+
+            $path = $event->input->hasOption('path') ? $event->input->getOption('path') : null;
+
+            $integration->patch(
+                is_string($path) && $path !== '' ? $path : resource_path('js'),
+                $this->wayfinderRoot(),
+            );
+        });
+    }
+
+    /**
+     * The root Wayfinder writes before each URL: the forced root of the URL
+     * generator, or the app URL.
+     */
+    protected function wayfinderRoot(): string
+    {
+        $url = $this->app->make('url');
+        $forced = (fn () => $this->forcedRoot ?? null)->call($url);
+
+        return is_string($forced) && $forced !== '' ? $forced : (string) config('app.url');
     }
 
     /**
