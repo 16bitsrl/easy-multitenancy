@@ -6,6 +6,7 @@ use Bit16\EasyMultitenancy\Facades\Tenant;
 use Closure;
 use Illuminate\Broadcasting\Broadcasters\Broadcaster;
 use Illuminate\Contracts\Broadcasting\Broadcaster as BroadcasterContract;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /**
@@ -71,6 +72,16 @@ class TenantBroadcaster extends Broadcaster
         }
 
         if (! str_starts_with($name, self::prefix($tenant))) {
+            if (! str_starts_with($name, self::prefix(''))) {
+                // Most likely a frontend written for the app without tenants:
+                // the failure is otherwise silent for public channels.
+                Log::warning('easy-multitenancy: a channel named without the tenant was refused in a tenant. Events of a tenant are broadcast on its own channels: subscribe to the name given by Tenant::channel(), or let the script the package adds to tenant pages rename the channels of Echo (Pusher or Reverb connections).', [
+                    'tenant' => $tenant,
+                    'channel' => $channel,
+                    'expected' => self::channelOf($tenant, $channel),
+                ]);
+            }
+
             throw new AccessDeniedHttpException();
         }
 

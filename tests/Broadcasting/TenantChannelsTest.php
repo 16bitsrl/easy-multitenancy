@@ -7,6 +7,7 @@ use Illuminate\Foundation\Auth\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 
@@ -155,4 +156,18 @@ it('keeps apart the channels of the app named like those of a tenant', function 
 
     authorizeChannel($this, '/acme/broadcasting/auth', $channel)->assertOk();
     authorizeChannel($this, '/api/broadcasting/auth', 'private-tenant.5.alerts')->assertOk();
+});
+
+it('logs why it refuses, in a tenant, a channel named without the tenant', function () {
+    Log::spy();
+
+    authorizeChannel($this, '/acme/broadcasting/auth', 'private-orders.1')->assertForbidden();
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context) => str_contains($message, 'Tenant::channel(')
+        && $context === ['tenant' => 'acme', 'channel' => 'private-orders.1', 'expected' => 'private-tenant@acme.orders.1'])->once();
+
+    // Channels of another tenant are refused without help.
+    authorizeChannel($this, '/acme/broadcasting/auth', 'private-tenant@globex.orders.1')->assertForbidden();
+
+    Log::shouldHaveReceived('warning')->once();
 });
