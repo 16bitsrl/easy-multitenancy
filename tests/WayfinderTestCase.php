@@ -63,6 +63,9 @@ class WayfinderTestCase extends TestCase
             $router->get('page', fn () => response(static::PAGE))->name('page');
             $router->get('data', fn () => ['page' => 'data'])->name('data');
             $router->get('view-page', fn () => view('page', ['title' => 'Page']))->name('view-page');
+            $router->get('mentions-meta', fn () => response(str_replace('<body>Page', '<body><p>name="easy-multitenancy-tenant"</p>', static::PAGE)))->name('mentions-meta');
+            // Rendered on the server without the SSR gateway of the package.
+            $router->get('ssr-page', fn () => response(str_replace('<body>Page', '<body><a href="/__em_tenant__/login">Login</a><script>{"url":"\\/__em_tenant__\\/login"}</script>Page', static::PAGE)))->name('ssr-page');
             // Paths of central pages too: another method, the same method.
             $router->post('pricing', fn () => 'subscribed')->name('subscribe');
             $router->get('about', fn () => 'about the team')->name('team.about');

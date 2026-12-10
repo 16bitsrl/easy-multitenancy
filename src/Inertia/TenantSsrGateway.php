@@ -3,18 +3,15 @@
 namespace Bit16\EasyMultitenancy\Inertia;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Frontend\TenantPage;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
-use Closure;
-use Inertia\Ssr\ConfiguresSsrRequests;
-use Inertia\Ssr\DisablesSsr;
-use Inertia\Ssr\ExcludesSsrPaths;
 use Inertia\Ssr\Gateway;
 use Inertia\Ssr\HasHealthCheck;
 use Inertia\Ssr\Response;
 
 /**
- * Server-side rendering of tenant pages with Inertia v3 (only registered when
- * its SSR interfaces exist).
+ * Server-side rendering of tenant pages with Inertia v2 (v3 adds the options
+ * of its gateway, see TenantSsrGatewayWithOptions).
  *
  * One Node server renders the pages of every tenant, and the generated
  * Wayfinder routes cannot know the tenant there. So the server never sees it:
@@ -23,7 +20,7 @@ use Inertia\Ssr\Response;
  * match, as in the browser), and the placeholder becomes the tenant in the
  * rendered HTML. Nothing is kept in Node between requests.
  */
-class TenantSsrGateway implements ConfiguresSsrRequests, DisablesSsr, ExcludesSsrPaths, Gateway, HasHealthCheck
+class TenantSsrGateway implements Gateway, HasHealthCheck
 {
     public function __construct(
         protected Gateway $inner,
@@ -48,6 +45,8 @@ class TenantSsrGateway implements ConfiguresSsrRequests, DisablesSsr, ExcludesSs
         if ($response === null) {
             return null;
         }
+
+        request()->attributes->set(TenantPage::SSR_RENDERED, true);
 
         return new Response(
             $this->withTenant($response->head, $tenant, $placeholder, $escape),
@@ -107,30 +106,6 @@ class TenantSsrGateway implements ConfiguresSsrRequests, DisablesSsr, ExcludesSs
         }
 
         return str_replace($escape, $placeholder, $html);
-    }
-
-    public function disable(Closure|bool $condition): void
-    {
-        if ($this->inner instanceof DisablesSsr) {
-            $this->inner->disable($condition);
-        }
-    }
-
-    /**
-     * @param  array<int, string>|string  $paths
-     */
-    public function except(array|string $paths): void
-    {
-        if ($this->inner instanceof ExcludesSsrPaths) {
-            $this->inner->except($paths);
-        }
-    }
-
-    public function configureRequestUsing(?Closure $callback = null): void
-    {
-        if ($this->inner instanceof ConfiguresSsrRequests) {
-            $this->inner->configureRequestUsing($callback);
-        }
     }
 
     public function isHealthy(): bool

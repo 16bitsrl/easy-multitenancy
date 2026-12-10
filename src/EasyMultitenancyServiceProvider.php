@@ -16,6 +16,7 @@ use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Inertia\TenantResponseFactory;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
+use Bit16\EasyMultitenancy\Inertia\TenantSsrGatewayWithOptions;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
@@ -46,7 +47,11 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Inertia\ResponseFactory;
+use Inertia\Ssr\ConfiguresSsrRequests;
+use Inertia\Ssr\DisablesSsr;
+use Inertia\Ssr\ExcludesSsrPaths;
 use Inertia\Ssr\Gateway;
+use Inertia\Ssr\HasHealthCheck;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -136,22 +141,22 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
     }
 
     /**
-     * Render tenant pages on the server with Inertia v3 (see TenantSsrGateway).
-     * Earlier versions lack the interfaces the gateway implements.
+     * Render tenant pages on the server with Inertia (see TenantSsrGateway),
+     * keeping the options of the gateway of v3.
      */
     protected function registerInertiaSsrGateway(): void
     {
-        $interfaces = ['Gateway', 'DisablesSsr', 'ExcludesSsrPaths', 'ConfiguresSsrRequests', 'HasHealthCheck'];
-
-        foreach ($interfaces as $interface) {
-            if (! interface_exists('Inertia\\Ssr\\'.$interface)) {
-                return;
-            }
+        if (! interface_exists(Gateway::class) || ! interface_exists(HasHealthCheck::class)) {
+            return;
         }
 
-        $this->app->extend(Gateway::class, fn (Gateway $gateway) => $gateway instanceof TenantSsrGateway
-            ? $gateway
-            : new TenantSsrGateway($gateway));
+        $gateway = interface_exists(DisablesSsr::class) && interface_exists(ExcludesSsrPaths::class) && interface_exists(ConfiguresSsrRequests::class)
+            ? TenantSsrGatewayWithOptions::class
+            : TenantSsrGateway::class;
+
+        $this->app->extend(Gateway::class, fn (Gateway $inner) => $inner instanceof TenantSsrGateway
+            ? $inner
+            : new $gateway($inner));
     }
 
     /**

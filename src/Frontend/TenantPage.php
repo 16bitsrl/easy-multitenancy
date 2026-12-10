@@ -5,6 +5,7 @@ namespace Bit16\EasyMultitenancy\Frontend;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Http\Response as IlluminateResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Vite;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -21,7 +22,18 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 class TenantPage
 {
+    /**
+     * The request attribute telling that the SSR gateway of the package
+     * rendered the page (see TenantSsrGateway).
+     */
+    public const SSR_RENDERED = 'easy-multitenancy.ssr-rendered';
+
     protected static ?string $passkeysScript = null;
+
+    /**
+     * Whether a page rendered without the SSR gateway was logged.
+     */
+    protected static bool $warned = false;
 
     public function decorate(Request $request, Response $response, string $tenant): Response
     {
@@ -39,16 +51,15 @@ class TenantPage
             $tags .= $this->passkeysScript($request, $tenant);
         }
 
-        $content = (string) $response->getContent();
+        $sent = (string) $response->getContent();
+        $content = $this->withTenantRendered($request, $sent, $tenant);
 
-        if ($tags === '' || str_contains($content, 'name="'.WayfinderIntegration::META.'"')) {
-            return $response;
+        if ($tags !== '' && ! $this->hasMeta($content)) {
+            // First in the head, before the scripts of the page.
+            $content = preg_replace('/<head\b[^>]*>/i', '$0'.str_replace(['\\', '$'], ['\\\\', '\\$'], $tags), $content, 1) ?? $content;
         }
 
-        // First in the head, before the scripts of the page.
-        $content = preg_replace('/<head\b[^>]*>/i', '$0'.str_replace(['\\', '$'], ['\\\\', '\\$'], $tags), $content, 1, $count);
-
-        if (is_string($content) && $count === 1) {
+        if ($content !== $sent) {
             // Keep what the response was made from (the view, whose data the
             // assertions of tests read, as Inertia's assertInertia() does):
             // only the HTML sent changes.
@@ -62,6 +73,41 @@ class TenantPage
         }
 
         return $response;
+    }
+
+    /**
+     * The tenant in the links of a page rendered on the server without the
+     * SSR gateway of the package (another Inertia version, or a gateway of
+     * the app), where the generated routes wrote a placeholder for it.
+     */
+    protected function withTenantRendered(Request $request, string $content, string $tenant): string
+    {
+        $placeholder = WayfinderIntegration::SSR_PLACEHOLDER;
+
+        if ($request->attributes->get(self::SSR_RENDERED) === true || ! str_contains($content, '/'.$placeholder)) {
+            return $content;
+        }
+
+        if (! static::$warned) {
+            static::$warned = true;
+
+            Log::warning('easy-multitenancy: a tenant page was rendered on the server (Inertia server-side rendering) without the SSR gateway of the package, which this Inertia version or a gateway of the app replaces. The tenant was put in its links, but the page URL seen during rendering keeps the tenant: the active state of links may differ until the page is hydrated.', [
+                'tenant' => $tenant,
+                'url' => $request->fullUrl(),
+            ]);
+        }
+
+        return (string) preg_replace('#(?<=/)'.preg_quote($placeholder, '#').'(?=[/?\#"\'\\\\<\s]|$)#', $tenant, $content);
+    }
+
+    /**
+     * Whether the head of the page already has the meta tag of the tenant
+     * (the page decorated once already); the body may mention it.
+     */
+    protected function hasMeta(string $content): bool
+    {
+        return preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $content, $head) === 1
+            && str_contains($head[1], 'name="'.WayfinderIntegration::META.'"');
     }
 
     protected function isPage(Response $response): bool

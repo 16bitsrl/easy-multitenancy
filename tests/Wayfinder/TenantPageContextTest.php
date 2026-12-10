@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\View;
 
 beforeEach(function () {
@@ -28,4 +29,22 @@ it('adds no meta tag outside tenants, to responses other than pages, or to Inert
     $this->get('/about')->assertOk()->assertDontSee('easy-multitenancy-tenant', false);
     $this->get('/acme/data')->assertOk()->assertExactJson(['page' => 'data']);
     $this->get('/acme/login')->assertOk()->assertSee('login')->assertDontSee('easy-multitenancy-tenant', false);
+});
+
+it('gives the tenant to links rendered on the server without the SSR gateway of the package, and warns', function () {
+    Log::spy();
+
+    $this->get('/acme/ssr-page')
+        ->assertOk()
+        ->assertSee('<a href="/acme/login">Login</a>', false)
+        ->assertSee('{"url":"\\/acme\\/login"}', false)
+        ->assertDontSee('__em_tenant__', false);
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message) => str_contains($message, 'server-side rendering'))->once();
+});
+
+it('tells the tenant to a page whose body mentions the meta tag', function () {
+    $this->get('/acme/mentions-meta')
+        ->assertOk()
+        ->assertSee('<head><meta name="easy-multitenancy-tenant" content="acme">', false);
 });
