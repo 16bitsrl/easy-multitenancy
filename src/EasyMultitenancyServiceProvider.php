@@ -489,8 +489,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                     $app->make('tenant')->flushSessionState();
                 }
 
-                if ($app->resolved('url')) {
-                    $app->make('url')->defaults([$this->tenantParameter() => null]);
+                if ($app->resolved('url') && ($url = $app->make('url')) instanceof TenantUrlGenerator) { // @phpstan-ignore instanceof.alwaysTrue
+                    $url->useRequestTenant(null);
                 }
             });
         }

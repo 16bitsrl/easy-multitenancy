@@ -1,6 +1,9 @@
 <?php
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Foundation\Http\Events\RequestHandled;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\URL;
 
 beforeEach(function () {
     $this->createTenant('acme');
@@ -28,13 +31,38 @@ it('does not carry the tenant url default over to later requests', function () {
     expect(route('dashboard', [], false))->toBe('/?to=%2Fdashboard');
 });
 
-it('clears the tenant url default on octane request boundaries', function () {
-    Tenant::identify('acme');
-    URL::defaults(['tenant' => 'acme']);
+it('clears the tenant of the request on octane request boundaries', function () {
+    $generated = null;
+    // Response phase: the tenant was left, the request's one is still used.
+    Event::listen(RequestHandled::class, function () use (&$generated) {
+        $this->app['events']->dispatch('Laravel\Octane\Events\RequestReceived');
+        $generated = route('dashboard', [], false);
+    });
 
-    $this->app['events']->dispatch('Laravel\Octane\Events\RequestReceived');
+    $this->get('/acme/dashboard')->assertOk();
 
-    expect(route('dashboard', [], false))->toBe('/?to=%2Fdashboard');
+    expect($generated)->toBe('/?to=%2Fdashboard');
+});
+
+it('links a tenant passed positionally from inside another tenant', function () {
+    $this->createTenant('globex');
+    Tenant::identify('globex');
+
+    expect(route('dashboard', 'acme', false))->toBe('/acme/dashboard')
+        ->and(route('dashboard', ['acme'], false))->toBe('/acme/dashboard')
+        ->and(route('legacy', ['acme', 5], false))->toBe('/acme/legacy/5')
+        // Parameters that leave the tenant out get the current one.
+        ->and(route('legacy', [5], false))->toBe('/globex/legacy/5')
+        ->and(route('legacy', ['item' => 5], false))->toBe('/globex/legacy/5')
+        ->and(route('posts.by-title', ['first'], false))->toBe('/globex/posts-by-title/first');
+});
+
+it('keeps a URL default the app set itself after a tenant request', function () {
+    URL::defaults(['locale' => 'it', 'tenant' => 'kept']);
+
+    $this->get('/acme/dashboard')->assertOk();
+
+    expect(URL::getDefaultParameters())->toMatchArray(['locale' => 'it', 'tenant' => 'kept']);
 });
 
 it('keeps tenant-prefixed group routes working once routes are cached', function () {

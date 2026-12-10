@@ -82,6 +82,20 @@ it('links a tenant passed positionally straight to its page', function () {
         ->and(route('legacy', [5], false))->toBe('/?to=%2Flegacy%2F5');
 });
 
+it('links the tenant picker when the tenant is given empty', function () {
+    expect(route('dashboard', ['tenant' => null], false))->toBe('/?to=%2Fdashboard')
+        ->and(route('dashboard', ['tenant' => ''], false))->toBe('/?to=%2Fdashboard')
+        ->and(route('legacy', ['tenant' => null, 'item' => 5], false))->toBe('/?to=%2Flegacy%2F5');
+});
+
+it('links the tenant picker from an app served from a folder named like the start of the placeholder', function (string $folder) {
+    $server = ['SCRIPT_NAME' => "/{$folder}/index.php", 'SCRIPT_FILENAME' => "/var/www/{$folder}/index.php"];
+
+    $this->call('GET', "/{$folder}/.well-known/passkey-endpoints", [], [], [], $server)
+        ->assertOk()
+        ->assertJson(['enroll' => "http://localhost/{$folder}?to=%2Fdashboard"]);
+})->with(['t', 'ten', 'tenant', 'sub']);
+
 it('signs URLs of tenant pages given the tenant positionally', function () {
     $this->createTenant('acme');
     app('router')->middleware(['web', 'tenant', 'signed'])->get('{tenant}/invitation', fn () => 'invited to '.Tenant::current())->name('invitation');

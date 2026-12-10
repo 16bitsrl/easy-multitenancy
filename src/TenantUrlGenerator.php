@@ -65,13 +65,30 @@ class TenantUrlGenerator extends UrlGenerator
         return false;
     }
 
+    /**
+     * The tenant of the request being handled. It is left before the response
+     * goes back through the outer middleware (Livewire injects its update URL
+     * there): URLs generated then still belong to it. Kept here, not as a URL
+     * default: the default of the "tenant" parameter is the app's own (a panel
+     * of Filament with tenancy fills its "{tenant}" with it).
+     */
+    protected ?string $requestTenant = null;
+
+    /**
+     * @internal Set by the tenant middleware for the response phase.
+     */
+    public function useRequestTenant(?string $tenant): void
+    {
+        $this->requestTenant = $tenant;
+    }
+
     /** @return array<string, mixed> */
     public function getDefaultParameters()
     {
         $defaults = parent::getDefaultParameters();
 
         $parameter = $this->tenantParameter();
-        $tenant = app('tenant')->current();
+        $tenant = $this->resolveTenant();
 
         if ($tenant && ! isset($defaults[$parameter])) {
             $defaults[$parameter] = $tenant;
@@ -92,14 +109,21 @@ class TenantUrlGenerator extends UrlGenerator
         // A route with its own parameter named like the tenant one has the
         // tenant segment under another name.
         $parameter = TenantParameter::of($route) ?? $this->tenantParameter();
-        $tenant = $this->resolveTenant($this->tenantParameter());
+        $tenant = $this->resolveTenant();
         $routeIsTenantScoped = str_contains($route->uri(), '{'.$parameter.'}');
         $excluded = $this->shouldExcludeRoute($route, $route->getName(), $route->uri());
 
+        // Given empty, the tenant is not given (Filament passes the tenant of
+        // its panel, null without tenancy).
+        if (array_key_exists($parameter, $parameters) && in_array($parameters[$parameter], [null, ''], true)) {
+            unset($parameters[$parameter]);
+        }
+
         // Supply the tenant parameter for tenant-scoped routes when it wasn't
-        // passed (e.g. Livewire calling toRoute() directly), or was passed
-        // empty (Filament passes the tenant of its panel, null without tenancy).
-        if ($tenant && $routeIsTenantScoped && ! $excluded && in_array($parameters[$parameter] ?? null, [null, ''], true)) {
+        // passed (e.g. Livewire calling toRoute() directly), even
+        // positionally ("route('dashboard', 'acme')").
+        if ($tenant && $routeIsTenantScoped && ! $excluded && ! isset($parameters[$parameter])
+            && ! $this->givesTenantPositionally($route, $parameters, $parameter)) {
             $parameters = array_merge($parameters, [$parameter => $tenant]);
         }
 
@@ -112,15 +136,16 @@ class TenantUrlGenerator extends UrlGenerator
             return parent::toRoute($picker, ['to' => $this->pathInTenant($route, $parameters)], $absolute);
         }
 
-        $url = $parameter === $this->tenantParameter()
-            ? parent::toRoute($route, $parameters, $absolute)
-            : $this->withoutTenantDefault(fn () => parent::toRoute($route, $parameters, $absolute));
+        $url = parent::toRoute($route, $parameters, $absolute);
 
         // Safety net: some packages (notably Livewire when routes are cached)
         // generate URLs from a route object captured before tenant prefixing
         // ran, so the route has no {tenant} segment. Prefix the resulting path.
-        if ($tenant && ! $routeIsTenantScoped && ! $excluded && ! $this->isRelativeRedirect($route)) {
-            $url = $this->prefixGeneratedUrl($url, $tenant);
+        // Route::redirect() builds such a route for its destination, which may
+        // be relative to the page, or a central page.
+        if ($tenant && ! $routeIsTenantScoped && ! $excluded
+            && ! $this->isRelativeRedirect($route) && ! $this->isCentralPath($route->uri())) {
+            $url = $this->prefixGeneratedUrl($url, $tenant, $absolute);
         }
 
         return $url;
@@ -144,23 +169,25 @@ class TenantUrlGenerator extends UrlGenerator
     }
 
     /**
-     * Generate a URL without the tenant as default of the parameter that bears
-     * its name, which belongs to the route (it is "tenant" in Filament panels).
+     * Whether the tenant is among the parameters given by position: they are
+     * more than the other parameters of the route left to fill, and fill the
+     * route's parameters in order, the tenant first ("route('legacy',
+     * ['acme', 5])"). Fewer leave the tenant out ("route('legacy', [5])").
      *
-     * @param  callable(): string  $generate
+     * @param  array<int|string, mixed>  $parameters
      */
-    protected function withoutTenantDefault(callable $generate): string
+    protected function givesTenantPositionally(Route $route, array $parameters, string $parameter): bool
     {
-        $generator = $this->routeUrl();
-        $defaults = $generator->defaultParameters;
+        $positional = count(array_filter(array_keys($parameters), 'is_int'));
 
-        unset($generator->defaultParameters[$this->tenantParameter()]);
-
-        try {
-            return $generate();
-        } finally {
-            $generator->defaultParameters = $defaults;
+        if ($positional === 0) {
+            return false;
         }
+
+        $others = array_diff($route->parameterNames(), [$parameter]);
+        $named = array_merge(array_keys(array_filter(parent::getDefaultParameters(), fn ($value) => $value !== null)), array_keys($parameters));
+
+        return $positional > count(array_diff($others, $named));
     }
 
     /**
@@ -195,7 +222,7 @@ class TenantUrlGenerator extends UrlGenerator
     {
         $required = array_diff($route->parameterNames(), array_keys($route->getOptionalParameterNames()));
         $defaults = array_filter(parent::getDefaultParameters(), fn ($value) => $value !== null);
-        $given = array_merge(array_keys($defaults), array_keys($parameters));
+        $given = array_merge(array_keys($defaults), array_keys(array_filter($parameters, fn ($value) => ! in_array($value, [null, ''], true))));
 
         $named = count(array_intersect($required, array_filter($given, 'is_string')));
         $positional = count(array_filter(array_keys($parameters), 'is_int'));
@@ -212,17 +239,12 @@ class TenantUrlGenerator extends UrlGenerator
     protected function pathInTenant(Route $route, array $parameters): string
     {
         $parameter = TenantParameter::of($route) ?? $this->tenantParameter();
-        $path = parent::toRoute($route, array_merge([$parameter => self::PICKER_PLACEHOLDER], $parameters), false);
+        $path = parent::toRoute($route, array_merge($parameters, [$parameter => self::PICKER_PLACEHOLDER]), false);
 
-        // Relative paths start with the path of the root URL ("/app" when the
-        // app is published under a folder): the picker adds it back.
-        $root = rtrim((string) parse_url($this->formatRoot($this->formatScheme()), PHP_URL_PATH), '/');
-
-        if ($root !== '' && str_starts_with($path, $root)) {
-            $path = substr($path, strlen($root));
-        }
-
-        $rest = substr($path, strlen('/'.self::PICKER_PLACEHOLDER));
+        // What follows the placeholder: relative paths may start with the path
+        // of a forced root URL ("/app"), which the picker adds back.
+        $placeholder = '/'.self::PICKER_PLACEHOLDER;
+        $rest = substr($path, (int) strpos($path, $placeholder) + strlen($placeholder));
 
         return '/'.ltrim($rest, '/');
     }
@@ -273,21 +295,19 @@ class TenantUrlGenerator extends UrlGenerator
     }
 
     /**
-     * Resolve the active tenant from the request-time context, falling back to
-     * the registered URL default so generation keeps working in the response
-     * phase (after the tenant has been forgotten).
+     * The active tenant, or the one of the request in its response phase
+     * (once the tenant has been left).
      */
-    protected function resolveTenant(string $parameter): ?string
+    protected function resolveTenant(): ?string
     {
-        return app('tenant')->current()
-            ?? (parent::getDefaultParameters()[$parameter] ?? null);
+        return app('tenant')->current() ?? $this->requestTenant;
     }
 
     /**
      * Insert the tenant segment into an already generated URL's path when it is
      * missing, leaving the scheme/host (for absolute URLs) untouched.
      */
-    protected function prefixGeneratedUrl(string $url, string $tenant): string
+    protected function prefixGeneratedUrl(string $url, string $tenant, bool $absolute): string
     {
         $root = '';
         $path = $url;
@@ -297,6 +317,19 @@ class TenantUrlGenerator extends UrlGenerator
             $path = $matches[2] ?? '/';
         } elseif (! str_starts_with($path, '/')) {
             $path = '/'.$path;
+        }
+
+        // The tenant goes after the path of the root URL (a folder, a forced
+        // root URL), which relative paths keep unless it is the request's own.
+        $base = rtrim((string) parse_url($this->formatRoot($this->formatScheme()), PHP_URL_PATH), '/');
+
+        if (! $absolute && ($requestBase = $this->request->getBaseUrl()) !== '' && str_starts_with($base, $requestBase)) {
+            $base = substr($base, strlen($requestBase));
+        }
+
+        if ($base !== '' && ($path === $base || str_starts_with($path, $base.'/'))) {
+            $root .= $base;
+            $path = substr($path, strlen($base)) ?: '/';
         }
 
         $segment = '/'.$tenant;

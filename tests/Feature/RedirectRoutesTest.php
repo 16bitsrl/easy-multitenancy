@@ -1,5 +1,7 @@
 <?php
 
+use Illuminate\Support\Facades\URL;
+
 /*
  * Route::redirect() inside a tenant: a relative destination is resolved by the
  * browser from the tenant page, so it already is in the tenant.
@@ -26,4 +28,27 @@ it('redirects to another site unchanged', function () {
     $response = $this->get('/acme/docs')->assertRedirect();
 
     expect($response->headers->get('Location'))->toBe('https://example.com/docs');
+});
+
+it('redirects to a central page from a tenant', function () {
+    $response = $this->get('/acme/old-pricing')->assertRedirect();
+
+    expect($response->headers->get('Location'))->toBe('/pricing');
+});
+
+it('keeps a redirect in the tenant under the path of a forced root URL', function () {
+    URL::forceRootUrl('http://example.com/app');
+
+    $response = $this->get('http://example.com/acme/old/account')->assertRedirect();
+
+    expect($response->headers->get('Location'))->toBe('/app/acme/account');
+});
+
+it('keeps a redirect in the tenant in an app served from a folder', function () {
+    $server = ['SCRIPT_NAME' => '/sub/index.php', 'SCRIPT_FILENAME' => '/var/www/sub/index.php'];
+
+    $response = $this->call('GET', '/sub/acme/old/account', [], [], [], $server)->assertRedirect();
+
+    // Relative to the site, without the folder, as Laravel generates it.
+    expect($response->headers->get('Location'))->toBe('/acme/account');
 });

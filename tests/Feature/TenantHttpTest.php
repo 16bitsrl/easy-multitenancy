@@ -3,6 +3,7 @@
 use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\URL;
 
 it('identifies the tenant from the url prefix', function () {
     $this->createTenant('acme');
@@ -70,4 +71,30 @@ it('serves a route declared with the tenant segment and the tenant middleware fr
 
     $this->get('/acme/grouped')->assertOk()->assertSee('grouped:acme');
     expect(route('grouped', [], false))->toBe('/?to=%2Fgrouped');
+});
+
+it('refuses a page of another tenant while a tenant is active', function () {
+    // Livewire replays the middleware of the page in its update request,
+    // inside the tenant of that request: a page of another tenant is refused
+    // there, whatever Livewire checks itself.
+    $this->createTenant('acme');
+    $this->createTenant('globex');
+    Tenant::identify('acme');
+
+    $this->get('/globex/dashboard')->assertNotFound();
+    expect(Tenant::current())->toBe('acme');
+
+    // The page of the active tenant is served, without the tenant argument.
+    $this->get('/acme/posts/42')->assertOk()->assertSee('post:42');
+    expect(Tenant::current())->toBe('acme');
+});
+
+it('leaves the URL defaults of the app alone in a request inside the active tenant', function () {
+    $this->createTenant('acme');
+    Tenant::identify('acme');
+    URL::defaults(['tenant' => 'team-7']);
+
+    $this->get('/acme/dashboard')->assertOk();
+
+    expect(URL::getDefaultParameters()['tenant'] ?? null)->toBe('team-7');
 });

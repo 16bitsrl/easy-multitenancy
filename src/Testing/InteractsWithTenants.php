@@ -9,7 +9,6 @@ use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\URL;
 use RuntimeException;
 
 /**
@@ -104,7 +103,6 @@ trait InteractsWithTenants
         }
 
         Tenant::identify($tenant);
-        URL::defaults([config('easy-multitenancy.routes.parameter', 'tenant') => $tenant]);
 
         return $this;
     }

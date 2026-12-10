@@ -23,12 +23,12 @@ it('prefixes generated route urls that lack the tenant segment', function () {
     Tenant::forget();
 });
 
-it('prefixes via the URL default once the tenant context is forgotten', function () {
+it('prefixes with the tenant of the request once the tenant context is forgotten', function () {
     $this->createTenant('acme');
 
-    // Mirror the request lifecycle: identify, register the default, forget.
+    // Mirror the request lifecycle: identify, keep the request's tenant, forget.
     Tenant::identify('acme');
-    URL::defaults(['tenant' => 'acme']);
+    app('url')->useRequestTenant('acme');
     Tenant::forget();
 
     $route = new Route('POST', 'livewire/update', []);

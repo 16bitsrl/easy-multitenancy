@@ -1,7 +1,9 @@
 <?php
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Routing\Exceptions\UrlGenerationException;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\URL;
 
 /*
@@ -26,10 +28,11 @@ it('keeps the routes with their own tenant parameter excluded by name or pattern
     $this->get('/team-7/webhooks')->assertOk()->assertSee('webhooks:team-7 tenant:none');
     $this->get('/team-7/hooks/ping')->assertOk()->assertSee('ping:team-7 tenant:none');
 
+    // Never filled with the tenant: the parameter is the route's own.
     Tenant::identify('acme');
-    URL::defaults(['tenant' => 'acme']);
 
-    expect(route('team.webhooks', ['tenant' => 'team-7'], false))->toBe('/team-7/webhooks');
+    expect(route('team.webhooks', ['tenant' => 'team-7'], false))->toBe('/team-7/webhooks')
+        ->and(fn () => route('team.webhooks'))->toThrow(UrlGenerationException::class);
 });
 
 it('answers unknown paths of a tenant with a 404', function () {
@@ -50,7 +53,6 @@ it('compiles the routes for the route cache and serves them from it', function (
 
 it('generates the URLs of a route with its own tenant parameter', function () {
     Tenant::identify('acme');
-    URL::defaults(['tenant' => 'acme']);
 
     expect(route('team.settings', ['tenant' => 7], false))->toBe('/acme/app/7/settings')
         ->and(route('team.members', ['tenant' => 7, 'member' => 3], false))->toBe('/acme/app/7/members/3')
@@ -64,10 +66,26 @@ it('generates the URLs of a route with its own tenant parameter', function () {
 
 it('never fills the own parameter of a route with the tenant', function () {
     Tenant::identify('acme');
-    URL::defaults(['tenant' => 'acme']);
 
     route('team.settings');
 })->throws(UrlGenerationException::class);
+
+it('keeps the URL default the app sets for its own tenant parameter, in the request and after it', function () {
+    $generated = null;
+    Event::listen(RequestHandled::class, function () use (&$generated) {
+        $generated = [Tenant::current(), route('dashboard', [], false), route('team.settings', [], false)];
+    });
+
+    $this->get('/acme/app/team-7/links')
+        ->assertOk()
+        ->assertExactJson(['settings' => '/acme/app/team-7/settings', 'dashboard' => '/acme/dashboard']);
+
+    expect($generated)->toBe([null, '/acme/dashboard', '/acme/app/team-7/settings']);
+
+    // After the request the tenant is gone; the app's default stays, as without the package.
+    expect(URL::getDefaultParameters()['tenant'] ?? null)->toBe('team-7')
+        ->and(route('dashboard', [], false))->toBe('/team-7/dashboard');
+});
 
 it('links a route with its own tenant parameter from outside tenants', function () {
     expect(route('team.settings', ['tenant' => 7], false))->toBe('/?to=%2Fapp%2F7%2Fsettings');

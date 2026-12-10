@@ -129,6 +129,7 @@ class TestCase extends Orchestra
             $router->redirect('old-dashboard', 'dashboard');
             $router->redirect('old/account', '/account');
             $router->redirect('docs', 'https://example.com/docs');
+            $router->redirect('old-pricing', '/pricing');
 
             $router->get('jobs/dispatch', function () {
                 RecordTenantJob::dispatch();

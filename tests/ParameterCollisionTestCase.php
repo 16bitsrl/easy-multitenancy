@@ -5,6 +5,7 @@ namespace Bit16\EasyMultitenancy\Tests;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\URL;
 
 /**
  * An app whose routes already have a parameter named like the tenant one, as
@@ -30,6 +31,15 @@ class ParameterCollisionTestCase extends TestCase
         $router->middleware('web')->prefix('app/{tenant}')->group(function (Router $router) {
             $router->get('settings', fn (Request $request) => 'team:'.$request->route('tenant').' tenant:'.(Tenant::current() ?? 'none'))
                 ->name('team.settings');
+            // The app fills its own parameter with a URL default.
+            $router->get('links', function (Request $request) {
+                URL::defaults(['tenant' => $request->route('tenant')]);
+
+                return [
+                    'settings' => route('team.settings', [], false),
+                    'dashboard' => route('dashboard', [], false),
+                ];
+            })->name('team.links');
             $router->get('members/{member}', fn (string $tenant, string $member) => "team:{$tenant} member:{$member}")
                 ->name('team.members');
         });

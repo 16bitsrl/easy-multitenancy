@@ -6,6 +6,7 @@ use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Frontend\TenantPage;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
+use Bit16\EasyMultitenancy\TenantUrlGenerator;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -15,7 +16,10 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class IdentifyTenant
 {
-    protected const PREVIOUS_DEFAULT = 'easy-multitenancy.previous-url-default';
+    /**
+     * The request attribute holding the tenant this middleware identified.
+     */
+    public const TENANT = 'easy-multitenancy.tenant';
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -25,10 +29,9 @@ class IdentifyTenant
             return $next($request);
         }
 
-        $parameter = TenantParameter::name();
         // The tenant segment of a route with its own parameter of that name
         // has another one.
-        $segment = TenantParameter::of($route) ?? $parameter;
+        $segment = TenantParameter::of($route) ?? TenantParameter::name();
         $tenant = $route->parameter($segment);
 
         if (! is_string($tenant) || $tenant === '') {
@@ -48,19 +51,15 @@ class IdentifyTenant
 
         $identified = false;
 
-        // Read before identifying: once a tenant is active it shows up as a default too.
-        $request->attributes->set(self::PREVIOUS_DEFAULT, URL::getDefaultParameters()[$parameter] ?? null);
-
         try {
             Tenant::identify($tenant);
             $identified = true;
 
-            // Register the tenant as a default route parameter so generating
-            // any {tenant} route URL no longer requires passing it explicitly.
-            // This also keeps URL generation working in the response phase
-            // (e.g. Livewire's auto-injected update endpoint), which runs after
-            // the tenant context below has been forgotten.
-            URL::defaults([$parameter => $tenant]);
+            // route() fills the tenant of tenant routes, also in the response
+            // phase (e.g. Livewire's auto-injected update endpoint), which runs
+            // after the tenant context below has been forgotten.
+            $request->attributes->set(self::TENANT, $tenant);
+            $this->urlGenerator()?->useRequestTenant($tenant);
 
             // The tenant is available through Tenant::current(). Removing it
             // from the route parameters keeps it out of the arguments passed
@@ -119,17 +118,23 @@ class IdentifyTenant
     }
 
     /**
-     * Once the response has been sent, drop what was bound to the tenant (URL
-     * default, session store) so it never carries over to the next request
-     * handled by the same process.
+     * Once the response has been sent, drop what was bound to the tenant (its
+     * URLs, the session store) so it never carries over to the next request
+     * handled by the same process. URL defaults are the app's: left alone.
      */
     public function terminate(Request $request, Response $response): void
     {
-        // Put back whatever default the app had set itself (usually none).
-        URL::defaults([
-            TenantParameter::name() => $request->attributes->get(self::PREVIOUS_DEFAULT),
-        ]);
+        if ($request->attributes->has(self::TENANT)) {
+            $this->urlGenerator()?->useRequestTenant(null);
+        }
 
         Tenant::flushSessionState();
+    }
+
+    protected function urlGenerator(): ?TenantUrlGenerator
+    {
+        $url = URL::getFacadeRoot();
+
+        return $url instanceof TenantUrlGenerator ? $url : null;
     }
 }
