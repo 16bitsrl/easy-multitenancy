@@ -14,6 +14,7 @@ use Bit16\EasyMultitenancy\Commands\SeedAllTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
@@ -32,7 +33,9 @@ use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
@@ -47,6 +50,7 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Ssr\Gateway;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -182,6 +186,22 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->registerWayfinderIntegration();
 
         $this->registerTenantSchedule();
+
+        $this->registerTenantPathRecovery();
+    }
+
+    /**
+     * Answer some "not found" requests with what the app meant: a tenant page
+     * linked without its tenant, a file of public/ under a tenant segment
+     * (see TenantPathRecovery).
+     */
+    protected function registerTenantPathRecovery(): void
+    {
+        $this->callAfterResolving(ExceptionHandler::class, function ($handler) {
+            if (method_exists($handler, 'renderable')) {
+                $handler->renderable(fn (NotFoundHttpException $e, Request $request) => $this->app->make(TenantPathRecovery::class)->recover($request));
+            }
+        });
     }
 
     /**

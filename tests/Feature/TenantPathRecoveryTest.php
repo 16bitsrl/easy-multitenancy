@@ -1,0 +1,68 @@
+<?php
+
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+/*
+ * Links an app writes as fixed paths ("/dashboard", "sw.js" from a page at
+ * /acme/) miss the tenant segment. A GET without the tenant, made from a page
+ * of a tenant, continues to the page in that tenant; files of public/ are
+ * served under the tenant segment too.
+ */
+
+beforeEach(function () {
+    $this->createTenant('acme');
+    $this->app->usePublicPath($this->tenantPath.'/public');
+    mkdir(public_path('js'), 0755, true);
+    file_put_contents(public_path('sw.js'), 'self.addEventListener("fetch", () => {});');
+    file_put_contents(public_path('js/app.js'), 'app');
+    file_put_contents(public_path('index.php'), '<?php // front controller');
+    file_put_contents(public_path('.htaccess'), 'secret');
+});
+
+it('sends a page without the tenant, linked from a page of a tenant, to that tenant', function () {
+    $this->get('/dashboard?tab=2', ['Referer' => 'http://localhost/acme/links'])
+        ->assertRedirect('http://localhost/acme/dashboard?tab=2');
+
+    $this->get('/acme/dashboard')->assertOk()->assertSee('tenant:acme');
+});
+
+it('sends a page without the tenant to the tenant picker when no tenant page linked it', function (?string $referer) {
+    $this->get('/dashboard', $referer ? ['Referer' => $referer] : [])
+        ->assertRedirect('http://localhost?to=%2Fdashboard');
+})->with([
+    'no referer' => null,
+    'another site' => 'https://elsewhere.test/acme/links',
+    'a central page' => 'http://localhost/pricing',
+    'a tenant that does not exist' => 'http://localhost/globex/links',
+]);
+
+it('answers 404 to an api client asking a tenant endpoint without the tenant, unless a tenant page called it', function () {
+    $this->getJson('/dashboard')->assertNotFound();
+    $this->getJson('/dashboard', ['Referer' => 'http://localhost/acme/links'])->assertRedirect('http://localhost/acme/dashboard');
+});
+
+it('leaves other not found pages alone', function () {
+    Schema::connection('testing')->create('posts', function (Blueprint $table) {
+        $table->id();
+        $table->string('title');
+    });
+
+    $this->get('/nothing-here/at-all', ['Referer' => 'http://localhost/acme/links'])->assertNotFound();
+    $this->get('/acme/nothing-here', ['Referer' => 'http://localhost/acme/links'])->assertNotFound();
+    $this->post('/session/post', [], ['Referer' => 'http://localhost/acme/links'])->assertStatus(404);
+    $this->get('/central-posts/missing', ['Referer' => 'http://localhost/acme/links'])->assertNotFound();
+});
+
+it('serves the files of public/ under the tenant segment', function () {
+    $response = $this->get('/acme/sw.js')->assertOk();
+
+    expect($response->baseResponse->getFile()->getPathname())->toBe(public_path('sw.js'))
+        ->and($response->headers->get('Content-Type'))->toContain('javascript');
+
+    $this->get('/acme/js/app.js')->assertOk();
+});
+
+it('does not serve code, hidden files or files of unknown tenants under a tenant segment', function (string $path) {
+    $this->get($path)->assertNotFound();
+})->with(['/acme/index.php', '/acme/.htaccess', '/acme/js/../index.php', '/globex/sw.js', '/acme/missing.js']);
