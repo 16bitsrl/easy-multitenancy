@@ -42,3 +42,21 @@ it('creates the tenant without a user when the configured user model is not an E
 
     expect(Tenant::exists('acme'))->toBeTrue();
 });
+
+it('creates the default admin user in the new tenant database', function () {
+    app('migrator')->path(\Orchestra\Testbench\default_migration_path());
+
+    $this->artisan('tenant:create', ['name' => 'acme'])
+        ->expectsQuestion('Admin email address', 'admin@acme.test')
+        ->expectsQuestion('Admin password (leave blank to generate)', 'secret-password')
+        ->assertExitCode(0);
+
+    Tenant::identify('acme');
+
+    $user = \Illuminate\Foundation\Auth\User::query()->where('email', 'admin@acme.test')->first();
+
+    expect($user)->not->toBeNull()
+        ->and($user->name)->toBe('Acme')
+        ->and($user->email_verified_at)->not->toBeNull()
+        ->and(\Illuminate\Support\Facades\Hash::check('secret-password', $user->password))->toBeTrue();
+});

@@ -166,12 +166,20 @@ class CreateTenantCommand extends Command
                 return null;
             }
 
-            (new $userClass())->forceFill([
+            $user = new $userClass();
+
+            // Set one by one: the attribute names belong to the app's model,
+            // which static analysis only knows as the base Model.
+            foreach ([
                 'name' => ucfirst($tenant),
                 'email' => $email,
                 'password' => Hash::make($finalPassword),
                 'email_verified_at' => now(),
-            ])->save();
+            ] as $attribute => $value) {
+                $user->setAttribute($attribute, $value);
+            }
+
+            $user->save();
 
             return [
                 'email' => $email,
