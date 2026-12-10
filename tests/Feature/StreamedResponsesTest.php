@@ -1,7 +1,9 @@
 <?php
 
+use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 
 /*
@@ -27,6 +29,30 @@ it('streams a download from the files and the database of the tenant', function 
 
     expect($response->streamedContent())->toBe('acme-report posts:2')
         ->and(Tenant::current())->toBeNull();
+});
+
+it('streams in its tenant while another tenant is active, then returns to it', function () {
+    $this->createTenant('globex');
+    $response = $this->get('/acme/stream/download')->assertOk();
+
+    Tenant::identify('globex');
+
+    expect($response->streamedContent())->toBe('acme-report posts:2')
+        ->and(Tenant::current())->toBe('globex');
+});
+
+it('streams without identifying its tenant again when it is active', function () {
+    $response = $this->get('/acme/stream/download')->assertOk();
+
+    Tenant::identify('acme');
+    $identified = 0;
+    Event::listen(TenantIdentified::class, function () use (&$identified) {
+        $identified++;
+    });
+
+    expect($response->streamedContent())->toBe('acme-report posts:2')
+        ->and($identified)->toBe(0)
+        ->and(Tenant::current())->toBe('acme');
 });
 
 it('streams json from the database of the tenant', function () {
