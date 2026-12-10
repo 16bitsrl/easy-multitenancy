@@ -674,7 +674,7 @@ class TenantManager
     {
         $segment = $this->storageSegment($tenant);
 
-        foreach ((array) config('easy-multitenancy.storage.disks', ['local', 'public']) as $disk) {
+        foreach ($this->tenantDisks() as $disk) {
             $key = "filesystems.disks.{$disk}";
             $config = array_key_exists($key, $this->snapshot) ? $this->snapshot[$key] : config($key);
 
@@ -1149,9 +1149,55 @@ class TenantManager
         }
 
         return array_values(array_filter(
-            (array) config('easy-multitenancy.storage.disks', ['local', 'public']),
+            $this->tenantDisks(),
             fn ($disk) => is_array(config("filesystems.disks.{$disk}"))
         ));
+    }
+
+    /**
+     * The disks with a folder for each tenant: those listed in storage.disks
+     * and, unless storage.other_local_disks is off, the other local disks
+     * holding the app's files: in storage/, or building the URLs of their
+     * files (a "url" option). Other local disks hold files shipped with the
+     * code, or files in public/ whose URLs the app builds itself, which would
+     * not find them in a tenant folder: tenant:upgrade-check lists them.
+     *
+     * @return array<int, string>
+     */
+    public function tenantDisks(): array
+    {
+        $disks = array_values(array_filter((array) config('easy-multitenancy.storage.disks', ['local', 'public']), 'is_string'));
+
+        if (! config('easy-multitenancy.storage.other_local_disks', true)) {
+            return $disks;
+        }
+
+        // As configured by the app, before any tenant folder.
+        $configured = $this->configuration['filesystems']['disks'] ?? config('filesystems.disks');
+
+        foreach ((array) $configured as $name => $disk) {
+            if (is_string($name) && is_array($disk) && ! in_array($name, $disks, true) && $this->holdsAppFiles($disk)) {
+                $disks[] = $name;
+            }
+        }
+
+        return $disks;
+    }
+
+    /**
+     * Whether a disk is a local disk holding files of the app (see tenantDisks()).
+     *
+     * @param  array<string, mixed>  $disk
+     */
+    public function holdsAppFiles(array $disk): bool
+    {
+        if (($disk['driver'] ?? null) !== 'local') {
+            return false;
+        }
+
+        $root = rtrim((string) ($disk['root'] ?? storage_path('app')), '/').'/';
+
+        return str_starts_with($root, rtrim(storage_path(), '/').'/') || ! empty($disk['url']);
     }
 
     protected function storageSegment(string $tenant): string

@@ -47,6 +47,13 @@ return [
         'suffix_enabled' => env('TENANT_STORAGE_SUFFIX', true),
         'path' => env('TENANT_STORAGE_PATH', 'tenants'),
         'disks' => ['local', 'public'],
+
+        // Give a tenant folder to the app's other local disks too: those in
+        // storage/ and those building the URLs of their files ("url"). Local
+        // disks elsewhere (files shipped with the code, or files in public/
+        // whose URLs the app builds itself) are left shared: add them above
+        // once their URLs go through the disk.
+        'other_local_disks' => env('TENANT_STORAGE_LOCAL_DISKS', true),
     ],
 
     // Track recently visited tenants in a shared cookie (readable via Tenant::getRecentTenants()).
