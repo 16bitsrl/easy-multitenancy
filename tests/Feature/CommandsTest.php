@@ -20,6 +20,31 @@ it('rejects tenant names that collide with reserved paths', function (string $na
     expect(Tenant::exists($name))->toBeFalse();
 })->with(['api', 'horizon', 'up', 'pricing']);
 
+it('rejects tenant names taken by routes left unprefixed or by public files', function (string $name) {
+    // Asset routes such as Livewire's "livewire-<hash>/livewire.js" or Flux's
+    // "flux/flux.js" stay central, as do the folders of public/.
+    $this->app->usePublicPath($this->tenantPath.'/public');
+    mkdir($this->tenantPath.'/public/build', 0755, true);
+    mkdir($this->tenantPath.'/public/storage', 0755, true);
+
+    $this->artisan('tenant:create', [
+        'name' => $name,
+        '--no-user' => true,
+    ])->expectsOutputToContain('reserved')->assertExitCode(1);
+
+    expect(Tenant::exists($name))->toBeFalse();
+})->with(['livewire-3cf89dd2', 'flux', 'build', 'storage']);
+
+it('rejects renaming a tenant to a name taken by a public folder', function () {
+    $this->createTenant('acme');
+    $this->app->usePublicPath($this->tenantPath.'/public');
+    mkdir($this->tenantPath.'/public/build', 0755, true);
+
+    $this->artisan('tenant:rename', ['from' => 'acme', 'to' => 'build', '--force' => true])->assertExitCode(1);
+
+    expect(Tenant::exists('acme'))->toBeTrue();
+});
+
 it('does not overwrite an existing tenant database', function () {
     $this->createTenant('acme');
 

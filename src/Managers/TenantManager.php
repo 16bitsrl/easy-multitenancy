@@ -460,8 +460,11 @@ class TenantManager
 
     /**
      * Whether a name would collide with a path the application already serves
-     * outside tenants: an excluded pattern (e.g. "api/*", "up") or the first
-     * segment of a central route. Such a tenant would be unreachable.
+     * outside tenants: an excluded pattern (e.g. "api/*", "up"), the first
+     * segment of a route left unprefixed (central routes, assets such as
+     * "flux/flux.js" or "livewire-<hash>/livewire.js") or a file or folder of
+     * public/ (e.g. "build", "storage"), which a web server serves before
+     * the app. Such a tenant would be unreachable, at least in part.
      */
     public function isReserved(string $name): bool
     {
@@ -471,13 +474,14 @@ class TenantManager
             }
         }
 
+        // Tenant routes start with the tenant placeholder, never a valid name.
         foreach (app('router')->getRoutes()->getRoutes() as $route) {
-            if ($route->getAction('central') === true && explode('/', ltrim($route->uri(), '/'))[0] === $name) {
+            if (explode('/', ltrim($route->uri(), '/'))[0] === $name) {
                 return true;
             }
         }
 
-        return false;
+        return file_exists(public_path($name));
     }
 
     public function getDatabasePath(string $tenant): ?string

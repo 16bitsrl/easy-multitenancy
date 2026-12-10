@@ -121,6 +121,11 @@ class TestCase extends Orchestra
             });
         });
 
+        // Asset routes registered by packages, left unprefixed by the default
+        // "*.js" exclusion.
+        $router->get('livewire-3cf89dd2/livewire.js', fn () => 'livewire.js');
+        $router->get('flux/flux.js', fn () => 'flux.js');
+
         Tenant::centralRoutes(function (Router $router) {
             $router->middleware('web')->get('pricing', fn () => 'pricing:'.(Tenant::current() ?? 'none'))->name('pricing');
             $router->middleware('web')->get('recent', fn () => Tenant::getRecentTenants())->name('recent');
