@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy\Frontend;
 
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Vite;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -13,13 +14,17 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * for the packages that need it:
  *
  * - laravel/wayfinder: a meta tag with the tenant, read by the generated
- *   routes to prefix their URLs (see WayfinderIntegration).
+ *   routes to prefix their URLs (see WayfinderIntegration);
+ * - laravel/passkeys: a small script sending the fixed paths of its
+ *   JavaScript client to the tenant (resources/js/passkeys-fetch.js).
  *
  * Inertia visits reaching another tenant without reloading the page are
  * turned into full visits, so the page never keeps the previous tenant.
  */
 class TenantPage
 {
+    protected static ?string $passkeysScript = null;
+
     /**
      * A 409 making Inertia load the page in full, as when the assets change,
      * for a visit from a page of another tenant (or outside tenants).
@@ -65,6 +70,10 @@ class TenantPage
             $tags .= '<meta name="'.WayfinderIntegration::META.'" content="'.e($tenant).'">';
         }
 
+        if (app()->providerIsLoaded('Laravel\Passkeys\PasskeysServiceProvider')) {
+            $tags .= $this->passkeysScript($request, $tenant);
+        }
+
         $content = (string) $response->getContent();
 
         if ($tags === '' || str_contains($content, 'name="'.WayfinderIntegration::META.'"')) {
@@ -88,5 +97,17 @@ class TenantPage
             && ! $response->isRedirection()
             && str_starts_with(strtolower((string) $response->headers->get('Content-Type')), 'text/html')
             && ! $response->headers->has('X-Inertia');
+    }
+
+    protected function passkeysScript(Request $request, string $tenant): string
+    {
+        static::$passkeysScript ??= trim((string) file_get_contents(__DIR__.'/../../resources/js/passkeys-fetch.js'));
+
+        $arguments = json_encode([$tenant, rtrim($request->getBasePath(), '/')], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $nonce = Vite::cspNonce();
+
+        return '<script'.($nonce ? ' nonce="'.e($nonce).'"' : '').'>'
+            .static::$passkeysScript.'(window, '.substr((string) $arguments, 1, -1).');'
+            .'</script>';
     }
 }
