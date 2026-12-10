@@ -122,7 +122,8 @@ it('says at the end how to add a user when the app needs more to create one', fu
         ->expectsQuestion('Admin email address', 'admin@acme.test')
         ->expectsQuestion('Admin password (leave blank to generate)', 'secret-password')
         ->expectsOutputToContain("Tenant 'acme' was created without a user")
-        ->expectsOutputToContain('organization_id')
+        ->expectsOutputToContain('NOT NULL constraint failed: users.organization_id')
+        ->doesntExpectOutputToContain('insert into')
         ->expectsOutputToContain('php artisan tenant:run "<command>" --tenant=acme')
         ->assertExitCode(0);
 

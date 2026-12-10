@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Console\Command;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
@@ -213,6 +214,10 @@ class CreateTenantCommand extends Command
                 'email' => $email,
                 'password' => $finalPassword,
             ];
+        } catch (QueryException $e) {
+            // The database's own message, without the query and its values
+            // (the password hash).
+            return $e->getPrevious()?->getMessage() ?? $e->getMessage();
         } catch (\Exception $e) {
             return $e->getMessage();
         } finally {
