@@ -100,6 +100,7 @@ class TenantManager
 
         if (config('easy-multitenancy.session.suffix_enabled', true)) {
             $this->setSessionSuffix($tenant);
+            $this->setCookiePath($tenant);
         }
 
         if (config('easy-multitenancy.storage.suffix_enabled', true)) {
@@ -128,6 +129,7 @@ class TenantManager
             'queue.connections' => config('queue.connections'),
             'cache.prefix' => config('cache.prefix'),
             'session.cookie' => config('session.cookie'),
+            'session.path' => config('session.path'),
             'session.driver' => config('session.driver'),
             'session.connection' => config('session.connection'),
             'cache.stores.database.connection' => config('cache.stores.database.connection'),
@@ -282,6 +284,53 @@ class TenantManager
         $base = $this->snapshot['session.cookie'] ?? config('session.cookie');
 
         Config::set('session.cookie', $base.'_'.$tenant);
+    }
+
+    /**
+     * Scope the cookies of a tenant request (session, XSRF-TOKEN, remember me)
+     * to the tenant's path, so a browser keeps one of each per tenant. With
+     * a single "/" path, opening a second tenant replaced the first one's
+     * XSRF-TOKEN (requests sent by axios or Inertia then failed with 419) and
+     * its remember-me cookie.
+     */
+    protected function setCookiePath(string $tenant): void
+    {
+        $path = rtrim($this->baseCookiePath(), '/').'/'.$tenant;
+
+        Config::set('session.path', $path);
+
+        $this->resetCookieJarDefaults();
+    }
+
+    /**
+     * The path cookies use outside tenants: the configured one, or the folder
+     * the app is served from when that is left at "/".
+     */
+    public function baseCookiePath(): string
+    {
+        $path = (string) ($this->snapshot['session.path'] ?? config('session.path') ?? '/');
+
+        if (in_array($path, ['', '/'], true) && app()->bound('request')) {
+            $path = app('request')->getBasePath() ?: '/';
+        }
+
+        return $path;
+    }
+
+    /**
+     * The cookie jar takes its default path from the session config when it is
+     * created: keep it in line with the current one.
+     */
+    protected function resetCookieJarDefaults(): void
+    {
+        if (app()->resolved('cookie')) {
+            app('cookie')->setDefaultPathAndDomain(
+                config('session.path'),
+                config('session.domain'),
+                config('session.secure'),
+                config('session.same_site'),
+            );
+        }
     }
 
     /**
@@ -638,6 +687,8 @@ class TenantManager
 
             DB::setDefaultConnection($this->snapshot['database.default']);
             DB::purge($connection);
+
+            $this->resetCookieJarDefaults();
 
             // Reset the active cache store back to its pristine namespace.
             $store = Cache::getStore();

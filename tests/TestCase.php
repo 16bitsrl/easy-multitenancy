@@ -8,6 +8,8 @@ use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordGlobalJob;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Foundation\Auth\User;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Schema;
@@ -74,6 +76,19 @@ class TestCase extends Orchestra
                 return 'stored';
             });
             $router->get('session/get', fn () => 'who='.(session('who') ?? 'null'));
+            $router->post('session/post', fn () => 'posted:'.Tenant::current());
+
+            $router->post('remember-login', function () {
+                Auth::login(User::query()->firstOrFail(), true);
+
+                return 'logged in';
+            });
+            $router->post('logout', function () {
+                Auth::logout();
+
+                return 'logged out';
+            });
+            $router->get('whoami', fn () => 'user:'.(Auth::user()->name ?? 'guest'));
 
             $router->get('posts/{post}', fn (string $post) => 'post:'.$post);
             $router->get('legacy/{item}', fn ($tenant, $item) => 'legacy:'.$item)->name('legacy');

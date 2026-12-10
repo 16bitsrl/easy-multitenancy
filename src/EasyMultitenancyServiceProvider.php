@@ -18,7 +18,9 @@ use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
+use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Middleware\Authenticate;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Queue\Events\JobExceptionOccurred;
@@ -124,6 +126,31 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         if (config('easy-multitenancy.queue.tenant_aware', true)) {
             $this->registerQueueTenantInjection();
         }
+
+        $this->forgetUnscopedRememberCookieOnLogout();
+    }
+
+    /**
+     * Remember-me cookies used to be set on "/" for every tenant. One left in
+     * a browser from before keeps being sent to the tenant: on logout, clear it
+     * along with the tenant's own, or it would log the user back in.
+     */
+    protected function forgetUnscopedRememberCookieOnLogout(): void
+    {
+        Event::listen(Logout::class, function (Logout $event) {
+            $tenant = $this->app->make('tenant');
+
+            if ($tenant->current() === null || ! config('easy-multitenancy.session.suffix_enabled', true)) {
+                return;
+            }
+
+            $guard = $this->app->make('auth')->guard($event->guard);
+
+            if ($guard instanceof SessionGuard) {
+                $jar = $this->app->make('cookie');
+                $jar->queue($jar->forget($guard->getRecallerName(), $tenant->baseCookiePath()));
+            }
+        });
     }
 
     /**
