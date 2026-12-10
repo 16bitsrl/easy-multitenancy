@@ -33,12 +33,13 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
   `/.well-known/*` and asset URLs (`*.js`, `*.css`) stay central.
 - **URLs.** `route()` and `url()` add the current tenant. Outside a tenant (a central page, a job
   without tenant), `route()` to a tenant page links the tenant picker, which continues to that page
-  once the tenant is chosen (`/?to=%2Flogin`).
+  once the tenant is chosen (`/?to=%2Flogin`); `route('login', 'acme')` links acme's page.
 - **Data.** Each tenant has a SQLite database in `database/tenants`, migrated with the app's
-  migrations. Sessions, cache keys and the `local` and `public` disks are scoped to the tenant.
+  migrations. Sessions, every cache store and the `local` and `public` disks are scoped to the tenant.
   Queued jobs run in the tenant that dispatched them.
 - **Cookies.** The session, `XSRF-TOKEN` and remember-me cookies of a tenant use the tenant path
-  (`/acme`), so one browser can stay logged in to several tenants.
+  (`/acme`, under the folder or prefix of the app's URLs), so one browser can stay logged in to
+  several tenants. The app's own cookies keep their path.
 
 ### Configuration (optional)
 
@@ -62,6 +63,10 @@ return [
     'central' => [
         'enabled' => env('TENANT_CENTRAL_ENABLED', false),
         'connection' => env('TENANT_CENTRAL_CONNECTION', 'central'),
+        // Tenant picker at "/" when the app has no central "/", and the tenant
+        // names one client can try on it per minute.
+        'default_home' => env('TENANT_CENTRAL_DEFAULT_HOME', true),
+        'picker_attempts' => (int) env('TENANT_PICKER_ATTEMPTS', 20),
     ],
 
     'cache' => [
@@ -263,8 +268,11 @@ $tenants = Tenant::all();
 // Manually switch tenant (rarely needed)
 Tenant::identify('acme');
 
-// Forget current tenant context
+// Forget current tenant context (closes its connection, rolling back an open transaction)
 Tenant::forget();
+
+// Leave it for a while, keeping its open transaction to come back to
+Tenant::forget(keepOpenTransaction: true);
 ```
 
 ### Events
@@ -350,7 +358,8 @@ picker.
 A central page can still link tenant pages: `route('login')` there points at the tenant picker
 (`/?to=%2Flogin`), which sends the user to `/{tenant}/login` once they choose a tenant. Forms,
 endpoints and signed URLs cannot go through the picker and still need the tenant
-(`route('logout', ['tenant' => 'acme'])`).
+(`route('logout', ['tenant' => 'acme'])` or `route('logout', 'acme')`). The picker accepts 20 tenant
+names per minute from one client (`central.picker_attempts`).
 
 ### Recently Visited Tenants
 

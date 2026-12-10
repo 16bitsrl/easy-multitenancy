@@ -82,7 +82,10 @@ otherwise port the customisations onto the current package view.
 - Add `'.well-known/*'` to a published `routes.excluded_patterns`.
 - A published `central-home` view needs the hidden `to` field (see UPGRADE.md).
 - Tests without `InteractsWithTenants` now run without tenant routes.
-- `route()` to a tenant page outside a tenant links the tenant picker instead of throwing.
+- `route()` to a tenant page outside a tenant links the tenant picker instead of throwing (a tenant
+  passed positionally still links the page directly).
+- Every cache store is tenant-scoped, not only the default one: values written to a store read by name
+  before the upgrade are not seen from tenants any more.
 
 ## 5. Verify
 

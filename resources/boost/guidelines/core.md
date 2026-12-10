@@ -8,6 +8,6 @@ This app is multi-tenant with `16bit/easy-multitenancy`: one SQLite database per
 - Queued jobs carry the tenant automatically. Jobs that must run without a tenant implement `Bit16\EasyMultitenancy\Contracts\GlobalJob`.
 - Files: the disks in `easy-multitenancy.storage.disks` are already tenant-scoped; do not add the tenant to paths yourself.
 - Tenant migrations live in `database/migrations` and run with `php artisan tenant:migrate {tenant}` or `tenant:migrate-all`. Run any other command in every tenant with `tenant:run "command --options"`.
-- Outside a tenant, `route()` to a tenant page links the tenant picker (`/?to=%2Flogin`); forms, endpoints and signed URLs need the tenant.
+- Outside a tenant, `route()` to a tenant page links the tenant picker (`/?to=%2Flogin`); forms, endpoints and signed URLs need the tenant (`route('logout', 'acme')`).
 - Tests without the `Bit16\EasyMultitenancy\Testing\InteractsWithTenants` trait run the app without tenants. To test inside a tenant, use the trait and `$this->actingAsTenant('acme')`.
 - Activate the `easy-multitenancy` skill for details, and `easy-multitenancy-upgrade` when upgrading from 0.x.

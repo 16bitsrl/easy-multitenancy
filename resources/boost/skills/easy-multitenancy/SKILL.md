@@ -51,7 +51,7 @@ Tenant::centralRoutes(function () {
 - Inside a tenant, `url('/')` is the tenant root page; link the central home with a named central route.
 - Outside a tenant, `route('login')` links the tenant picker (`/?to=%2Flogin`), which continues to
   `/{tenant}/login` once a tenant is chosen. Forms, endpoints and signed URLs still need the tenant:
-  pass it explicitly (`route('logout', ['tenant' => 'acme'])`).
+  pass it explicitly (`route('logout', ['tenant' => 'acme'])` or `route('logout', 'acme')`).
 - Models stored in the central database: `use UsesCentralConnection;` (requires
   `easy-multitenancy.central.enabled`).
 
@@ -60,7 +60,8 @@ Tenant::centralRoutes(function () {
 - Tenant tables come from the app's normal migrations, run per tenant:
   `php artisan tenant:migrate acme`, `tenant:migrate-all`, `tenant:seed acme`, `tenant:seed-all`.
 - `tenant:create acme` creates the database, migrates, runs `seeders.on_create` and an admin user.
-- Cache keys are prefixed per tenant (Redis, database, Memcached), `file` caches use a tenant folder.
+- Every cache store is scoped per tenant, also when read by name (`Cache::store('file')`): keys are
+  prefixed (Redis, Memcached), database stores use the tenant database, `file` stores a tenant folder.
 - Disks in `storage.disks` (default `local`, `public`) store under `tenants/{tenant}`; S3-like disks get an
   object prefix. Use `Storage::disk(...)` normally and never build tenant paths by hand.
 
@@ -120,4 +121,5 @@ abstract class TestCase extends BaseTestCase
 - Each request made by the test runs in the tenant of its URL (central URLs run without a tenant);
   the tenant the test acts as is current again afterwards.
 - `createTenant('globex')` adds more tenants; assert isolation by writing in one and reading from another.
-- Works with `RefreshDatabase`; session assertions see the session of the request.
+- Works with `RefreshDatabase`; session assertions see the session of the request, and each context
+  (central, each tenant) keeps its own session from one request to the next.

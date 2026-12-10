@@ -10,7 +10,8 @@ The default config no longer excludes the route named `home` from tenant prefixi
 not published the config, your `/` route now answers at `/{tenant}` (where `url('/')` and Fortify's
 logout already pointed), and `/` shows the package's tenant picker.
 
-If you published the config, `routes.excluded_routes` still lists `home` and nothing changes. Remove
+`tenant:upgrade-check` notes it, without failing. If you published the config,
+`routes.excluded_routes` still lists `home` and nothing changes. Remove
 it to get the new behaviour. If your `/` must stay central, register it with
 `Tenant::centralRoutes()` instead, and make sure it links only to central routes: `route('login')`
 needs a tenant.
@@ -19,8 +20,14 @@ needs a tenant.
 
 `route()` to a tenant page (a GET route) no longer throws outside a tenant: it links the tenant
 picker with the page to continue to (`/?to=%2Flogin`). Code that relied on the exception to detect a
-missing tenant should check `Tenant::current()` instead. If you published the `central-home` view,
-add the hidden field that carries the page, inside the form:
+missing tenant should check `Tenant::current()` instead. A tenant passed positionally
+(`route('dashboard', 'acme')`) links the page directly, as before. Signed URLs, routes on another
+domain and routes whose tenant is not the first segment still throw.
+
+The picker accepts 20 tenant names per minute from one client (each answer tells whether a tenant
+exists); change it with `central.picker_attempts` (`TENANT_PICKER_ATTEMPTS`). If you published the
+`central-home` view, add the hidden field that carries the page, inside the form (the check flags a
+view without it):
 
 ```blade
 @if(! empty($to))
@@ -35,15 +42,39 @@ add `'.well-known/*'` to `routes.excluded_patterns`.
 
 ### Cookies
 
-Session, `XSRF-TOKEN` and remember-me cookies set in a tenant now use the tenant path (`/acme`).
-Nothing to do: browsers keep sending the previous cookies until they are replaced, so users stay
-logged in, and logging out also clears the previous remember-me cookie.
+Session, `XSRF-TOKEN` and remember-me cookies set in a tenant now use the tenant path (`/acme`, or
+`/myapp/acme` when the app's URLs start with `/myapp`: served from a folder, behind a proxy prefix, or
+with `URL::forceRootUrl()`). Other cookies keep their path. Nothing to do: browsers keep sending the
+previous cookies until they are replaced, so users stay logged in, and logging out also clears the
+previous remember-me cookie.
+
+The recent tenants cookie (`track_recent_tenants`) now uses the app's base path: for an app served
+from a folder, the list starts empty once.
+
+### Cache
+
+Every cache store is now scoped to the tenant, not only the default one. A store read by name
+(`Cache::store('file')`) or used by the rate limiter no longer shares values between tenants and the
+central context: values written there before the upgrade are not seen from tenants any more, as with
+the default store. Database stores keep their values and locks in the tenant database even when
+`cache.stores.*.connection` or `lock_connection` name another connection.
+
+### Transactions
+
+A global job run synchronously inside a tenant's `DB::transaction()` keeps the transaction (it was
+rolled back). Switching to another tenant inside a transaction throws a `LogicException` and leaves
+the current tenant active. A transaction left open at the end of a request or job is still rolled
+back.
 
 ### Tests
 
 Tests that do not use `InteractsWithTenants` now run without tenant routes, as the app did before
 installing the package. If some of your tests relied on tenant routes without the trait, add the
 trait to them, or set `testing.tenants_only_with_trait` to `false`.
+
+With the trait, each context (central, each tenant) keeps its own session across the requests of a
+test, as a browser does: a central request no longer sees the session of the previous tenant
+request.
 
 ### Queue strict mode
 
