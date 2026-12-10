@@ -94,6 +94,26 @@ it('fails a job whose tenant no longer exists in strict mode', function () {
         ->and(centralJobs()->count())->toBe(0);
 });
 
+it('reports a real duration in the worker output for a job failed in strict mode', function (bool $once) {
+    config()->set('easy-multitenancy.queue.strict_mode', true);
+
+    $this->get('/acme/jobs/dispatch')->assertOk();
+    unlink(Tenant::getDatabasePath('acme'));
+
+    Artisan::call('queue:work', ['connection' => 'database', '--sleep' => 0]
+        + ($once ? ['--once' => true] : ['--stop-when-empty' => true]));
+
+    $output = Artisan::output();
+
+    // The job shows as started, then failed after a few milliseconds, not
+    // after the time elapsed since 1970 ("61yrs 10mos ... FAIL").
+    expect($output)->toContain('RUNNING')
+        ->toMatch('/\d+(\.\d+)?ms[ .]*FAIL/')
+        ->not->toContain('yrs')
+        ->and(RecordTenantJob::$seen)->toBe([])
+        ->and(centralJobs()->count())->toBe(0);
+})->with(['once' => true, 'daemon' => false]);
+
 it('runs a job for a missing tenant without tenant context when not strict', function () {
     config()->set('easy-multitenancy.queue.strict_mode', false);
 

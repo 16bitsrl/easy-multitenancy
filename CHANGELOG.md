@@ -16,6 +16,7 @@
 - Cookies set by a tenant request (session, `XSRF-TOKEN`, remember me) now have the tenant's path (`/acme`), so a browser keeps one of each per tenant. With two tenants open, the second one replaced the first one's `XSRF-TOKEN`, and requests sent with it (axios, Inertia) failed with 419; logging in with "remember me" in a tenant dropped the remember-me cookie of the others. On logout the remember-me cookie of the previous versions (path `/`) is cleared too. Existing sessions carry on.
 - `tenant:create` and `tenant:rename` reject names taken by any route left unprefixed (such as Flux's `flux/flux.js` or Livewire's `livewire-<hash>/livewire.js`) or by a file or folder of `public/` (`build`, `storage`), not only by central routes.
 - `/.well-known/*` URLs (such as the starter kits' `/.well-known/passkey-endpoints`) stay at the root of the site instead of moving under each tenant, where clients never look for them.
+- The worker output shows the real duration of a job failed by strict mode (it showed the time since 1970, such as "61yrs 10mos ... FAIL"). The failure now happens after the worker's own "before job" listener: `QueueTenantInjector::beginJob()` only records a missing tenant, and `failJobWithoutTenant()` fails the job. Code calling `beginJob()` directly should call both.
 - Testing trait: session assertions (`assertSessionHas`, `assertSessionHasErrors`) after a tenant request now see the session that request wrote.
 
 ## v1.1.0 - 2026-10-19

@@ -25,6 +25,14 @@ class QueueTenantInjector
     protected array $previousTenants = [];
 
     /**
+     * Tenant of each job in progress whose tenant no longer exists, keyed by
+     * the job instance, until strict mode fails it.
+     *
+     * @var array<int, string>
+     */
+    protected array $missingTenants = [];
+
+    /**
      * Determine if the current tenant should be injected into the job payload.
      *
      * Runs from the queue's payload hook, before the job is serialized: the
@@ -133,9 +141,8 @@ class QueueTenantInjector
      * carries one, the central context otherwise.
      *
      * In strict mode a job whose tenant no longer exists is failed before its
-     * body runs; otherwise it runs in the central context.
-     *
-     * @throws TenantNotFoundException
+     * body runs (see failJobWithoutTenant()); otherwise it runs in the central
+     * context.
      */
     public function beginJob(Job $job): void
     {
@@ -161,11 +168,7 @@ class QueueTenantInjector
             $this->leaveTenant();
 
             if (config('easy-multitenancy.queue.strict_mode', true)) {
-                $exception = new TenantNotFoundException($tenantId);
-
-                $job->fail($exception);
-
-                throw $exception;
+                $this->missingTenants[spl_object_id($job)] = $tenantId;
             }
 
             return;
@@ -184,6 +187,30 @@ class QueueTenantInjector
     }
 
     /**
+     * Strict mode: fail a job whose tenant no longer exists, before its body
+     * runs. Called after every other "before job" listener, so the worker has
+     * already recorded when the job started: it reports how long the job ran
+     * when it fails.
+     *
+     * @throws TenantNotFoundException
+     */
+    public function failJobWithoutTenant(Job $job): void
+    {
+        $key = spl_object_id($job);
+
+        if (! isset($this->missingTenants[$key])) {
+            return;
+        }
+
+        $exception = new TenantNotFoundException($this->missingTenants[$key]);
+        unset($this->missingTenants[$key]);
+
+        $job->fail($exception);
+
+        throw $exception;
+    }
+
+    /**
      * Restore the tenant context that was active before the job started. Safe
      * to call for every outcome event of the same job: only the first call
      * does anything.
@@ -191,6 +218,8 @@ class QueueTenantInjector
     public function endJob(Job $job): void
     {
         $key = spl_object_id($job);
+
+        unset($this->missingTenants[$key]);
 
         if (! array_key_exists($key, $this->previousTenants)) {
             return;
