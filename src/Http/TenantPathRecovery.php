@@ -26,17 +26,29 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  *   files are never served.
  *
  * Other requests (forms, central pages, pages inside a tenant) keep their 404.
+ * A catch-all route of a tenant (a single page app) answering 404 to a file of
+ * public/ under the tenant segment gets the file too.
  */
 class TenantPathRecovery
 {
     public function recover(Request $request): ?Response
     {
-        if (! in_array($request->getMethod(), ['GET', 'HEAD'], true) || Tenant::current() !== null) {
+        if (! in_array($request->getMethod(), ['GET', 'HEAD'], true)) {
             return null;
         }
 
         $path = trim($request->path(), '/');
         [$first, $rest] = array_pad(explode('/', $path, 2), 2, '');
+
+        // Inside a tenant, only past a catch-all of the app (a single page
+        // app answering every path, and 404 to the files it does not know).
+        if (($current = Tenant::current()) !== null) {
+            $route = $request->route();
+
+            return $first === $current && $rest !== '' && $route instanceof Route && $route->isFallback
+                ? $this->publicFile($rest)
+                : null;
+        }
 
         if (Tenant::isValid($first) && Tenant::exists($first)) {
             return $rest === '' ? null : $this->publicFile($rest);

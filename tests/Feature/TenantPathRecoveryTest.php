@@ -63,6 +63,17 @@ it('serves the files of public/ under the tenant segment', function () {
     $this->get('/acme/js/app.js')->assertOk();
 });
 
+// A single page app answering every path of the tenant (Koel) answers 404 to
+// the files it does not know, inside the tenant.
+it('serves the files of public/ under the tenant segment past a fallback route of the tenant', function () {
+    app('router')->get('{tenant}/{fallbackPlaceholder}', fn () => abort(404))
+        ->where('fallbackPlaceholder', '.*')->fallback()->middleware(['web', 'tenant']);
+
+    $this->get('/acme/sw.js')->assertOk();
+    $this->get('/acme/missing.js')->assertNotFound();
+    $this->get('/acme/index.php')->assertNotFound();
+});
+
 it('does not serve code, hidden files or files of unknown tenants under a tenant segment', function (string $path) {
     $this->get($path)->assertNotFound();
 })->with(['/acme/index.php', '/acme/.htaccess', '/acme/js/../index.php', '/globex/sw.js', '/acme/missing.js']);
