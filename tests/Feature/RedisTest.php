@@ -44,6 +44,11 @@ afterEach(function () {
     foreach ($client->keys(config('cache.prefix').'*') as $key) {
         $client->del(substr($key, strlen($prefix)));
     }
+
+    // The keys of the requests throttled with Redis (no cache prefix).
+    foreach (['', 'acme:', 'contoso:'] as $tenant) {
+        app('redis')->connection()->client()->del($tenant.sha1('|127.0.0.1'));
+    }
 });
 
 it('keeps redis cache entries apart per tenant', function () {
@@ -66,4 +71,11 @@ it('keeps redis sessions apart per tenant', function () {
 
     $this->withCookie($base.'_acme', $sessionId)->get('/acme/session/get')->assertSee('who=acme');
     $this->withCookie($base.'_acme', $sessionId)->get('/contoso/session/get')->assertSee('who=null');
+});
+
+it('counts the requests throttled with Redis apart per tenant', function () {
+    $this->get('/acme/redis-limited')->assertOk();
+    $this->get('/acme/redis-limited')->assertTooManyRequests();
+
+    $this->get('/contoso/redis-limited')->assertOk();
 });

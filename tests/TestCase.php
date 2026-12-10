@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -146,6 +147,7 @@ class TestCase extends Orchestra
 
                 return 'dispatched';
             })->middleware(RecordTenantOnTerminate::class);
+            $router->get('redis-limited', fn () => 'limited')->middleware(ThrottleRequestsWithRedis::class.':1,1');
             $router->get('jobs/sync', function () {
                 RecordTenantJob::dispatchSync();
                 RecordGlobalJob::dispatchSync();

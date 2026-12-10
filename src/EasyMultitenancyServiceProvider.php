@@ -21,6 +21,7 @@ use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
 use Bit16\EasyMultitenancy\Routing\RouteUri;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
+use Bit16\EasyMultitenancy\Routing\TenantThrottleRequestsWithRedis;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Auth\Middleware\Authenticate;
@@ -35,6 +36,7 @@ use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Routing\RouteCollectionInterface;
@@ -84,6 +86,10 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->alias('tenant', TenantManager::class);
 
         $this->app->singleton(QueueTenantInjector::class);
+
+        // Middleware are built by the container: throttleWithRedis() gets the
+        // tenant in its keys.
+        $this->app->bind(ThrottleRequestsWithRedis::class, TenantThrottleRequestsWithRedis::class);
         $this->app->singleton(WayfinderIntegration::class);
 
         $this->registerInertiaSsrGateway();
