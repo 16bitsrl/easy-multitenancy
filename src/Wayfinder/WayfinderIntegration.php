@@ -160,7 +160,7 @@ class WayfinderIntegration
      *
      * @throws WayfinderPatchException when the generated files are not the ones expected
      */
-    public function patch(string $path, string $appUrl): void
+    public function patch(string $path, string $appUrl, bool $routesSkipped = false): void
     {
         if ($this->tenantUris === []) {
             return;
@@ -195,11 +195,10 @@ class WayfinderIntegration
             }
         }
 
-        // Folders written but nothing recognized: Wayfinder writes its files
-        // another way, and its URLs would lack the tenant.
-        $generated = $this->files->isDirectory($path.'/routes') || $this->files->isDirectory($path.'/actions');
-
-        if ($generated && $tenantDefinitions === 0) {
+        // Nothing recognized (or no folder written) although the tenant routes
+        // were generated: Wayfinder writes its files another way, and their
+        // URLs would lack the tenant.
+        if (! $routesSkipped && $tenantDefinitions === 0) {
             throw WayfinderPatchException::nothingPatched($path, $definitions);
         }
     }

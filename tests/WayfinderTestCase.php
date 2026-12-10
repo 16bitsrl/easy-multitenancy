@@ -37,8 +37,12 @@ class WayfinderTestCase extends TestCase
 
     protected function getPackageProviders($app)
     {
+        // Wayfinder 1.0 (the "next" branch) builds on Surveyor and Ranger.
+        $next = array_filter(['Laravel\Surveyor\SurveyorServiceProvider', 'Laravel\Ranger\RangerServiceProvider'], 'class_exists');
+
         return [
             ...parent::getPackageProviders($app),
+            ...$next,
             WayfinderServiceProvider::class,
         ];
     }

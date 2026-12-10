@@ -13,7 +13,10 @@ use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 
 function generateWayfinder(string $path): int
 {
-    return Artisan::call('wayfinder:generate', ['--path' => $path, '--with-form' => true]);
+    // Form helpers are an option of Wayfinder 0.1 (the starter kits use it).
+    $options = Artisan::all()['wayfinder:generate']->getDefinition()->hasOption('with-form') ? ['--with-form' => true] : [];
+
+    return Artisan::call('wayfinder:generate', ['--path' => $path, ...$options]);
 }
 
 /** @return array<string, string> */
@@ -178,3 +181,15 @@ it('puts the tenant after the path of an app served from a folder', function () 
         'pricing' => '/shop/pricing',
     ]);
 })->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
+
+it('fails loudly when Wayfinder writes no route of a tenant, unless asked to skip them', function () {
+    expect(Artisan::call('wayfinder:generate', ['--path' => $this->generatedPath, '--skip-routes' => true, '--skip-actions' => true]))->toBe(0)
+        ->and(File::exists($this->generatedPath.'/routes'))->toBeFalse();
+
+    // A Wayfinder writing its routes in other folders.
+    File::deleteDirectory($this->generatedPath.'/routes');
+    File::deleteDirectory($this->generatedPath.'/actions');
+
+    expect(fn () => app(WayfinderIntegration::class)->patch($this->generatedPath, config('app.url')))
+        ->toThrow(WayfinderPatchException::class, 'could not add the tenant');
+});

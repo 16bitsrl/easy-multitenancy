@@ -204,11 +204,13 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                 return;
             }
 
-            $path = $event->input->hasOption('path') ? $event->input->getOption('path') : null;
+            $option = fn (string $name) => $event->input->hasOption($name) ? $event->input->getOption($name) : null;
+            $path = $option('path');
 
             $integration->patch(
                 is_string($path) && $path !== '' ? $path : resource_path('js'),
                 $this->wayfinderRoot(),
+                routesSkipped: $option('skip-routes') && $option('skip-actions'),
             );
         });
     }
