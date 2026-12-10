@@ -98,11 +98,28 @@ class TenantUrlGenerator extends UrlGenerator
         // Safety net: some packages (notably Livewire when routes are cached)
         // generate URLs from a route object captured before tenant prefixing
         // ran, so the route has no {tenant} segment. Prefix the resulting path.
-        if ($tenant && ! $routeIsTenantScoped && ! $excluded) {
+        if ($tenant && ! $routeIsTenantScoped && ! $excluded && ! $this->isRelativeRedirect($route)) {
             $url = $this->prefixGeneratedUrl($url, $tenant);
         }
 
         return $url;
+    }
+
+    /**
+     * The destination of Route::redirect() given relative to the page ("login",
+     * or another site): the browser resolves it from the tenant page.
+     */
+    protected function isRelativeRedirect(Route $route): bool
+    {
+        if ($route->getName() !== 'laravel_route_redirect_destination') {
+            return false;
+        }
+
+        // The route drops the leading "/": read the destination as declared.
+        $redirect = $this->request->route();
+        $destination = $redirect instanceof Route ? $redirect->parameter('destination') : null;
+
+        return is_string($destination) && ! str_starts_with($destination, '/');
     }
 
     /**

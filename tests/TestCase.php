@@ -122,6 +122,12 @@ class TestCase extends Orchestra
             $router->get('stream/file', fn () => Storage::disk('local')->download('report.csv'));
             $router->get('stream/binary', fn () => response()->download(Storage::disk('local')->path('report.csv')));
 
+            // Destinations relative to the page, from the root of the site,
+            // and on another site.
+            $router->redirect('old-dashboard', 'dashboard');
+            $router->redirect('old/account', '/account');
+            $router->redirect('docs', 'https://example.com/docs');
+
             $router->get('jobs/dispatch', function () {
                 RecordTenantJob::dispatch();
 
