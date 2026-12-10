@@ -74,3 +74,14 @@ it('shows when each recent tenant was visited in the application locale', functi
         ->assertOk()
         ->assertSee('2 ore fa');
 });
+
+it('limits how many tenant names one client can try on the tenant picker', function () {
+    for ($attempt = 1; $attempt <= 20; $attempt++) {
+        $this->post('/', ['tenant' => 'guess-'.$attempt])->assertRedirect('/');
+    }
+
+    $this->post('/', ['tenant' => 'guess-21'])->assertTooManyRequests();
+
+    // Showing the picker is not limited.
+    $this->get('/')->assertOk();
+});

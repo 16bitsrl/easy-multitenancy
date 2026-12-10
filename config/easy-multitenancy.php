@@ -22,6 +22,10 @@ return [
         // Serve a default central home (tenant picker) at "/" when the app
         // has not defined its own root route. Publish the view to customize it.
         'default_home' => env('TENANT_CENTRAL_DEFAULT_HOME', true),
+
+        // Tenant names one client (IP address) can try on the default central
+        // home per minute: each answer tells whether a tenant exists.
+        'picker_attempts' => (int) env('TENANT_PICKER_ATTEMPTS', 20),
     ],
 
     'cache' => [

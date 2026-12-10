@@ -26,6 +26,7 @@ use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Routing\RouteCollectionInterface;
@@ -289,7 +290,11 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $added = [];
         $this->app->make('tenant')->centralRoutes(function () use ($router, &$added) {
             $added[] = $router->get('/', [CentralHomeController::class, 'show'])->middleware('web');
-            $added[] = $router->post('/', [CentralHomeController::class, 'submit'])->middleware('web');
+            // Each answer tells whether a tenant exists: limit the guesses.
+            $added[] = $router->post('/', [CentralHomeController::class, 'submit'])->middleware([
+                'web',
+                ThrottleRequests::with((int) config('easy-multitenancy.central.picker_attempts', 20), 1, 'tenant-picker'),
+            ]);
         });
 
         foreach ($added as $route) {
