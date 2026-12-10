@@ -43,6 +43,23 @@ it('flags code that reads the tenant from the route or uses removed apis', funct
         ->assertExitCode(1);
 });
 
+it('flags code that reads the tenant from the URL defaults', function () {
+    file_put_contents($this->scanPath.'/Links.php', <<<'PHP'
+        <?php
+        $tenant = URL::getDefaultParameters()['tenant'];
+        $tenant = url()->getDefaultParameters() [ "tenant" ] ?? null;
+        $team = URL::getDefaultParameters()['team'];
+        PHP);
+
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Links.php:2 reads the tenant from the URL defaults')
+        ->expectsOutputToContain('Links.php:3 reads the tenant from the URL defaults')
+        ->doesntExpectOutputToContain('Links.php:4')
+        ->assertExitCode(1);
+});
+
 it('flags tenant databases whose name is no longer valid', function () {
     touch($this->tenantPath.'/Old_Name.sqlite');
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
