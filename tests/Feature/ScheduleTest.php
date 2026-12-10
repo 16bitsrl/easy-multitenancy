@@ -138,3 +138,17 @@ it('leaves the schedule as it is when tenant scheduling is turned off', function
     expect($this->seen)->toBe(['central'])
         ->and($command->command)->toBe(Application::formatCommandString('reports:send'));
 });
+
+it('notes in tenant:upgrade-check where the scheduled tasks run', function () {
+    schedule()->command('reports:send')->daily();
+    schedule()->command('queue:prune-failed')->daily();
+    schedule()->call(fn () => null)->daily()->name('cleanup')->inCentral();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('Scheduled tasks now run in every tenant')
+        ->expectsOutputToContain('reports:send')
+        ->doesntExpectOutputToContain('queue:prune-failed')
+        ->doesntExpectOutputToContain('cleanup')
+        ->assertExitCode(0);
+});

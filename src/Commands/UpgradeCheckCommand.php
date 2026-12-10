@@ -4,6 +4,9 @@ namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
+use Bit16\EasyMultitenancy\Scheduling\TenantSchedule;
+use Illuminate\Console\Application;
+use Illuminate\Console\Scheduling\Schedule;
 use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Routing\Route;
@@ -44,6 +47,7 @@ class UpgradeCheckCommand extends Command
         $this->checkTenantAppRoot();
         $this->checkBroadcastChannels();
         $this->checkApiRoutes();
+        $this->checkSchedule();
 
         if ($this->notes !== []) {
             $this->components->warn('Behaviour changes to check (nothing to fix)');
@@ -336,6 +340,31 @@ class UpgradeCheckCommand extends Command
 
         if ($central !== [] && array_intersect(['api/*', 'api*'], $patterns) !== []) {
             $this->notes[] = 'routes.excluded_patterns keeps "api/*" central (the default before v1.2): '.$this->listOf($central).' read the central database, also when a tenant page calls them, and url(\'/\') in a tenant page has the tenant (/acme/api/... answers 404). Remove \'api/*\' from config/easy-multitenancy.php to serve the API in each tenant.';
+        }
+    }
+
+    /**
+     * Before v1.2 schedule:run ran every task once, on the central database.
+     */
+    protected function checkSchedule(): void
+    {
+        if (! config('easy-multitenancy.schedule.tenant_aware', true)) {
+            return;
+        }
+
+        $placement = app(TenantSchedule::class);
+        $prefix = Application::formatCommandString('');
+        $tasks = [];
+
+        foreach (app(Schedule::class)->events() as $event) {
+            if ($placement->runsInEveryTenant($event)) {
+                $summary = (string) $event->getSummaryForDisplay();
+                $tasks[] = str_starts_with($summary, $prefix) ? substr($summary, strlen($prefix)) : $summary;
+            }
+        }
+
+        if ($tasks !== []) {
+            $this->notes[] = 'Scheduled tasks now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): '.$this->listOf($tasks).'. Before v1.2 they ran once, on the central database. Mark with ->inCentral() a task that must run once: one working on central data, or looping over the tenants itself.';
         }
     }
 
