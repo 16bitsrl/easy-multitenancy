@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Facade;
 
 /**
  * @method static void identify(string $tenant)
+ * @method static void whenIdentified(\Closure $callback)
  * @method static void switchDatabase(string $tenant, string $database)
  * @method static string|null current()
  * @method static string channel(string $name)

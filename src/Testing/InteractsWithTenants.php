@@ -3,13 +3,11 @@
 namespace Bit16\EasyMultitenancy\Testing;
 
 use Bit16\EasyMultitenancy\EasyMultitenancyServiceProvider;
-use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\URL;
 use RuntimeException;
@@ -52,7 +50,8 @@ trait InteractsWithTenants
 
         $this->leaveTenantBeforeOtherTeardowns();
 
-        Event::listen(TenantIdentified::class, fn () => $this->resumeContextSession());
+        // Not an event listener: tests often fake every event.
+        Tenant::whenIdentified(fn () => $this->resumeContextSession());
     }
 
     /**
@@ -178,6 +177,20 @@ trait InteractsWithTenants
                 $this->tenantTestSessions[$session->getName()] = $session;
             }
         }
+    }
+
+    /**
+     * The session the test writes to (withSession(), session(), flushSession())
+     * is the one of the context it acts as, even when the last request was
+     * made in another one: assertions on that request read its session until
+     * then.
+     */
+    protected function startSession()
+    {
+        $this->keepContextSessions();
+        $this->resumeContextSession();
+
+        return parent::startSession();
     }
 
     /**

@@ -68,6 +68,22 @@ class TenantManager
      */
     protected ?WeakMap $arrayStores = null;
 
+    /** @var array<int, \Closure(string): void> */
+    protected array $identifiedCallbacks = [];
+
+    /**
+     * Run a callback each time a tenant is identified, before the
+     * TenantIdentified event, even when events are faked.
+     *
+     * @internal Used by the testing trait.
+     *
+     * @param  \Closure(string): void  $callback
+     */
+    public function whenIdentified(\Closure $callback): void
+    {
+        $this->identifiedCallbacks[] = $callback;
+    }
+
     public function identify(string $tenant): void
     {
         $database = $this->getDatabasePath($tenant);
@@ -86,6 +102,10 @@ class TenantManager
             $this->currentDatabase = $database;
 
             $this->switchDatabase($tenant, $database);
+
+            foreach ($this->identifiedCallbacks as $callback) {
+                $callback($tenant);
+            }
 
             event(new TenantIdentified($tenant, $database));
         } catch (\Throwable $e) {
