@@ -3,6 +3,7 @@
 use Bit16\EasyMultitenancy\Tests\AppTestCase;
 use Bit16\EasyMultitenancy\Tests\CentralTestCase;
 use Bit16\EasyMultitenancy\Tests\CustomParameterTestCase;
+use Bit16\EasyMultitenancy\Tests\LaravelAppWithTenantsTestCase;
 use Bit16\EasyMultitenancy\Tests\NoAutoPrefixTestCase;
 use Bit16\EasyMultitenancy\Tests\RootRouteTestCase;
 use Bit16\EasyMultitenancy\Tests\TestCase;
@@ -12,4 +13,5 @@ uses(RootRouteTestCase::class)->in(__DIR__.'/RootRoute');
 uses(CustomParameterTestCase::class)->in(__DIR__.'/CustomParameter');
 uses(NoAutoPrefixTestCase::class)->in(__DIR__.'/NoAutoPrefix');
 uses(AppTestCase::class)->in(__DIR__.'/Testing');
+uses(LaravelAppWithTenantsTestCase::class)->in(__DIR__.'/LaravelAppWithTenants');
 uses(TestCase::class)->in(__DIR__.'/Feature');

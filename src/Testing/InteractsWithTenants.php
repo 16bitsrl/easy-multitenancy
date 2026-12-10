@@ -28,6 +28,23 @@ trait InteractsWithTenants
 
         File::ensureDirectoryExists($this->tenantTestPath);
         config()->set('easy-multitenancy.database.path', $this->tenantTestPath);
+
+        $this->leaveTenantBeforeOtherTeardowns();
+    }
+
+    /**
+     * Leave the tenant before any other teardown callback runs. RefreshDatabase
+     * and DatabaseTransactions roll back the connections they transact, read
+     * from the default connection at teardown: with a tenant still active they
+     * would roll back the tenant connection, leave the app's test database
+     * inside its transaction and force a fresh migration of it in the next test
+     * ("cannot VACUUM from within a transaction" with in-memory SQLite).
+     * Laravel runs these callbacks in registration order and RefreshDatabase
+     * registers its own first, so this one is put at the front.
+     */
+    private function leaveTenantBeforeOtherTeardowns(): void
+    {
+        array_unshift($this->beforeApplicationDestroyedCallbacks, fn () => Tenant::forget());
     }
 
     protected function tearDownInteractsWithTenants(): void
