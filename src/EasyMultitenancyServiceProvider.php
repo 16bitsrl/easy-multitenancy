@@ -320,7 +320,12 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         // Wildcard listeners run after all the others: by then the worker has
         // recorded when the job started, which it reports when the job fails.
-        Event::listen(JobProcessing::class.'*', fn ($name, array $payload) => $injector->failJobWithoutTenant($payload[0]->job));
+        // The pattern also matches other events whose name starts the same.
+        Event::listen(JobProcessing::class.'*', function (string $name, array $payload) use ($injector) {
+            if (($payload[0] ?? null) instanceof JobProcessing) {
+                $injector->failJobWithoutTenant($payload[0]->job);
+            }
+        });
 
         // Every way an attempt can end: success, an exception (the job may be
         // released for a retry), or failure.

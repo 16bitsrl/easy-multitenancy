@@ -91,3 +91,10 @@ it('applies job exclusions to queued mailables', function () {
 
     expect($this->injector->shouldInjectTenant($payload))->toBeFalse();
 });
+
+it('ignores other events whose name starts like the job processing event', function () {
+    event('Illuminate\Queue\Events\JobProcessingStarted', [(object) ['id' => 1]]);
+    event('Illuminate\Queue\Events\JobProcessingStarted');
+
+    expect(true)->toBeTrue();
+});
