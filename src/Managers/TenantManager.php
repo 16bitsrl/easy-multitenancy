@@ -14,10 +14,13 @@ use Illuminate\Cache\FileStore;
 use Illuminate\Cache\NullStore;
 use Illuminate\Cache\SessionStore;
 use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 
 class TenantManager
@@ -35,6 +38,19 @@ class TenantManager
      * @var array<string, mixed>
      */
     protected array $snapshot = [];
+
+    /**
+     * Disks replaced with Storage::fake(), by name: the folder of the fake, the
+     * context it was created in, and the fake of each context ("" central).
+     *
+     * @var array<string, array{root: string, origin: string, config: array<string, mixed>, fakes: array<string, Filesystem>}>
+     */
+    protected array $fakeDisks = [];
+
+    /**
+     * The context the resolved disks belong to: a tenant, or "" central.
+     */
+    protected string $diskContext = '';
 
     public function identify(string $tenant): void
     {
@@ -461,8 +477,74 @@ class TenantManager
             }
 
             Config::set($key, $config);
-            Storage::forgetDisk($disk);
+
+            if (! $this->switchFakeDisk($disk, $tenant)) {
+                Storage::forgetDisk($disk);
+            }
         }
+
+        $this->diskContext = $tenant;
+    }
+
+    /**
+     * A disk replaced with Storage::fake() (in tests) stays a fake when the
+     * context changes, instead of becoming the real disk again: each context
+     * gets its own folder in the fake, the context it was created in the fake
+     * itself. Returns whether the disk is a fake.
+     */
+    protected function switchFakeDisk(string $disk, string $context): bool
+    {
+        $manager = Storage::getFacadeRoot();
+        $resolved = (fn () => $this->disks[$disk] ?? null)->call($manager);
+        $record = $this->fakeDisks[$disk] ?? null;
+
+        // Faked again, or forgotten, since the last change.
+        if ($record !== null && ($record['fakes'][$this->diskContext] ?? null) !== $resolved) {
+            $record = null;
+        }
+
+        if ($record === null) {
+            unset($this->fakeDisks[$disk]);
+
+            if (! $resolved instanceof FilesystemAdapter || ! $this->isFakeDisk($disk, $resolved)) {
+                return false;
+            }
+
+            $record = [
+                'root' => (string) $resolved->getConfig()['root'],
+                'origin' => $this->diskContext,
+                'config' => $resolved->getConfig(),
+                'fakes' => [$this->diskContext => $resolved],
+            ];
+        }
+
+        if (! isset($record['fakes'][$context])) {
+            $segment = $context === '' ? 'central' : $this->storageSegment($context);
+
+            $fake = Storage::createLocalDriver(array_merge($record['config'], ['root' => $record['root'].'/'.$segment]));
+
+            if ($fake instanceof FilesystemAdapter) {
+                $fake->buildTemporaryUrlsUsing(fn ($path, $expiration) => URL::to($path.'?expiration='.$expiration->getTimestamp()));
+            }
+
+            $record['fakes'][$context] = $fake;
+        }
+
+        $this->fakeDisks[$disk] = $record;
+        $manager->set($disk, $record['fakes'][$context]);
+
+        return true;
+    }
+
+    /**
+     * Whether the disk is a fake made by Storage::fake() or persistentFake().
+     */
+    protected function isFakeDisk(string $disk, FilesystemAdapter $resolved): bool
+    {
+        $root = $resolved->getConfig()['root'] ?? null;
+        $fakeRoot = storage_path('framework/testing/disks/'.$disk);
+
+        return is_string($root) && ($root === $fakeRoot || preg_match('#^'.preg_quote($fakeRoot, '#').'_test_\w+$#', $root) === 1);
     }
 
     /**
@@ -837,9 +919,15 @@ class TenantManager
 
             foreach (array_keys($this->snapshot) as $key) {
                 if (str_starts_with($key, 'filesystems.disks.')) {
-                    Storage::forgetDisk(substr($key, strlen('filesystems.disks.')));
+                    $disk = substr($key, strlen('filesystems.disks.'));
+
+                    if (! $this->switchFakeDisk($disk, '')) {
+                        Storage::forgetDisk($disk);
+                    }
                 }
             }
+
+            $this->diskContext = '';
 
             $this->snapshot = [];
         }

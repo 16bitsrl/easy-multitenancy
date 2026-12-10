@@ -8,6 +8,7 @@ use Bit16\EasyMultitenancy\Testing\InteractsWithTenants;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Storage;
 use Orchestra\Testbench\TestCase as Orchestra;
 
 /**
@@ -45,6 +46,8 @@ class AppTestCase extends Orchestra
 
                 return 'valid';
             })->name('posts.validate');
+            $router->post('files', fn (Request $request) => $request->file('photo')->store('photos', 'public'))->name('files.store');
+            $router->get('files/{name}', fn (string $name) => Storage::disk('local')->get($name) ?? 'missing')->name('files.show');
             $router->get('session/flash', function () {
                 session()->flash('status', 'saved in '.Tenant::current());
 
