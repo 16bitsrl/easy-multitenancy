@@ -153,3 +153,13 @@ it('notes in tenant:upgrade-check where the scheduled tasks run', function () {
         ->doesntExpectOutputToContain('cleanup')
         ->assertExitCode(0);
 });
+
+it('names once in tenant:upgrade-check the scheduled jobs of the same class', function () {
+    schedule()->job(new RecordTenantJob())->daily();
+    schedule()->job(new RecordTenantJob())->hourly();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain(RecordTenantJob::class.' (2 tasks)')
+        ->assertExitCode(0);
+});

@@ -367,6 +367,14 @@ class UpgradeCheckCommand extends Command
             }
         }
 
+        // Jobs are named after their class: several of a class read as one.
+        $counts = array_count_values($tasks);
+        $tasks = array_map(
+            fn (string $task, int $count) => $count > 1 ? $task.' ('.$count.' tasks)' : $task,
+            array_keys($counts),
+            $counts,
+        );
+
         if ($tasks !== []) {
             $this->notes[] = 'Scheduled tasks now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): '.$this->listOf($tasks).'. Before v1.2 they ran once, on the central database. Mark with ->inCentral() a task that must run once: one working on central data, or looping over the tenants itself.';
         }
