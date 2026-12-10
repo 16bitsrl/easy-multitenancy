@@ -56,21 +56,33 @@ A route that already has its own `{tenant}` parameter, such as a Filament panel 
   Regenerate with `npm run build` / `npm run dev` after changing routes.
 - Only laravel/wayfinder 0.1 is supported: with 1.0 / `next` the command fails with "could not add the
   tenant". Do not work around the error by editing generated files.
-- SSR works with Inertia v3 only; one SSR server serves every tenant.
-- An Inertia visit to another tenant answers 409 and loads the page in full: link other tenants as
-  usual, nothing to handle in the frontend.
+- SSR works with Inertia v2 and v3; one SSR server serves every tenant.
+- An Inertia visit to another tenant (or between a tenant and a central page) answers 409 and loads
+  the page in full, through an Inertia asset version tied to the tenant: link other tenants as usual,
+  nothing to handle in the frontend. In tests that send `X-Inertia` by hand to a tenant page, also
+  send `X-Inertia-Version` with `Inertia::getVersion()` read inside the tenant.
+- A central and a tenant route may share a path; if `wayfinder:generate` says it cannot tell them
+  apart, change one of them, never the generated files.
 - `@laravel/passkeys` requests are sent to the tenant by a script on tenant pages. With a CSP, use
   `Vite::useCspNonce()`.
 - Tenant names cannot be the first segment of an app route (`settings`, `user`, `register`): when
   adding a route with a new first segment, check `php artisan tenant:list` for a tenant named like it.
+  In such a tenant `url('/settings/x')` and `redirect('/settings/x')` miss the tenant; propose a
+  rename (`tenant:rename`) to the user.
 
 ## Broadcasting
 
-- Inside a tenant, events go to `tenant.{tenant}.`-prefixed channels (`private-tenant.acme.orders.1`).
+- Inside a tenant, events go to `tenant@{tenant}.`-prefixed channels (`private-tenant@acme.orders.1`).
   Write `routes/channels.php` callbacks for the unprefixed name (`orders.{order}`); they run in the
-  tenant and are reached through `/{tenant}/broadcasting/auth`, which refuses other tenants' channels.
-- The frontend subscribes to `Tenant::channel('orders.1')` (pass it from the server) with Echo's
-  `authEndpoint` set to `/{tenant}/broadcasting/auth`.
+  tenant and are reached through `/{tenant}/broadcasting/auth`, which refuses other tenants' channels
+  and names without the tenant (logged as a warning).
+- Echo in the browser with Pusher or Reverb: keep the unprefixed names (`Echo.private('orders.1')`,
+  `useEcho('orders.1')`) and the default `authEndpoint`; a script of the package on tenant pages adds
+  the tenant on the app's WebSocket and sends authorizations to the tenant. Do not add the tenant
+  yourself (names already with the tenant are left as they are, so it is harmless).
+- Other clients (another connection, an authorizer on `/api/...`, mobile or server clients) subscribe
+  to `Tenant::channel('orders.1')` (pass it from the server) and authorize at
+  `/{tenant}/broadcasting/auth`. Central channels must be listened to from central pages.
 - Public channels are prefixed but public: never broadcast tenant data on them.
 
 ## Central (landlord) code

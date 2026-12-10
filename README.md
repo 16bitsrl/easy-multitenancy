@@ -43,7 +43,8 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
   (`/acme`, under the folder or prefix of the app's URLs), so one browser can stay logged in to
   several tenants. The app's own cookies keep their path.
 - **Frontend.** Laravel's Inertia starter kits (React, Vue) work as they are: Wayfinder's routes,
-  server-side rendering, `@laravel/passkeys` and Ziggy follow the tenant of the page. Run
+  server-side rendering, `@laravel/passkeys`, Echo (Pusher, Reverb) and Ziggy follow the tenant of
+  the page. Run
   `npm run build` (or restart `npm run dev`) once after installing. See
   [Inertia, Wayfinder and SSR](#inertia-wayfinder-and-ssr).
 - **Tenant names.** Names taken by a path the app serves (`api`, `build`, the first segment of a
@@ -111,6 +112,8 @@ return [
 
     'broadcasting' => [
         'tenant_channels' => env('TENANT_BROADCASTING_CHANNELS', true),
+        'channel_prefix' => env('TENANT_BROADCASTING_CHANNEL_PREFIX', 'tenant@'),
+        'echo_script' => env('TENANT_BROADCASTING_ECHO_SCRIPT', true),
     ],
 
     'seeders' => [
@@ -499,19 +502,24 @@ Laravel's Inertia starter kits work in tenants without changing a file of the ap
 - **Wayfinder.** `wayfinder:generate` (run by `npm run build` and `npm run dev`) writes the routes
   without the tenant segment (`login.url()` is `/login`), and the generated files add the tenant of
   the page at runtime (`/acme/login`). The tenant comes from
-  `<meta name="easy-multitenancy-tenant" content="acme">`, which the package adds to the HTML pages
-  of tenants. Central routes (`Tenant::centralRoutes()`) stay as they are, and it works with
-  `route:cache`. Supported: laravel/wayfinder 0.1. If Wayfinder writes files the package does not
-  know (1.0 / the `next` branch), the command fails with an explicit error ("could not add the
-  tenant...") rather than leaving URLs without the tenant.
-- **Visits between tenants.** An Inertia visit from a page of one tenant (or a central page) to a page
-  of another tenant answers 409 with `X-Inertia-Location`: the browser loads the page in full, so the
-  frontend never keeps the previous tenant. When the browser sends no `Referer`
-  (`Referrer-Policy: no-referrer`), the generated Wayfinder files reload the page themselves after
-  such a visit.
-- **Server-side rendering.** Supported with Inertia v3 only. The SSR server renders the page with a
+  `<meta name="easy-multitenancy-tenant" content="acme">`, which the package adds to the `<head>` of
+  the HTML pages of tenants. Central routes (`Tenant::centralRoutes()`) stay as they are, also when a
+  tenant route has the same path (a central and a tenant `/pricing` keep one URL each), and it works
+  with `route:cache`. Files whose content does not change are not written again. Supported:
+  laravel/wayfinder 0.1. If Wayfinder writes files the package does not know (1.0 / the `next`
+  branch), or cannot tell a central and a tenant route apart, the command fails with an explicit
+  error ("could not add the tenant...") rather than leaving URLs without the tenant.
+- **Visits between tenants.** The package ties Inertia's asset version to the tenant
+  (`{version}-tenant-acme`). An Inertia visit from a page of one tenant (or a central page) to a page
+  of another tenant (or a central page) answers 409 with `X-Inertia-Location`: the browser loads the
+  page in full, so the frontend never keeps the previous tenant. Visits within a tenant are not
+  affected, whatever the `Referrer-Policy`. An app whose Inertia `ResponseFactory` is its own subclass
+  keeps its own version, and such visits are not detected.
+- **Server-side rendering.** Supported with Inertia v2 and v3. The SSR server renders the page with a
   placeholder for the tenant, which the package replaces in the HTML it returns: Node keeps no tenant
-  state, and one SSR server serves every tenant.
+  state, and one SSR server serves every tenant. Tenant URLs in the props are rendered like the page
+  URL, so active links match during rendering too. If the app replaces the package's SSR gateway, the
+  package still puts the tenant in the links of the HTML and logs a warning once.
 - **Passkeys.** `@laravel/passkeys` calls fixed paths (`/user/passkeys`, `/passkeys/login`...). When
   `laravel/passkeys` is installed, tenant pages get a small inline script that sends only those
   same-origin requests to the tenant. With a Content Security Policy, call `Vite::useCspNonce()`: the
@@ -519,31 +527,46 @@ Laravel's Inertia starter kits work in tenants without changing a file of the ap
 - **Ziggy.** `route()` in JavaScript includes the tenant once (Ziggy's `url` is the site root).
 
 The names of the first segment of the app's routes (`settings`, `user`, `register`, `passkeys`...)
-cannot be tenant names: `/settings/profile` would be ambiguous. `tenant:upgrade-check` lists existing
-tenants named like one.
+cannot be tenant names: `/settings/profile` would be ambiguous. A route added later with a new first
+segment reserves that name too. An existing tenant named like one keeps its pages, but inside it
+`url('/settings/profile')` and `redirect('/settings/profile')` miss the tenant (they give
+`/settings/profile`, the page `profile` of the tenant `settings`). `tenant:upgrade-check` lists such
+tenants and fails until they are renamed with `tenant:rename`.
 
 ### Broadcasting
 
 Inside a tenant, events are broadcast on channels of that tenant: `orders.1` becomes
-`tenant.acme.orders.1` (`private-tenant.acme.orders.1` for a private channel). Channel callbacks in
-`routes/channels.php` are written as before, for the name without the tenant, and run in the tenant.
+`tenant@acme.orders.1` (`private-tenant@acme.orders.1` for a private channel), so tenants never
+receive each other's events. Channel callbacks in `routes/channels.php` are written as before, for
+the name without the tenant, and run in the tenant (channels with their own `guards` included).
 `/{tenant}/broadcasting/auth` authorizes only the channels of its tenant and answers 403 to the
-channels of other tenants; outside tenants, tenant channels are refused.
+channels of other tenants and to names without the tenant; outside tenants, tenant channels are
+refused.
 
-- **Public channels are public.** They get the tenant prefix too, but anyone who knows the name can
-  listen: never send tenant data on them.
-- **Frontend.** For now the frontend subscribes with the prefixed name and authorizes in the tenant:
-  `Tenant::channel('orders.1')` gives `tenant.acme.orders.1` (`Echo.private()` adds `private-`),
-  and Echo's `authEndpoint` is `/{tenant}/broadcasting/auth`:
+- **Echo works as it is** with a Pusher or Reverb connection: tenant pages get a small script that,
+  on the WebSocket of the app's key only (Vite's HMR and other sockets are left alone), adds the
+  tenant to the channels Echo subscribes to, removes it from the messages received and sends the
+  authorizations posted to `/broadcasting/auth` to the tenant. `Echo.private('orders.1')` and
+  `useEcho('orders.1')` listen to the channel of the tenant of the page. With a Content Security
+  Policy, call `Vite::useCspNonce()`. `TENANT_BROADCASTING_ECHO_SCRIPT=false` leaves it out.
+- **Other clients** use the names of the tenant: Echo with another connection, an `authEndpoint` or
+  authorizer on another path (`/api/broadcasting/auth`), Pusher's transports other than WebSocket,
+  mobile apps, server-side clients. `Tenant::channel('orders.1')` gives `tenant@acme.orders.1`
+  (`Echo.private()` adds `private-`), and the authorization goes to `/{tenant}/broadcasting/auth`:
 
   ```js
   new Echo({ /* ... */ authEndpoint: `/${tenant}/broadcasting/auth` });
   Echo.private(channelFromServer).listen('OrderShipped', (e) => { /* ... */ });
   ```
-
-  The WebSocket connection itself (`@laravel/echo-react`, `useEcho('orders.1')`) is not rewritten
-  yet.
-- `TENANT_BROADCASTING_CHANNELS=false` keeps the channels shared by every tenant, as before.
+- **Central channels** listened to from tenant pages get the tenant from the script: listen to them
+  from central pages, or turn the script off and name the channels yourself.
+- **Public channels are public.** They get the tenant prefix too, but anyone who knows the name can
+  listen: never send tenant data on them.
+- Authorizations refused for a name without the tenant, or sent to `/broadcasting/auth` outside
+  tenants, are logged as warnings.
+- `TENANT_BROADCASTING_CHANNEL_PREFIX` changes the start of the names (`tenant@`); outside tenants,
+  channels starting with it are refused. `TENANT_BROADCASTING_CHANNELS=false` keeps the channels
+  shared by every tenant, as before.
 
 ### AI assistants (Laravel Boost)
 
