@@ -13,7 +13,7 @@ use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
  * Reverb, Ably, Redis).
  *
  * - Events broadcast in a tenant go to the channels of that tenant:
- *   "private-orders.1" becomes "private-tenant.acme.orders.1".
+ *   "private-orders.1" becomes "private-tenant@acme.orders.1".
  * - In a tenant, only the channels of that tenant are authorized (403 for
  *   others, and for channels without a tenant), with the checks of
  *   routes/channels.php run on the name without the tenant, in the tenant.
@@ -40,8 +40,8 @@ class TenantBroadcaster extends Broadcaster
     }
 
     /**
-     * The name of a channel of the given tenant: "tenant.acme.orders.1", or
-     * "private-tenant.acme.orders.1" for "private-orders.1".
+     * The name of a channel of the given tenant: "tenant@acme.orders.1", or
+     * "private-tenant@acme.orders.1" for "private-orders.1".
      */
     public static function channelOf(string $tenant, string $channel): string
     {
@@ -63,7 +63,7 @@ class TenantBroadcaster extends Broadcaster
         [$type, $name] = self::split($channel);
 
         if ($tenant === null) {
-            if (str_starts_with($name, 'tenant.')) {
+            if (str_starts_with($name, self::prefix(''))) {
                 throw new AccessDeniedHttpException();
             }
 
@@ -76,12 +76,25 @@ class TenantBroadcaster extends Broadcaster
 
         $name = substr($name, strlen(self::prefix($tenant)));
 
-        if ($type !== '' && ! $this->retrieveUser($request, $name)) {
+        if ($type === '') {
+            return $this->verifyUserCanAccessChannel($request, $name);
+        }
+
+        // The user of the guards of the channel, which the driver looks up
+        // again under the full name, unknown to it, for presence channels.
+        if (! $user = $this->retrieveUser($request, $name)) {
             throw new AccessDeniedHttpException();
         }
 
-        // The driver signs the full name, the one the client subscribes to.
-        return $this->verifyUserCanAccessChannel($request, $name);
+        $resolver = $request->getUserResolver();
+        $request->setUserResolver(fn () => $user);
+
+        try {
+            // The driver signs the full name, the one the client subscribes to.
+            return $this->verifyUserCanAccessChannel($request, $name);
+        } finally {
+            $request->setUserResolver($resolver);
+        }
     }
 
     public function validAuthenticationResponse($request, $result)
@@ -162,8 +175,14 @@ class TenantBroadcaster extends Broadcaster
         return ['', $channel];
     }
 
-    protected static function prefix(string $tenant): string
+    /**
+     * The start of the channel names of a tenant ("tenant@acme."), or of
+     * every tenant for an empty tenant.
+     */
+    public static function prefix(string $tenant): string
     {
-        return 'tenant.'.$tenant.'.';
+        $prefix = (string) config('easy-multitenancy.broadcasting.channel_prefix', 'tenant@');
+
+        return $tenant === '' ? $prefix : $prefix.$tenant.'.';
     }
 }

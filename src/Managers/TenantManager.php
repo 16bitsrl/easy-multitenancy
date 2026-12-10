@@ -702,7 +702,7 @@ class TenantManager
 
     /**
      * The name of a broadcasting channel of the current tenant, for the
-     * frontend: "orders.1" is "tenant.acme.orders.1" in the tenant "acme"
+     * frontend: "orders.1" is "tenant@acme.orders.1" in the tenant "acme"
      * (Echo.private(name) adds the "private-" itself). Outside tenants the
      * name is returned as it is.
      */
