@@ -194,6 +194,9 @@ class UpgradeCheckCommand extends Command
             if (! Tenant::isValid($name)) {
                 $this->findings['Tenant databases with a name that is no longer valid (rename the file to a valid identifier)'][] =
                     "{$name} ({$file})";
+            } elseif (Tenant::isReserved($name)) {
+                $this->findings['Tenants named like a path the app serves, whose pages would be ambiguous (rename them with tenant:rename)'][] =
+                    "{$name} ({$file})";
             }
         }
     }

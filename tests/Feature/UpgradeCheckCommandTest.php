@@ -52,6 +52,16 @@ it('flags tenant databases whose name is no longer valid', function () {
         ->assertExitCode(1);
 });
 
+it('flags tenants named like the first segment of the app routes', function () {
+    $this->createTenant('dashboard');
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Tenants named like a path the app serves')
+        ->expectsOutputToContain('dashboard')
+        ->assertExitCode(1);
+});
+
 it('flags files left in the previous tenant storage folder', function () {
     $this->createTenant('acme');
     config()->set('filesystems.disks.local.root', $this->tenantPath.'/storage/app/private');

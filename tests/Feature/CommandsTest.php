@@ -20,6 +20,18 @@ it('rejects tenant names that collide with reserved paths', function (string $na
     expect(Tenant::exists($name))->toBeFalse();
 })->with(['api', 'horizon', 'up', 'pricing']);
 
+it('rejects tenant names taken by the first segment of the app routes', function (string $name) {
+    // "/settings/profile" would read as the "profile" page of a tenant named
+    // "settings", and the frontend could not tell its paths apart.
+    $this->artisan('tenant:create', [
+        'name' => $name,
+        '--no-user' => true,
+    ])->expectsOutputToContain('reserved')->assertExitCode(1);
+
+    expect(Tenant::exists($name))->toBeFalse()
+        ->and(Tenant::isReserved($name))->toBeTrue();
+})->with(['dashboard', 'login', 'session', 'admin', 'posts', 'stream']);
+
 it('rejects tenant names taken by routes left unprefixed or by public files', function (string $name) {
     // Asset routes such as Livewire's "livewire-<hash>/livewire.js" or Flux's
     // "flux/flux.js" stay central, as do the folders of public/.

@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Managers;
 
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Events\DatabaseSwitched;
 use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Events\TenantNotFound;
@@ -668,7 +669,9 @@ class TenantManager
      * segment of a route left unprefixed (central routes, assets such as
      * "flux/flux.js" or "livewire-<hash>/livewire.js") or a file or folder of
      * public/ (e.g. "build", "storage"), which a web server serves before
-     * the app. Such a tenant would be unreachable, at least in part.
+     * the app. Such a tenant would be unreachable, at least in part. The
+     * first segment of the app's own routes ("settings", "user") is reserved
+     * as well: its paths would be ambiguous.
      */
     public function isReserved(string $name): bool
     {
@@ -678,9 +681,16 @@ class TenantManager
             }
         }
 
-        // Tenant routes start with the tenant placeholder, never a valid name.
         foreach (app('router')->getRoutes()->getRoutes() as $route) {
-            if (explode('/', ltrim($route->uri(), '/'))[0] === $name) {
+            $segments = explode('/', ltrim($route->uri(), '/'));
+
+            // A tenant route starts with the tenant placeholder: its next
+            // segment is reserved too. A tenant named "settings" would make
+            // "/settings/profile" read as the "profile" page of "settings",
+            // and the frontend could not tell its paths apart.
+            $first = TenantParameter::of($route) !== null ? ($segments[1] ?? '') : $segments[0];
+
+            if ($first === $name) {
                 return true;
             }
         }
