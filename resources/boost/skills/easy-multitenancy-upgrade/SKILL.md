@@ -86,6 +86,10 @@ otherwise port the customisations onto the current package view.
   passed positionally still links the page directly).
 - Every cache store is tenant-scoped, not only the default one: values written to a store read by name
   before the upgrade are not seen from tenants any more.
+- Routes with their own `{tenant}` parameter (Filament panels with tenancy) get the tenant segment as
+  `{_tenant}` (noted by the check, nothing to fix: they could not work before).
+- Failed seeders are reported with a failure exit code instead of an exception; streamed responses run
+  in the tenant; the tenant middleware is a Livewire persistent middleware.
 
 ## 5. Verify
 

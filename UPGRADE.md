@@ -76,6 +76,38 @@ With the trait, each context (central, each tenant) keeps its own session across
 test, as a browser does: a central request no longer sees the session of the previous tenant
 request.
 
+A disk faked with `Storage::fake()` stays a fake in tenants, with a folder per tenant: what a tenant
+request stores is in the fake, not in the app's storage.
+
+### Routes with their own `tenant` parameter
+
+A route that already has a parameter named like the tenant one (`routes.parameter`, `tenant` by
+default), such as a Filament panel with tenancy (`app/{tenant}/settings`), gets the tenant segment as
+`{_tenant}`: `{_tenant}/app/{tenant}/settings`. Until now it got `{tenant}/app/{tenant}/settings`,
+which could not work (500, and `route:cache` failed), so there is nothing to migrate. On these routes
+`route('...', ['tenant' => $team])` passes the route's own parameter and the tenant segment is the
+current tenant; pass `_tenant` to link another tenant. Other routes keep `{tenant}`, and
+`route('dashboard', ['tenant' => 'acme'])` works as before. `tenant:upgrade-check` lists these
+routes.
+
+### Seeding
+
+`tenant:seed`, `tenant:seed-all` and `tenant:migrate --seed` no longer stop with an exception when a
+seeder fails: they print the error and exit with a failure code, as before. The rows written before
+the error stay in the tenant database; the command prints how to seed it again from an empty one.
+
+### Streamed responses
+
+Streamed responses (`streamDownload()`, `stream()`, `streamJson()`, `eventStream()`,
+`Storage::download()`) now write their body in the tenant of the request, with its disks and
+database, instead of the central context.
+
+### Livewire
+
+The tenant middleware is now one of Livewire's persistent middleware, so it also runs when Livewire
+replays the middleware of a page in an update request. An update request of a tenant carrying the
+snapshot of a page of another tenant answers 404.
+
 ### Queue strict mode
 
 `QueueTenantInjector::beginJob()` no longer fails a job whose tenant is gone: it records it, and

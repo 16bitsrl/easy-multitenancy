@@ -42,6 +42,8 @@ it('generates the URLs of a route with its own tenant parameter', function () {
     expect(route('team.settings', ['tenant' => 7], false))->toBe('/acme/app/7/settings')
         ->and(route('team.members', ['tenant' => 7, 'member' => 3], false))->toBe('/acme/app/7/members/3')
         ->and(route('team.board', ['tenant' => 7], false))->toBe('/acme/7/board')
+        // Another tenant, under the name of the tenant segment of these routes.
+        ->and(route('team.settings', ['tenant' => 7, '_tenant' => 'globex'], false))->toBe('/globex/app/7/settings')
         // Other routes take the tenant under its usual name.
         ->and(route('dashboard', ['tenant' => 'globex'], false))->toBe('/globex/dashboard')
         ->and(route('dashboard', [], false))->toBe('/acme/dashboard');

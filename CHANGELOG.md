@@ -9,6 +9,7 @@
 ### Added
 - `Tenant::forget(keepOpenTransaction: true)` leaves a tenant for a while without rolling back its open transaction.
 - `tenant:upgrade-check` notes (without failing) that the route `home` became each tenant's page when the config is not published, and flags a published tenant picker view without the `to` field.
+- `tenant:upgrade-check` notes (without failing) the routes whose tenant segment takes another name because they have their own parameter named like it.
 - An app's existing tests keep passing after installing the package. While PHPUnit or Pest runs, only tests using `InteractsWithTenants` get tenant routes; the other tests see the app as before (routes without the tenant segment, default database). `testing.tenants_only_with_trait` (default `true`) turns this off.
 
 ### Fixed
@@ -28,6 +29,14 @@
 - `Tenant::rename()` refuses reserved names, as `tenant:rename` does.
 - The strict-mode listener ignores other events whose name starts with `JobProcessing`.
 - The tenant connection drops a `direct` block, like `url`, `read` and `write`: it would point migrations of every tenant at the same database.
+- Routes that already have a parameter named like the tenant one keep it, such as the panels of Filament with tenancy (`app/{tenant}/settings`). Prefixing them produced `{tenant}/app/{tenant}/settings`: the panel answered 500, so did every unknown URL of a tenant (instead of 404), and `route:cache` / `optimize` failed. Their tenant segment is now `{_tenant}` (`{_tenant}/app/{tenant}/settings`): the route's own parameter keeps its name and value, `route()` fills the tenant segment with the current tenant, and the tenant is never used as the value of the route's own parameter. Other routes keep `{tenant}`.
+- Inside a tenant, `route()` fills a tenant parameter passed as `null` or empty, as Filament's `Resource::getUrl()` does for panels without tenancy: in seeders, commands and jobs (without the request's URL default) it threw "Missing required parameter", so `tenant:seed` failed on Filament's demo.
+- `tenant:seed`, `tenant:seed-all` and `tenant:migrate --seed` report a failed seeder with its error and location, say that the rows written before the error are still in the tenant database, and print the commands to seed it again from an empty database, instead of stopping with an exception. Seeders are not run in a transaction, as with `db:seed`: what they queue or store elsewhere could not be undone.
+- Streamed responses (`response()->streamDownload()`, `stream()`, `streamJson()`, `eventStream()`, `Storage::download()`) write their body in the tenant of the request. They are sent after the tenant middleware has left the tenant, so they read the central disks and database: Filament's CSV export downloads were empty.
+- With routes cached (`php artisan optimize`), the URL generator no longer keeps an empty route collection when it is resolved before the cache is loaded (a panel provider calling `url()` while booting): pages generating named routes answered 500 ("Route [...] not defined").
+- `Route::redirect()` with a destination relative to the page (`Route::redirect('login-redirect', 'login')`, or another site) no longer adds the tenant twice (`/acme/acme/login`). The "Login URL" printed by `tenant:create` uses such a redirect in Filament's demo.
+- Livewire update requests replay the persistent middleware of the page, without the tenant middleware: the tenant parameter was still there, and a component property named `tenant` (Filament's tenant registration and profile pages) was bound to it (500). The tenant middleware is now persistent: it drops the parameter, keeps the tenant of the update request and answers 404 to the snapshot of a page of another tenant (Livewire versions that do not tie the snapshot to the update URL ran it in the other tenant).
+- Testing trait: a disk faked with `Storage::fake()` stays a fake when the test enters a tenant or makes a request, with a folder of its own for each tenant (the context where it was faked uses the fake's folder). It became the real disk again, so uploads landed in the app's storage and `assertExists()` failed.
 
 ## v1.1.0 - 2026-10-19
 

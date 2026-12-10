@@ -30,7 +30,9 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
 - **Routes.** Every web route gets the `{tenant}` prefix, including the app's `/`, which becomes each
   tenant's root page (`/acme`). `/` itself serves the package's tenant picker, unless you declare a
   central `/` with `Tenant::centralRoutes()`. API routes (`api/*`), `up`, Horizon, Telescope,
-  `/.well-known/*` and asset URLs (`*.js`, `*.css`) stay central.
+  `/.well-known/*` and asset URLs (`*.js`, `*.css`) stay central. A route that already has its own
+  `{tenant}` parameter, such as a Filament panel with tenancy (`app/{tenant}`), keeps it and gets the
+  tenant segment as `{_tenant}` (`/acme/app/{team}`).
 - **URLs.** `route()` and `url()` add the current tenant. Outside a tenant (a central page, a job
   without tenant), `route()` to a tenant page links the tenant picker, which continues to that page
   once the tenant is chosen (`/?to=%2Flogin`); `route('login', 'acme')` links acme's page.
@@ -199,6 +201,11 @@ php artisan tenant:seed acme --class=DatabaseSeeder
 # Seed all tenants
 php artisan tenant:seed-all
 ```
+
+Seeders run in the tenant, without a request: `route()` and `url()` still include the tenant, also
+when a parameter `tenant` is passed empty (as Filament's `Resource::getUrl()` does). When a seeder
+fails, the command prints the error and exits with a failure code; the rows written before the error
+stay in the tenant database, and the command prints how to seed it again from an empty database.
 
 ### Running a Command in Every Tenant
 
@@ -401,6 +408,11 @@ without running. With strict mode off, it runs in the central context.
 Queues using the `database` driver always store jobs on the central connection, even when dispatched
 from a tenant.
 
+With SQLite as the central database, the web server and the workers write to the same file (the
+`jobs` table): give the central connection a busy timeout in `config/database.php`
+(`'busy_timeout' => 5000`, and consider `'journal_mode' => 'WAL'`), or writes may fail with
+"database is locked". Tenant databases already use both.
+
 ### Route Configuration
 
 By default, all routes are automatically prefixed with the tenant parameter, the app's `/` included.
@@ -450,6 +462,14 @@ route('dashboard'); // Automatically includes tenant parameter
 // Generate URL for a specific tenant
 route('dashboard', ['tenant' => 'acme']);
 
+// A route with its own {tenant} parameter (a Filament panel with tenancy): "tenant" is the
+// route's own, the tenant segment ({_tenant}) is the current tenant
+route('filament.app.pages.settings', ['tenant' => $team]); // /acme/app/{team}/settings
+route('filament.app.pages.settings', ['tenant' => $team, '_tenant' => 'globex']);
+
+// Route::redirect() destinations relative to the page stay relative (the browser resolves them
+// inside the tenant); those starting with "/" get the tenant
+
 // Central routes (Tenant::centralRoutes()) are never prefixed
 route('pricing'); // /pricing
 url('/pricing'); // /pricing
@@ -479,8 +499,16 @@ php artisan vendor:publish --tag="easy-multitenancy-translations"
 
 The tenant context, the session, the logged-in user and the tenant URL default are reset between
 requests, so the package works under Octane. Livewire update requests go through the tenant URL
-(`/{tenant}/livewire-…/update`) and run in the tenant. With Redis as cache or session store, keys are
-prefixed per tenant.
+(`/{tenant}/livewire-…/update`) and run in the tenant; the tenant middleware is one of Livewire's
+persistent middleware, so a page of another tenant is never updated there. With Redis as cache or
+session store, keys are prefixed per tenant.
+
+Streamed responses (`response()->streamDownload()`, `stream()`, `eventStream()`,
+`Storage::download()`) write their body in the tenant of the request, although it is sent after the
+request has left the tenant.
+
+The package works with Filament panels, also with Filament's own tenancy (teams inside each tenant),
+and with `php artisan optimize`.
 
 ## Testing Your Application
 
@@ -524,6 +552,8 @@ it('lists the invoices of the tenant', function () {
 - `createTenant('globex')` adds more tenants, for example to check that data stays separate.
 - It works with `RefreshDatabase` and `DatabaseTransactions`, and session assertions
   (`assertSessionHasErrors()`) see the session of the request.
+- A disk faked with `Storage::fake()` stays a fake in every tenant, with a folder per tenant: what a
+  tenant request stores is where `Storage::disk(...)->assertExists()` looks inside that tenant.
 
 ## Testing
 

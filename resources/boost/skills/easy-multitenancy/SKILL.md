@@ -39,6 +39,15 @@ route('invoices.show', ['tenant' => 'contoso', 'invoice' => 42]); // another ten
 Do not add `$tenant` to action signatures and do not read `$request->route('tenant')`: both are wrong in
 v1 (the action would receive the next parameter, the route value is `null`).
 
+A route that already has its own `{tenant}` parameter, such as a Filament panel with tenancy
+(`app/{tenant}/settings`), keeps it: its tenant segment is `{_tenant}`
+(`{_tenant}/app/{tenant}/settings`). There `tenant` is the route's own parameter (the team) in
+`route()` and `$request->route('tenant')`; the tenant segment is filled with the current tenant (pass
+`_tenant` to link another tenant).
+
+`Route::redirect('old', 'new')` (relative destination) stays inside the tenant; streamed responses
+(`streamDownload()`, `Storage::download()`) write their body in the tenant of the request.
+
 ## Central (landlord) code
 
 ```php
@@ -60,6 +69,8 @@ Tenant::centralRoutes(function () {
 - Tenant tables come from the app's normal migrations, run per tenant:
   `php artisan tenant:migrate acme`, `tenant:migrate-all`, `tenant:seed acme`, `tenant:seed-all`.
 - `tenant:create acme` creates the database, migrates, runs `seeders.on_create` and an admin user.
+- Seeders run in the tenant without a request; `route()` still includes the tenant. A failed seeding
+  leaves the rows written before the error: start again with `tenant:migrate acme --fresh --seed`.
 - Every cache store is scoped per tenant, also when read by name (`Cache::store('file')`): keys are
   prefixed (Redis, Memcached), database stores use the tenant database, `file` stores a tenant folder.
 - Disks in `storage.disks` (default `local`, `public`) store under `tenants/{tenant}`; S3-like disks get an
@@ -123,3 +134,5 @@ abstract class TestCase extends BaseTestCase
 - `createTenant('globex')` adds more tenants; assert isolation by writing in one and reading from another.
 - Works with `RefreshDatabase`; session assertions see the session of the request, and each context
   (central, each tenant) keeps its own session from one request to the next.
+- `Storage::fake('public')` stays a fake inside tenants, with a folder per tenant: assert on
+  `Storage::disk('public')` while acting as the tenant that stored the file.
