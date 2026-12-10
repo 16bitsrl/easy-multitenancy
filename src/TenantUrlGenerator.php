@@ -76,9 +76,10 @@ class TenantUrlGenerator extends UrlGenerator
         $excluded = $this->shouldExcludeRoute($route, $route->getName(), $route->uri());
 
         // Supply the tenant parameter for tenant-scoped routes when it wasn't
-        // passed explicitly (e.g. Livewire calling toRoute() directly).
-        if ($tenant && $routeIsTenantScoped && ! $excluded && ! isset($parameters[$parameter])) {
-            $parameters = array_merge([$parameter => $tenant], $parameters);
+        // passed (e.g. Livewire calling toRoute() directly), or was passed
+        // empty (Filament passes the tenant of its panel, null without tenancy).
+        if ($tenant && $routeIsTenantScoped && ! $excluded && in_array($parameters[$parameter] ?? null, [null, ''], true)) {
+            $parameters = array_merge($parameters, [$parameter => $tenant]);
         }
 
         // Outside tenants a tenant page cannot be linked directly (a central
