@@ -100,6 +100,8 @@ return [
             'api/*',
             '_debugbar/*',
             '_boost/*',
+            // Well-known URLs (RFC 8615) belong to the root of the site.
+            '.well-known/*',
             // Livewire's testing harness registers a temporary route here for
             // the initial render; prefixing it would break component tests.
             'livewire-unit-test-endpoint/*',

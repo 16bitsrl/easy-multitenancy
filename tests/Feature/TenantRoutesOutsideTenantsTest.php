@@ -4,9 +4,19 @@ use Illuminate\Routing\Exceptions\UrlGenerationException;
 use Illuminate\Support\Facades\URL;
 
 /*
- * A central page linking a tenant page cannot know the
+ * A central page (or a well-known URL) linking a tenant page cannot know the
  * tenant: the link goes through the tenant picker, which continues there.
  */
+
+it('serves well-known URLs at the root of the site', function () {
+    $this->createTenant('acme');
+
+    $this->get('/.well-known/passkey-endpoints')
+        ->assertOk()
+        ->assertJson(['enroll' => 'http://localhost?to=%2Fdashboard']);
+
+    $this->get('/acme/.well-known/passkey-endpoints')->assertNotFound();
+});
 
 it('links tenant routes to the tenant picker when no tenant is active', function () {
     expect(route('dashboard'))->toBe('http://localhost?to=%2Fdashboard')
