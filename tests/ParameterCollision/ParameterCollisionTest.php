@@ -1,0 +1,72 @@
+<?php
+
+use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Routing\Exceptions\UrlGenerationException;
+use Illuminate\Support\Facades\URL;
+
+/*
+ * Routes that already have a parameter named like the tenant one (Filament
+ * panels with tenancy) keep it: the tenant segment takes another name there.
+ */
+
+beforeEach(function () {
+    $this->createTenant('acme');
+});
+
+it('serves a route with its own tenant parameter inside the tenant', function () {
+    $this->get('/acme/app/7/settings')->assertOk()->assertSee('team:7 tenant:acme');
+    $this->get('/acme/app/7/members/3')->assertOk()->assertSee('team:7 member:3');
+    $this->get('/acme/7/board')->assertOk()->assertSee('board:7 tenant:acme');
+});
+
+it('answers unknown paths of a tenant with a 404', function () {
+    $this->get('/acme/nonexistent')->assertNotFound();
+    $this->get('/acme/app/7')->assertNotFound();
+    $this->get('/missing/app/7/settings')->assertNotFound();
+});
+
+it('compiles the routes for the route cache and serves them from it', function () {
+    $router = app('router');
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+
+    $this->get('/acme/app/7/settings')->assertOk()->assertSee('team:7 tenant:acme');
+    $this->get('/acme/7/board')->assertOk()->assertSee('board:7 tenant:acme');
+    $this->get('/acme/dashboard')->assertOk()->assertSee('tenant:acme');
+    $this->get('/acme/nonexistent')->assertNotFound();
+});
+
+it('generates the URLs of a route with its own tenant parameter', function () {
+    Tenant::identify('acme');
+    URL::defaults(['tenant' => 'acme']);
+
+    expect(route('team.settings', ['tenant' => 7], false))->toBe('/acme/app/7/settings')
+        ->and(route('team.members', ['tenant' => 7, 'member' => 3], false))->toBe('/acme/app/7/members/3')
+        ->and(route('team.board', ['tenant' => 7], false))->toBe('/acme/7/board')
+        // Other routes take the tenant under its usual name.
+        ->and(route('dashboard', ['tenant' => 'globex'], false))->toBe('/globex/dashboard')
+        ->and(route('dashboard', [], false))->toBe('/acme/dashboard');
+});
+
+it('never fills the own parameter of a route with the tenant', function () {
+    Tenant::identify('acme');
+    URL::defaults(['tenant' => 'acme']);
+
+    route('team.settings');
+})->throws(UrlGenerationException::class);
+
+it('links a route with its own tenant parameter from outside tenants', function () {
+    expect(route('team.settings', ['tenant' => 7], false))->toBe('/?to=%2Fapp%2F7%2Fsettings');
+
+    $this->post('/', ['tenant' => 'acme', 'to' => '/app/7/settings'])->assertRedirect('/acme/app/7/settings');
+});
+
+it('notes in tenant:upgrade-check the routes whose tenant segment takes another name', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    mkdir($this->tenantPath.'/app', 0755, true);
+
+    // The actions receive their own "tenant" parameter: nothing to fix.
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath.'/app']])
+        ->expectsOutputToContain('{_tenant}/app/{tenant}/members/{member}')
+        ->expectsOutputToContain('Nothing to upgrade')
+        ->assertExitCode(0);
+});

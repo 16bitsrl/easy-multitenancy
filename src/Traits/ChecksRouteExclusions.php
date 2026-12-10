@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Traits;
 
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Str;
 
@@ -21,10 +22,10 @@ trait ChecksRouteExclusions
      */
     protected function isRouteExcluded(?Route $route, ?string $name, ?string $uri, array $excludedRoutes, array $excludedPatterns): bool
     {
-        $placeholder = '{'.config('easy-multitenancy.routes.parameter', 'tenant').'}/';
+        $placeholder = '{'.TenantParameter::name().'}/';
 
         // If route already has tenant prefix, don't exclude it
-        if ($route && str_starts_with($route->uri(), $placeholder)) {
+        if ($route && (TenantParameter::of($route) !== null || str_starts_with($route->uri(), $placeholder))) {
             return false;
         }
 

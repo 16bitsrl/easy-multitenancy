@@ -17,6 +17,7 @@ use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Container\Container;
@@ -222,7 +223,6 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $router = $this->app->make(Router::class);
 
         $rebuilt = new RouteCollection();
-        $placeholder = '{'.$this->tenantParameter().'}';
         $others = [];
 
         // Routes are matched in order: register the other routes starting
@@ -232,10 +232,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         // place: a central "{page}" catch-all registered after the tenant
         // routes must not take every tenant.
         foreach ($router->getRoutes()->getRoutes() as $route) {
-            $uri = $route->uri();
-            $isTenantRoute = $uri === $placeholder || str_starts_with($uri, $placeholder.'/');
+            $isTenantRoute = TenantParameter::of($route) !== null;
 
-            if (! $isTenantRoute && ! str_starts_with(ltrim($uri, '/'), '{')) {
+            if (! $isTenantRoute && ! str_starts_with(ltrim($route->uri(), '/'), '{')) {
                 $rebuilt->add($route);
             } else {
                 $others[] = $route;
@@ -465,10 +464,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $name = $route->getName();
         $uri = $route->uri();
-        $placeholder = '{'.$this->tenantParameter().'}';
 
         // Already tenant-scoped (re-processing, or declared explicitly).
-        if ($uri === $placeholder || str_starts_with($uri, $placeholder.'/')) {
+        if (TenantParameter::of($route) !== null) {
             return false;
         }
 
@@ -504,20 +502,29 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
     protected function tenantParameter(): string
     {
-        return config('easy-multitenancy.routes.parameter', 'tenant');
+        return TenantParameter::name();
     }
 
     protected function prefixRoute(Route $route): void
     {
+        // A route with its own parameter named like the tenant one (a panel
+        // of Filament with tenancy) keeps it: the segment takes another name.
+        $parameter = TenantParameter::forPrefixing($route);
+
         // prefix() also records the segment in the action's "prefix", which
         // the route cache relies on to rebuild the URI of grouped routes.
-        $route->prefix('{'.$this->tenantParameter().'}');
+        $route->prefix('{'.$parameter.'}');
+
+        // Parameter names, when read before, describe the URI without the
+        // tenant segment.
+        (fn () => $this->parameterNames = null)->call($route);
 
         // Only well-formed identifiers match, so other paths fall through to
         // the routes registered after the tenant ones.
-        $route->where($this->tenantParameter(), '[a-z0-9]+(?:-[a-z0-9]+)*');
+        $route->where($parameter, '[a-z0-9]+(?:-[a-z0-9]+)*');
 
         $action = $route->getAction();
+        $action[TenantParameter::ACTION_KEY] = $parameter;
         if (!isset($action['middleware'])) {
             $action['middleware'] = [];
         }

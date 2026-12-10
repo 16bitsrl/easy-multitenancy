@@ -3,6 +3,7 @@
 namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Routing\Route;
@@ -80,10 +81,17 @@ class UpgradeCheckCommand extends Command
      */
     protected function checkRouteActions(): void
     {
-        $parameter = config('easy-multitenancy.routes.parameter', 'tenant');
+        $renamed = [];
 
         foreach (app('router')->getRoutes()->getRoutes() as $route) {
             $names = $route->parameterNames();
+            // The tenant segment of a route with its own parameter named like
+            // it has another name: the action receives its own parameter.
+            $parameter = TenantParameter::of($route) ?? TenantParameter::name();
+
+            if ($parameter !== TenantParameter::name()) {
+                $renamed[] = '/'.$route->uri();
+            }
 
             if (! in_array($parameter, $names, true) || ! ($function = $this->reflectAction($route))) {
                 continue;
@@ -101,6 +109,12 @@ class UpgradeCheckCommand extends Command
                 $this->findings['Route actions that still expect the tenant argument (remove it and use Tenant::current())'][] =
                     "{$route->uri()} → {$this->describeAction($route, $function)} declares \${$parameter}";
             }
+        }
+
+        if ($renamed !== []) {
+            $name = TenantParameter::name();
+
+            $this->notes[] = "These routes have their own \"{$name}\" parameter (a Filament panel with tenancy, for instance), which they keep: the tenant segment takes another name there, the first one below, and route() fills it with the current tenant: ".implode(', ', array_slice($renamed, 0, 5)).(count($renamed) > 5 ? ' and '.(count($renamed) - 5).' more' : '');
         }
     }
 

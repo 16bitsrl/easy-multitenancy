@@ -4,8 +4,10 @@ namespace Bit16\EasyMultitenancy\Middleware;
 
 use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -15,9 +17,17 @@ class IdentifyTenant
 
     public function handle(Request $request, Closure $next): Response
     {
-        $parameter = config('easy-multitenancy.routes.parameter', 'tenant');
         $route = $request->route();
-        $tenant = $route?->parameter($parameter);
+
+        if (! $route instanceof Route) {
+            return $next($request);
+        }
+
+        $parameter = TenantParameter::name();
+        // The tenant segment of a route with its own parameter of that name
+        // has another one.
+        $segment = TenantParameter::of($route) ?? $parameter;
+        $tenant = $route->parameter($segment);
 
         if (! is_string($tenant) || $tenant === '') {
             return $next($request);
@@ -42,7 +52,7 @@ class IdentifyTenant
             // The tenant is available through Tenant::current(). Removing it
             // from the route parameters keeps it out of the arguments passed
             // positionally to controllers and closures.
-            $route->forgetParameter($parameter);
+            $route->forgetParameter($segment);
 
             $response = $next($request);
 
@@ -67,7 +77,7 @@ class IdentifyTenant
     {
         // Put back whatever default the app had set itself (usually none).
         URL::defaults([
-            config('easy-multitenancy.routes.parameter', 'tenant') => $request->attributes->get(self::PREVIOUS_DEFAULT),
+            TenantParameter::name() => $request->attributes->get(self::PREVIOUS_DEFAULT),
         ]);
 
         Tenant::flushSessionState();

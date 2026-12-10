@@ -3,6 +3,7 @@
 namespace Bit16\EasyMultitenancy;
 
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Illuminate\Routing\Route;
 use Illuminate\Routing\RouteCollectionInterface;
@@ -67,8 +68,10 @@ class TenantUrlGenerator extends UrlGenerator
 
         $parameters = is_array($parameters) ? $parameters : [$parameters];
 
-        $parameter = $this->tenantParameter();
-        $tenant = $this->resolveTenant($parameter);
+        // A route with its own parameter named like the tenant one has the
+        // tenant segment under another name.
+        $parameter = TenantParameter::of($route) ?? $this->tenantParameter();
+        $tenant = $this->resolveTenant($this->tenantParameter());
         $routeIsTenantScoped = str_contains($route->uri(), '{'.$parameter.'}');
         $excluded = $this->shouldExcludeRoute($route, $route->getName(), $route->uri());
 
@@ -87,7 +90,9 @@ class TenantUrlGenerator extends UrlGenerator
             return parent::toRoute($picker, ['to' => $this->pathInTenant($route, $parameters)], $absolute);
         }
 
-        $url = parent::toRoute($route, $parameters, $absolute);
+        $url = $parameter === $this->tenantParameter()
+            ? parent::toRoute($route, $parameters, $absolute)
+            : $this->withoutTenantDefault(fn () => parent::toRoute($route, $parameters, $absolute));
 
         // Safety net: some packages (notably Livewire when routes are cached)
         // generate URLs from a route object captured before tenant prefixing
@@ -97,6 +102,26 @@ class TenantUrlGenerator extends UrlGenerator
         }
 
         return $url;
+    }
+
+    /**
+     * Generate a URL without the tenant as default of the parameter that bears
+     * its name, which belongs to the route (it is "tenant" in Filament panels).
+     *
+     * @param  callable(): string  $generate
+     */
+    protected function withoutTenantDefault(callable $generate): string
+    {
+        $generator = $this->routeUrl();
+        $defaults = $generator->defaultParameters;
+
+        unset($generator->defaultParameters[$this->tenantParameter()]);
+
+        try {
+            return $generate();
+        } finally {
+            $generator->defaultParameters = $defaults;
+        }
     }
 
     /**
@@ -110,11 +135,9 @@ class TenantUrlGenerator extends UrlGenerator
      */
     protected function linksThroughTenantPicker(Route $route, array $parameters): bool
     {
-        $parameter = $this->tenantParameter();
-        $placeholder = '{'.$parameter.'}';
-        $uri = $route->uri();
+        $parameter = TenantParameter::of($route);
 
-        return ($uri === $placeholder || str_starts_with($uri, $placeholder.'/'))
+        return $parameter !== null
             && $route->getDomain() === null
             && in_array('GET', $route->methods(), true)
             && ! isset($parameters[$parameter])
@@ -149,7 +172,8 @@ class TenantUrlGenerator extends UrlGenerator
      */
     protected function pathInTenant(Route $route, array $parameters): string
     {
-        $path = parent::toRoute($route, array_merge([$this->tenantParameter() => self::PICKER_PLACEHOLDER], $parameters), false);
+        $parameter = TenantParameter::of($route) ?? $this->tenantParameter();
+        $path = parent::toRoute($route, array_merge([$parameter => self::PICKER_PLACEHOLDER], $parameters), false);
 
         // Relative paths start with the path of the root URL ("/app" when the
         // app is published under a folder): the picker adds it back.
@@ -173,7 +197,7 @@ class TenantUrlGenerator extends UrlGenerator
 
     protected function tenantParameter(): string
     {
-        return config('easy-multitenancy.routes.parameter', 'tenant');
+        return TenantParameter::name();
     }
 
     /**
