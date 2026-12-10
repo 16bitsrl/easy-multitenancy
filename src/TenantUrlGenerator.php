@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy;
 
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
+use Illuminate\Routing\Route;
 use Illuminate\Routing\RouteCollectionInterface;
 use Illuminate\Routing\UrlGenerator;
 
@@ -80,14 +81,10 @@ class TenantUrlGenerator extends UrlGenerator
         // Outside tenants a tenant page cannot be linked directly (a central
         // page such as a welcome page or a well-known URL linking "login"):
         // link the tenant picker, which continues to the page once a tenant
-        // is chosen. Only pages: forms and endpoints still need the tenant,
-        // and so do signed URLs, whose signature covers the final URL.
-        if (! $tenant && $routeIsTenantScoped && ! $excluded && in_array('GET', $route->methods(), true)
-            && ! isset($parameters[$parameter]) && ! isset($parameters['signature'])
+        // is chosen.
+        if (! $tenant && ! $excluded && $this->linksThroughTenantPicker($route, $parameters)
             && ($picker = $this->routes->getByAction(CentralHomeController::class.'@show'))) {
-            $path = parent::toRoute($route, array_merge([$parameter => self::PICKER_PLACEHOLDER], $parameters), false);
-
-            return parent::toRoute($picker, ['to' => substr($path, strlen('/'.self::PICKER_PLACEHOLDER)) ?: '/'], $absolute);
+            return parent::toRoute($picker, ['to' => $this->pathInTenant($route, $parameters)], $absolute);
         }
 
         $url = parent::toRoute($route, $parameters, $absolute);
@@ -100,6 +97,71 @@ class TenantUrlGenerator extends UrlGenerator
         }
 
         return $url;
+    }
+
+    /**
+     * Whether a link to a route generated outside tenants goes through the
+     * tenant picker: a page (forms and endpoints still need the tenant, and so
+     * do signed URLs, whose signature covers the final URL) whose tenant is
+     * the first segment of its path on this host, as the picker continues to
+     * "/{tenant}/...", and that was not given its tenant, even positionally.
+     *
+     * @param  array<int|string, mixed>  $parameters
+     */
+    protected function linksThroughTenantPicker(Route $route, array $parameters): bool
+    {
+        $parameter = $this->tenantParameter();
+        $placeholder = '{'.$parameter.'}';
+        $uri = $route->uri();
+
+        return ($uri === $placeholder || str_starts_with($uri, $placeholder.'/'))
+            && $route->getDomain() === null
+            && in_array('GET', $route->methods(), true)
+            && ! isset($parameters[$parameter])
+            && ! isset($parameters['signature'])
+            && ! $this->fillsEveryRequiredParameter($route, $parameters);
+    }
+
+    /**
+     * Whether the given parameters, with the default ones, fill every required
+     * parameter of the route. Unnamed parameters fill the remaining ones in
+     * order, the tenant first.
+     *
+     * @param  array<int|string, mixed>  $parameters
+     */
+    protected function fillsEveryRequiredParameter(Route $route, array $parameters): bool
+    {
+        $required = array_diff($route->parameterNames(), array_keys($route->getOptionalParameterNames()));
+        $defaults = array_filter(parent::getDefaultParameters(), fn ($value) => $value !== null);
+        $given = array_merge(array_keys($defaults), array_keys($parameters));
+
+        $named = count(array_intersect($required, array_filter($given, 'is_string')));
+        $positional = count(array_filter(array_keys($parameters), 'is_int'));
+
+        return $named + $positional >= count($required);
+    }
+
+    /**
+     * The path of a tenant page inside any tenant ("/dashboard?tab=1"), for
+     * the tenant picker to continue to.
+     *
+     * @param  array<int|string, mixed>  $parameters
+     */
+    protected function pathInTenant(Route $route, array $parameters): string
+    {
+        $path = parent::toRoute($route, array_merge([$this->tenantParameter() => self::PICKER_PLACEHOLDER], $parameters), false);
+
+        // Relative paths start with the path of the root URL ("/app" when the
+        // app is published under a folder): the picker adds it back.
+        $root = rtrim((string) parse_url($this->formatRoot($this->formatScheme()), PHP_URL_PATH), '/');
+
+        if ($root !== '' && str_starts_with($path, $root)) {
+            $path = substr($path, strlen($root));
+        }
+
+        $rest = substr($path, strlen('/'.self::PICKER_PLACEHOLDER));
+
+        return '/'.ltrim($rest, '/');
     }
 
     public function setRoutes(RouteCollectionInterface $routes)
