@@ -109,4 +109,13 @@ return [
         ],
     ],
 
+    'testing' => [
+        // While PHPUnit or Pest runs, only tests using the
+        // Bit16\EasyMultitenancy\Testing\InteractsWithTenants trait get tenant
+        // routes. The app's other tests see the app as it was before the
+        // package was installed (no tenant segment, default database), so they
+        // keep passing unchanged. Set to false to prefix routes in every test.
+        'tenants_only_with_trait' => true,
+    ],
+
 ];

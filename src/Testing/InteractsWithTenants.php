@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Testing;
 
+use Bit16\EasyMultitenancy\EasyMultitenancyServiceProvider;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -29,6 +30,13 @@ trait InteractsWithTenants
 
         File::ensureDirectoryExists($this->tenantTestPath);
         config()->set('easy-multitenancy.database.path', $this->tenantTestPath);
+
+        // Tests without this trait run the app without tenant routes.
+        $provider = app()->getProvider(EasyMultitenancyServiceProvider::class);
+
+        if ($provider instanceof EasyMultitenancyServiceProvider) {
+            $provider->enableTenantRoutes();
+        }
 
         $this->leaveTenantBeforeOtherTeardowns();
     }

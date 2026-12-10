@@ -38,6 +38,11 @@ use Spatie\LaravelPackageTools\PackageServiceProvider;
 class EasyMultitenancyServiceProvider extends PackageServiceProvider
 {
     use ChecksRouteExclusions;
+
+    /**
+     * Whether tenant prefixing waits for a test that uses the testing trait.
+     */
+    protected bool $tenantRoutesDeferred = false;
     public function configurePackage(Package $package): void
     {
         $package
@@ -108,6 +113,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->prioritizeTenantMiddleware();
 
+        $this->tenantRoutesDeferred = $this->runningTestsWithoutTenants();
+
         $this->rewriteRoutes();
 
         $this->registerDefaultCentralHome();
@@ -117,6 +124,40 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         if (config('easy-multitenancy.queue.tenant_aware', true)) {
             $this->registerQueueTenantInjection();
         }
+    }
+
+    /**
+     * Whether this is a PHPUnit or Pest run, where only tests using the
+     * InteractsWithTenants trait get tenant routes. The app's other tests,
+     * written before the package was installed, see the app as it was: routes
+     * without the tenant segment, on the default database. They keep passing.
+     */
+    protected function runningTestsWithoutTenants(): bool
+    {
+        return config('easy-multitenancy.testing.tenants_only_with_trait', true)
+            && $this->app->runningUnitTests()
+            && class_exists('PHPUnit\Framework\TestCase', false);
+    }
+
+    /**
+     * Prefix the routes with the tenant segment when a test asks for tenants
+     * (the testing trait does). Does nothing when they already are.
+     */
+    public function enableTenantRoutes(): void
+    {
+        if (! $this->tenantRoutesDeferred) {
+            return;
+        }
+
+        $this->tenantRoutesDeferred = false;
+
+        if ($this->app->routesAreCached()) {
+            return;
+        }
+
+        $this->rewriteRouteCollection($this->app->make(Router::class)->getRoutes());
+        $this->addDefaultCentralHome();
+        $this->reindexRoutes();
     }
 
     /**
@@ -168,31 +209,38 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         }
 
         $this->app->booted(function () {
-            $router = $this->app->make(Router::class);
-
-            $rebuilt = new RouteCollection();
-            $placeholder = '{'.$this->tenantParameter().'}';
-            $tenantRoutes = [];
-
-            // Routes are matched in order: register tenant routes last, so a
-            // catch-all such as "{tenant}" (an app root) cannot shadow central
-            // or excluded routes registered after it (e.g. "/pricing").
-            foreach ($router->getRoutes()->getRoutes() as $route) {
-                $uri = $route->uri();
-
-                if ($uri === $placeholder || str_starts_with($uri, $placeholder.'/')) {
-                    $tenantRoutes[] = $route;
-                } else {
-                    $rebuilt->add($route);
-                }
+            if (! $this->tenantRoutesDeferred) {
+                $this->reindexRoutes();
             }
+        });
+    }
 
-            foreach ($tenantRoutes as $route) {
+    protected function reindexRoutes(): void
+    {
+        $router = $this->app->make(Router::class);
+
+        $rebuilt = new RouteCollection();
+        $placeholder = '{'.$this->tenantParameter().'}';
+        $tenantRoutes = [];
+
+        // Routes are matched in order: register tenant routes last, so a
+        // catch-all such as "{tenant}" (an app root) cannot shadow central
+        // or excluded routes registered after it (e.g. "/pricing").
+        foreach ($router->getRoutes()->getRoutes() as $route) {
+            $uri = $route->uri();
+
+            if ($uri === $placeholder || str_starts_with($uri, $placeholder.'/')) {
+                $tenantRoutes[] = $route;
+            } else {
                 $rebuilt->add($route);
             }
+        }
 
-            $router->setRoutes($rebuilt);
-        });
+        foreach ($tenantRoutes as $route) {
+            $rebuilt->add($route);
+        }
+
+        $router->setRoutes($rebuilt);
     }
 
     /**
@@ -213,31 +261,42 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         }
 
         $this->app->booted(function () {
-            $router = $this->app->make(Router::class);
-            $routes = $router->getRoutes();
-
-            foreach ($routes->getRoutes() as $route) {
-                if (ltrim($route->uri(), '/') === '') {
-                    return; // a root route already exists — don't override it
-                }
+            if (! $this->tenantRoutesDeferred) {
+                $this->addDefaultCentralHome();
             }
-
-            // Reuse the central-routes marker so the routes land on their own
-            // collection slot (auto-prefixed app roots keep their "/" slot, so
-            // adding "/" directly would evict them), then strip the marker.
-            $added = [];
-            $this->app->make('tenant')->centralRoutes(function () use ($router, &$added) {
-                $added[] = $router->get('/', [CentralHomeController::class, 'show'])->middleware('web');
-                $added[] = $router->post('/', [CentralHomeController::class, 'submit'])->middleware('web');
-            });
-
-            foreach ($added as $route) {
-                $this->processCentralRoute($route);
-            }
-
-            $routes->refreshNameLookups();
-            $routes->refreshActionLookups();
         });
+    }
+
+    protected function addDefaultCentralHome(): void
+    {
+        if (! config('easy-multitenancy.central.default_home', true)) {
+            return;
+        }
+
+        $router = $this->app->make(Router::class);
+        $routes = $router->getRoutes();
+
+        foreach ($routes->getRoutes() as $route) {
+            if (ltrim($route->uri(), '/') === '') {
+                return; // a root route already exists — don't override it
+            }
+        }
+
+        // Reuse the central-routes marker so the routes land on their own
+        // collection slot (auto-prefixed app roots keep their "/" slot, so
+        // adding "/" directly would evict them), then strip the marker.
+        $added = [];
+        $this->app->make('tenant')->centralRoutes(function () use ($router, &$added) {
+            $added[] = $router->get('/', [CentralHomeController::class, 'show'])->middleware('web');
+            $added[] = $router->post('/', [CentralHomeController::class, 'submit'])->middleware('web');
+        });
+
+        foreach ($added as $route) {
+            $this->processCentralRoute($route);
+        }
+
+        $routes->refreshNameLookups();
+        $routes->refreshActionLookups();
     }
 
     /**
@@ -348,7 +407,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
     protected function rewriteRouteCollection(RouteCollectionInterface $routes): void
     {
-        $autoPrefix = config('easy-multitenancy.routes.auto_prefix', true);
+        $autoPrefix = config('easy-multitenancy.routes.auto_prefix', true) && ! $this->tenantRoutesDeferred;
         $excludedRoutes = config('easy-multitenancy.routes.excluded_routes', []);
         $excludedPatterns = config('easy-multitenancy.routes.excluded_patterns', []);
 

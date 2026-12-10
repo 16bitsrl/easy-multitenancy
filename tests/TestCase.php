@@ -56,6 +56,8 @@ class TestCase extends Orchestra
         config()->set('database.default', 'testing');
         config()->set('app.key', 'base64:'.base64_encode(random_bytes(32)));
         config()->set('easy-multitenancy.routes.excluded_routes', ['landing']);
+        // The package's own tests exercise tenant routes without the trait.
+        config()->set('easy-multitenancy.testing.tenants_only_with_trait', false);
     }
 
     protected function defineRoutes($router)
