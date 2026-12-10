@@ -133,3 +133,19 @@ it('restores cache and session config after forget', function () {
     expect(config('session.cookie'))->toBe($baseCookie);
     expect(config('filesystems.default'))->toBe($baseDisk);
 });
+
+it('never opens a direct connection to the tenant database, even with a direct block configured', function () {
+    // Laravel 13 migrates through "<connection>::direct" when a connection has
+    // a "direct" block, and caches it under that name, which purging the
+    // tenant connection would not drop. It only does so for PostgreSQL: the
+    // tenant connection is always SQLite.
+    config()->set('database.connections.tenant', ['direct' => ['database' => '/tmp/elsewhere.sqlite']]);
+
+    $this->createTenant('acme');
+    Tenant::identify('acme');
+
+    $migrating = app('migrator')->usingConnection(null, fn () => DB::connection()->getName());
+
+    expect($migrating)->toBe('tenant')
+        ->and(array_keys(DB::getConnections()))->not->toContain('tenant::direct');
+});
