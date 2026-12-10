@@ -73,6 +73,12 @@ it('still requires the tenant for routes that are not pages', function () {
     route('session.post');
 })->throws(UrlGenerationException::class);
 
+it('does not count URL defaults left empty as given parameters', function () {
+    URL::defaults(['item' => null]);
+
+    expect(route('legacy', [5], false))->toBe('/?to=%2Flegacy%2F5');
+});
+
 it('links a tenant passed positionally straight to its page', function () {
     expect(route('dashboard', 'acme', false))->toBe('/acme/dashboard')
         ->and(route('dashboard', ['acme'], false))->toBe('/acme/dashboard')
@@ -122,7 +128,7 @@ it('links the tenant picker under the path of a forced root URL', function () {
 
 it('still requires the tenant for routes the tenant picker cannot continue to', function (string $uri, ?string $domain) {
     // The picker continues to "/{tenant}/..." on the current host.
-    $route = app('router')->get($uri, fn () => 'page')->name('elsewhere');
+    $route = app('router')->get($uri, fn () => 'page')->middleware('tenant')->name('elsewhere');
 
     if ($domain !== null) {
         $route->domain($domain);
