@@ -28,6 +28,7 @@ use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Broadcasting\BroadcastManager;
+use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Container\Container;
@@ -217,7 +218,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         Event::listen(CommandStarting::class, function (CommandStarting $event) {
             if ($event->command === 'wayfinder:generate') {
-                $this->app->make(WayfinderIntegration::class)->hideTenantSegment($this->app->make(Router::class));
+                $integration = $this->app->make(WayfinderIntegration::class);
+                $integration->hideTenantSegment($this->app->make(Router::class));
+                $integration->readGeneratedFilesUnpatched($this->app->make(ConsoleKernel::class)->all()['wayfinder:generate'] ?? null);
             }
         });
 

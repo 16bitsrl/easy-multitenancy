@@ -22,6 +22,22 @@ function generateWayfinder(string $path): int
     return Artisan::call('wayfinder:generate', ['--path' => $path, ...$options]);
 }
 
+/**
+ * Run the command again as "npm run dev" does, in a new process: the command
+ * of Wayfinder 0.1 keeps the folder it wrote last, and would start the next
+ * run in it.
+ */
+function generateAgainAsANewProcess(string $path): int
+{
+    $command = Artisan::all()['wayfinder:generate'];
+
+    if (property_exists($command, 'pathDirectory')) {
+        (fn () => $this->pathDirectory = 'actions')->call($command);
+    }
+
+    return generateWayfinder($path);
+}
+
 /** @return array<string, string> */
 function generatedFiles(string $path): array
 {
@@ -177,6 +193,34 @@ it('patches each generated file once', function () {
     expect(generatedFiles($this->generatedPath))->toBe($patched)
         ->and(substr_count($patched['routes/index.ts'], 'login.url = __emWithTenantUrl(login.url)'))->toBe(1)
         ->and(substr_count($patched['wayfinder/index.ts'], 'export const withTenantPrefix'))->toBe(1);
+});
+
+it('leaves unchanged files alone when generating again, as Wayfinder does (npm run dev)', function () {
+    generateWayfinder($this->generatedPath);
+    $patched = generatedFiles($this->generatedPath);
+
+    foreach (File::allFiles($this->generatedPath) as $file) {
+        touch($file->getPathname(), 1_000_000);
+    }
+
+    clearstatcache();
+    generateAgainAsANewProcess($this->generatedPath);
+    clearstatcache();
+
+    foreach (File::allFiles($this->generatedPath) as $file) {
+        expect([$file->getRelativePathname(), $file->getMTime()])->toBe([$file->getRelativePathname(), 1_000_000]);
+    }
+
+    expect(generatedFiles($this->generatedPath))->toBe($patched);
+
+    // A changed route is written again, with the tenant.
+    app(Router::class)->getRoutes()->getByName('login')->setUri('{tenant}/sign-in');
+    generateAgainAsANewProcess($this->generatedPath);
+    clearstatcache();
+
+    expect(File::lastModified($this->generatedPath.'/routes/index.ts'))->not->toBe(1_000_000)
+        ->and(File::get($this->generatedPath.'/routes/index.ts'))->toContain("url: '/sign-in'")->toContain('login.url = __emWithTenantUrl(login.url)')
+        ->and(File::lastModified($this->generatedPath.'/routes/passkey/index.ts'))->toBe(1_000_000);
 });
 
 it('keeps the package tenant picker out of the generated actions', function () {
