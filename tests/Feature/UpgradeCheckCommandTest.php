@@ -75,7 +75,7 @@ it('flags tenants named like the first segment of the app routes', function () {
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
         ->expectsOutputToContain('Tenants named like a path the app serves')
-        ->expectsOutputToContain('dashboard')
+        ->expectsOutputToContain("in it, url('/dashboard/x') and redirect('/dashboard/x') give /dashboard/x instead of /dashboard/dashboard/x")
         ->assertExitCode(1);
 });
 

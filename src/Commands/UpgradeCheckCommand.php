@@ -202,8 +202,8 @@ class UpgradeCheckCommand extends Command
                 $this->findings['Tenant databases with a name that is no longer valid (rename the file to a valid identifier)'][] =
                     "{$name} ({$file})";
             } elseif (Tenant::isReserved($name)) {
-                $this->findings['Tenants named like a path the app serves, whose pages would be ambiguous (rename them with tenant:rename)'][] =
-                    "{$name} ({$file})";
+                $this->findings['Tenants named like a path the app serves (rename them with tenant:rename)'][] =
+                    "{$name} ({$file}): its pages are still served and route() links them, but URLs built from a path of the app starting with its name miss the tenant: in it, url('/{$name}/x') and redirect('/{$name}/x') give /{$name}/x instead of /{$name}/{$name}/x";
             }
         }
     }
