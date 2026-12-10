@@ -408,10 +408,12 @@ without running. With strict mode off, it runs in the central context.
 Queues using the `database` driver always store jobs on the central connection, even when dispatched
 from a tenant.
 
-With SQLite as the central database, the web server and the workers write to the same file (the
-`jobs` table): give the central connection a busy timeout in `config/database.php`
-(`'busy_timeout' => 5000`, and consider `'journal_mode' => 'WAL'`), or writes may fail with
-"database is locked". Tenant databases already use both.
+With SQLite as the central database, the web server, `tenant:seed` and the workers write to the same
+file (the `jobs` table), and writes may fail with "database is locked" (a worker then retries the job
+and may fail it as attempted too many times). The queue reads a job and then updates it in the same
+transaction, so waiting is not enough: in `config/database.php` give the central `sqlite` connection
+`'busy_timeout' => 5000`, `'journal_mode' => 'WAL'` and `'transaction_mode' => 'IMMEDIATE'`, or keep
+the queue elsewhere (Redis). The package leaves the central connection as the app configured it.
 
 ### Route Configuration
 
