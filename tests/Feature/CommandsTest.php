@@ -97,3 +97,34 @@ it('creates the default admin user in the new tenant database', function () {
         ->and($user->email_verified_at)->not->toBeNull()
         ->and(\Illuminate\Support\Facades\Hash::check('secret-password', $user->password))->toBeTrue();
 });
+
+it('creates the default user in a users table without the columns of the starter kits', function () {
+    app('migrator')->path(__DIR__.'/../Fixtures/migrations-users-unverified');
+
+    $this->artisan('tenant:create', ['name' => 'acme'])
+        ->expectsQuestion('Admin email address', 'admin@acme.test')
+        ->expectsQuestion('Admin password (leave blank to generate)', 'secret-password')
+        ->expectsOutputToContain('Tenant created successfully!')
+        ->assertExitCode(0);
+
+    Tenant::identify('acme');
+
+    $user = \Illuminate\Foundation\Auth\User::query()->where('email', 'admin@acme.test')->first();
+
+    expect($user)->not->toBeNull()
+        ->and(\Illuminate\Support\Facades\Hash::check('secret-password', $user->password))->toBeTrue();
+});
+
+it('says at the end how to add a user when the app needs more to create one', function () {
+    app('migrator')->path(__DIR__.'/../Fixtures/migrations-users-strict');
+
+    $this->artisan('tenant:create', ['name' => 'acme'])
+        ->expectsQuestion('Admin email address', 'admin@acme.test')
+        ->expectsQuestion('Admin password (leave blank to generate)', 'secret-password')
+        ->expectsOutputToContain("Tenant 'acme' was created without a user")
+        ->expectsOutputToContain('organization_id')
+        ->expectsOutputToContain('php artisan tenant:run "<command>" --tenant=acme')
+        ->assertExitCode(0);
+
+    expect(Tenant::exists('acme'))->toBeTrue();
+});
