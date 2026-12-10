@@ -3,7 +3,9 @@
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordGlobalJob;
+use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 
 /*
  * Leaving a tenant used to close its connection, rolling back an open
@@ -79,4 +81,47 @@ it('rolls back a transaction a request left open, so later requests of every ten
 
         expect($pdo->query('select title from posts')->fetchAll(PDO::FETCH_COLUMN))->toBe(['by '.$tenant]);
     }
+});
+
+it('keeps a tenant transaction open across a synchronous job of a tenant that is gone', function () {
+    config()->set('queue.default', 'sync');
+    config()->set('easy-multitenancy.queue.strict_mode', false);
+    $this->createTenant('acme');
+    Tenant::identify('acme');
+
+    // The job carries a tenant deleted meanwhile: it runs without a tenant.
+    Queue::createPayloadUsing(fn () => ['tenant_id' => 'ghost']);
+
+    try {
+        DB::transaction(function () {
+            Post::create(['title' => 'before']);
+            RecordTenantJob::dispatchSync();
+            Post::create(['title' => 'after']);
+        });
+    } finally {
+        Queue::createPayloadUsing(null);
+    }
+
+    Tenant::forget();
+    Tenant::identify('acme');
+
+    expect(RecordTenantJob::$seen)->toBe([null])
+        ->and(Post::pluck('title')->all())->toBe(['before', 'after']);
+});
+
+it('refuses to switch the database to another tenant inside a transaction', function () {
+    $this->createTenant('acme');
+    $this->createTenant('globex');
+    Tenant::identify('acme');
+
+    DB::transaction(function () {
+        Post::create(['title' => 'acme only']);
+
+        expect(fn () => Tenant::switchDatabase('globex', Tenant::getDatabasePath('globex')))
+            ->toThrow(LogicException::class);
+
+        Post::create(['title' => 'still acme']);
+    });
+
+    expect(Post::pluck('title')->all())->toBe(['acme only', 'still acme']);
 });
