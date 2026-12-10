@@ -6,8 +6,11 @@ use Bit16\EasyMultitenancy\Facades\Tenant;
 use Closure;
 use Illuminate\Broadcasting\Broadcasters\Broadcaster;
 use Illuminate\Contracts\Broadcasting\Broadcaster as BroadcasterContract;
+use Illuminate\Contracts\Debug\ExceptionHandler;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Keeps each tenant on its own channels, around any broadcaster (Pusher,
@@ -33,6 +36,30 @@ class TenantBroadcaster extends Broadcaster
     public function __construct(
         protected BroadcasterContract $inner,
     ) {
+    }
+
+    /**
+     * Log the channel authorizations sent outside tenants (Echo's default
+     * endpoint, /broadcasting/auth) when the app authorizes channels in
+     * tenants only: from a tenant page, Echo needs the endpoint of the tenant.
+     */
+    public static function explainMisdirectedAuthorizations(ExceptionHandler $handler): void
+    {
+        if (! method_exists($handler, 'renderable')) {
+            return;
+        }
+
+        $handler->renderable(function (NotFoundHttpException $e, Request $request) {
+            if (config('easy-multitenancy.broadcasting.tenant_channels', true)
+                && $request->isMethod('POST')
+                && in_array($request->path(), ['broadcasting/auth', 'broadcasting/user-auth'], true)) {
+                Log::warning('easy-multitenancy: a channel authorization was sent to /broadcasting/auth, outside tenants, where the app authorizes no channel: channels are authorized in their tenant, at /{tenant}/broadcasting/auth. On tenant pages the script of the package sends the authorizations of Echo there (Pusher or Reverb connections); otherwise set the authEndpoint of Echo to the one of the tenant.', [
+                    'channel' => $request->input('channel_name'),
+                ]);
+            }
+
+            return null;
+        });
     }
 
     public function inner(): BroadcasterContract

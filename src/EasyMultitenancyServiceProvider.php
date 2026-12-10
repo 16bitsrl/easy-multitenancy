@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy;
 
+use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcastManager;
 use Bit16\EasyMultitenancy\Commands\CreateTenantCommand;
 use Bit16\EasyMultitenancy\Commands\DeleteTenantCommand;
@@ -29,6 +30,7 @@ use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Container\Container;
@@ -108,6 +110,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
             || ! config('easy-multitenancy.broadcasting.tenant_channels', true)
                 ? $manager
                 : new TenantBroadcastManager($app));
+        $this->app->afterResolving(ExceptionHandler::class, fn (ExceptionHandler $handler) => TenantBroadcaster::explainMisdirectedAuthorizations($handler));
 
         $this->app->singleton('url', function ($app) {
             $routes = $app['router']->getRoutes();

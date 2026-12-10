@@ -171,3 +171,17 @@ it('logs why it refuses, in a tenant, a channel named without the tenant', funct
 
     Log::shouldHaveReceived('warning')->once();
 });
+
+it('logs channel authorizations sent outside tenants, where the app has none', function () {
+    Log::spy();
+
+    $this->post('/broadcasting/auth', ['channel_name' => 'private-orders.1', 'socket_id' => '1.2'])->assertNotFound();
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context) => str_contains($message, '/{tenant}/broadcasting/auth')
+        && $context === ['channel' => 'private-orders.1'])->once();
+
+    // Other missing pages are not logged.
+    $this->post('/missing/auth')->assertNotFound();
+
+    Log::shouldHaveReceived('warning')->once();
+});
