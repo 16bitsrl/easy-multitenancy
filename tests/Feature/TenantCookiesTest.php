@@ -3,14 +3,18 @@
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Auth\User;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cookie as CookieFacade;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\HttpFoundation\Cookie;
 
 /*
  * Cookies set by a tenant request (session, XSRF-TOKEN, remember me) belong to
  * that tenant: a browser with several tenants open must keep one per tenant.
+ * The app's own cookies keep the path they always had.
  */
 
 beforeEach(function () {
@@ -146,4 +150,91 @@ it('forgets on logout a remember-me cookie set before cookies were scoped to ten
         ->all();
 
     expect($cleared)->toContain('/acme')->toContain('/');
+});
+
+/**
+ * @return array<string, string> cookie name => path
+ */
+function cookiePaths(TestResponse $response): array
+{
+    return collect($response->headers->getCookies())
+        ->mapWithKeys(fn (Cookie $cookie) => [$cookie->getName() => $cookie->getPath()])
+        ->all();
+}
+
+/**
+ * Server variables of a request to an app served from the /sub folder. Such
+ * requests take absolute URLs: a relative one is resolved against the root
+ * of the previous request, which already includes the folder.
+ *
+ * @return array<string, string>
+ */
+function inSubfolder(): array
+{
+    return ['SCRIPT_NAME' => '/sub/index.php', 'SCRIPT_FILENAME' => '/var/www/sub/index.php'];
+}
+
+it('keeps the path of the cookies the app sets in a tenant', function () {
+    $this->createTenant('acme');
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/app-cookies', function () {
+        CookieFacade::queue('locale', 'it', 60);
+        CookieFacade::queue(CookieFacade::forget('trusted_device'));
+
+        return response('ok')->cookie('theme', 'dark', 60);
+    });
+
+    $paths = cookiePaths($this->get('/acme/app-cookies'));
+
+    expect($paths['locale'])->toBe('/')
+        ->and($paths['trusted_device'])->toBe('/')
+        ->and($paths['theme'])->toBe('/')
+        ->and($paths[config('session.cookie').'_acme'])->toBe('/acme');
+});
+
+it('scopes the tenant cookies under the folder the app is served from', function () {
+    $this->createTenant('acme');
+    createUsersTable('acme');
+
+    $login = $this->call('POST', 'http://localhost/sub/acme/remember-login', [], [], [], inSubfolder());
+    $paths = cookiePaths($login);
+    $recaller = collect($login->headers->getCookies())->first(fn (Cookie $cookie) => str_starts_with($cookie->getName(), 'remember_'));
+
+    expect($paths[config('session.cookie').'_acme'])->toBe('/sub/acme')
+        ->and($paths['XSRF-TOKEN'])->toBe('/sub/acme')
+        ->and($recaller->getPath())->toBe('/sub/acme');
+
+    // Before cookies were scoped, a remember-me cookie was set on the
+    // configured session path, "/": logging out clears that one too.
+    $logout = $this->call('POST', 'http://localhost/sub/acme/logout', [], [$recaller->getName() => $recaller->getValue()], [], inSubfolder());
+
+    $cleared = collect($logout->headers->getCookies())
+        ->filter(fn (Cookie $cookie) => $cookie->getName() === $recaller->getName() && $cookie->isCleared())
+        ->map(fn (Cookie $cookie) => $cookie->getPath())
+        ->values()
+        ->all();
+
+    expect($cleared)->toEqualCanonicalizing(['/sub/acme', '/']);
+});
+
+it('scopes the tenant cookies under the path of a forced root URL', function () {
+    $this->createTenant('acme');
+
+    // A proxy publishes the app under /app without telling it.
+    URL::forceRootUrl('https://public.example/app');
+
+    $paths = cookiePaths($this->get('http://internal/acme/session/get'));
+
+    expect($paths[config('session.cookie').'_acme'])->toBe('/app/acme')
+        ->and($paths['XSRF-TOKEN'])->toBe('/app/acme');
+});
+
+it('puts the default cookie path back after a tenant request', function () {
+    $this->createTenant('acme');
+
+    $this->get('/acme/session/get')->assertOk();
+
+    CookieFacade::queue('later', 'value', 60);
+
+    expect(CookieFacade::queued('later')->getPath())->toBe('/')
+        ->and(config('session.path'))->toBe('/');
 });

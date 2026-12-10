@@ -44,7 +44,11 @@ class IdentifyTenant
             // positionally to controllers and closures.
             $route->forgetParameter($parameter);
 
-            return $next($request);
+            $response = $next($request);
+
+            Tenant::scopeQueuedRememberCookies();
+
+            return $response;
         } catch (TenantNotFoundException $e) {
             abort(404);
         } finally {

@@ -362,49 +362,71 @@ class TenantManager
     }
 
     /**
-     * Scope the cookies of a tenant request (session, XSRF-TOKEN, remember me)
-     * to the tenant's path, so a browser keeps one of each per tenant. With
-     * a single "/" path, opening a second tenant replaced the first one's
-     * XSRF-TOKEN (requests sent by axios or Inertia then failed with 419) and
-     * its remember-me cookie.
+     * Scope the session and XSRF-TOKEN cookies of a tenant request to the
+     * tenant's path, so a browser keeps one of each per tenant. With a single
+     * "/" path, opening a second tenant replaced the first one's XSRF-TOKEN
+     * (requests sent by axios or Inertia then failed with 419). Remember-me
+     * cookies follow at the end of the request (scopeQueuedRememberCookies());
+     * the app's own cookies keep their path.
      */
     protected function setCookiePath(string $tenant): void
     {
-        $path = rtrim($this->baseCookiePath(), '/').'/'.$tenant;
-
-        Config::set('session.path', $path);
-
-        $this->resetCookieJarDefaults();
+        Config::set('session.path', rtrim($this->baseCookiePath(), '/').'/'.$tenant);
     }
 
     /**
-     * The path cookies use outside tenants: the configured one, or the folder
-     * the app is served from when that is left at "/".
+     * The path cookies use outside tenants: the configured one or, when that
+     * is left at "/", the path of the URLs the app generates: the folder it is
+     * served from, a prefix set by a trusted proxy or a forced root URL.
      */
     public function baseCookiePath(): string
     {
         $path = (string) ($this->snapshot['session.path'] ?? config('session.path') ?? '/');
 
-        if (in_array($path, ['', '/'], true) && app()->bound('request')) {
-            $path = app('request')->getBasePath() ?: '/';
+        if (in_array($path, ['', '/'], true)) {
+            $root = app('url')->formatRoot('http://');
+            $path = '/'.trim((string) parse_url($root, PHP_URL_PATH), '/');
         }
 
         return $path;
     }
 
     /**
-     * The cookie jar takes its default path from the session config when it is
-     * created: keep it in line with the current one.
+     * Move the remember-me cookies queued by the session guards during a
+     * tenant request to the tenant's path, so a browser keeps one per tenant.
+     * A cookie cleared on logout is cleared on the tenant's path and on the
+     * one it had before cookies were scoped to tenants, so a remember-me
+     * cookie left from then cannot log the user back in.
      */
-    protected function resetCookieJarDefaults(): void
+    public function scopeQueuedRememberCookies(): void
     {
-        if (app()->resolved('cookie')) {
-            app('cookie')->setDefaultPathAndDomain(
-                config('session.path'),
-                config('session.domain'),
-                config('session.secure'),
-                config('session.same_site'),
-            );
+        if ($this->currentTenant === null
+            || ! config('easy-multitenancy.session.suffix_enabled', true)
+            || ! app()->resolved('auth')
+            || ! app()->resolved('cookie')) {
+            return;
+        }
+
+        $jar = app('cookie');
+        $path = (string) config('session.path');
+        $recallers = [];
+
+        foreach ((fn () => $this->guards)->call(app('auth')) as $guard) {
+            if ($guard instanceof SessionGuard) {
+                $recallers[] = $guard->getRecallerName();
+            }
+        }
+
+        foreach ($jar->getQueuedCookies() as $cookie) {
+            if (! in_array($cookie->getName(), $recallers, true) || $cookie->getPath() === $path) {
+                continue;
+            }
+
+            if (! $cookie->isCleared()) {
+                $jar->unqueue($cookie->getName(), $cookie->getPath());
+            }
+
+            $jar->queue($cookie->withPath($path));
         }
     }
 
@@ -804,8 +826,6 @@ class TenantManager
             if (! ($keepOpenTransaction && $this->inTransaction($connection))) {
                 DB::purge($connection);
             }
-
-            $this->resetCookieJarDefaults();
 
             // The configuration is back to the central one: so are the stores.
             $this->realignResolvedCacheStores(null);
