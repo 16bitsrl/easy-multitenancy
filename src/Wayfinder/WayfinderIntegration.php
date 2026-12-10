@@ -40,16 +40,35 @@ class WayfinderIntegration
     protected const MARKER = '// easy-multitenancy: tenant prefix';
 
     /**
+     * The domain given, while generating, to the copy of a tenant route on
+     * the path of a central route, to keep both and tell them apart.
+     */
+    protected const DOMAIN = '__em_tenant__';
+
+    /**
      * The routes of the router while the tenant segment is hidden.
      */
     protected ?RouteCollectionInterface $original = null;
 
     /**
-     * URIs of the tenant routes without the tenant segment (e.g. "/login").
+     * Methods and URIs of the tenant routes without the tenant segment
+     * (e.g. "get|head /login"), but for those on the path of a central route,
+     * written with the DOMAIN.
      *
      * @var array<string, true>
      */
     protected array $tenantUris = [];
+
+    /**
+     * Whether there are tenant routes.
+     */
+    protected bool $tenantRoutes = false;
+
+    /**
+     * The host (and port) of the root URL forced on the URL generator, which
+     * Wayfinder writes before each URL.
+     */
+    protected ?string $forcedHost = null;
 
     /**
      * Names the tenant segment takes ("tenant", "_tenant").
@@ -77,11 +96,15 @@ class WayfinderIntegration
 
         $this->tenantUris = [];
         $this->parameters = [];
-        $this->original = $router->getRoutes();
+        $this->tenantRoutes = false;
+        $this->forcedHost = $this->forcedHost();
 
-        $routes = new RouteCollection();
+        $original = $router->getRoutes();
+        $central = [];
+        $tenant = [];
+        $all = [];
 
-        foreach ($this->original->getRoutes() as $route) {
+        foreach ($original->getRoutes() as $route) {
             // The tenant picker of the package is not part of the app.
             if (str_starts_with((string) $route->getActionName(), CentralHomeController::class.'@')) {
                 continue;
@@ -89,9 +112,43 @@ class WayfinderIntegration
 
             $parameter = TenantParameter::of($route);
 
-            $routes->add($parameter === null ? $route : $this->withoutTenantSegment($route, $parameter));
+            if ($parameter === null) {
+                $central[$this->key($route->methods(), $route->uri())] = $route;
+            } else {
+                $route = $tenant[] = $this->withoutTenantSegment($route, $parameter);
+            }
+
+            $all[] = $route;
         }
 
+        foreach ($tenant as $route) {
+            $key = $this->key($route->methods(), $route->uri());
+
+            if (! isset($central[$key])) {
+                $this->tenantUris[$key] = true;
+
+                continue;
+            }
+
+            // Generated from the same path, the two routes would be one
+            // (the router keeps one route per method and path) and their
+            // URLs the same: the copy gets a domain of its own, removed from
+            // its URL by the lines appended to the generated file.
+            if ($route->getDomain() !== null) {
+                throw WayfinderPatchException::ambiguous((string) $route->getName() ?: $route->uri(), (string) $central[$key]->getName() ?: $central[$key]->uri());
+            }
+
+            $route->domain(self::DOMAIN);
+        }
+
+        $routes = new RouteCollection();
+
+        foreach ($all as $route) {
+            $routes->add($route);
+        }
+
+        $this->tenantRoutes = $this->parameters !== [];
+        $this->original = $original;
         $this->setRoutes($router, $routes);
     }
 
@@ -142,7 +199,6 @@ class WayfinderIntegration
         // are only read, never matched: their compiled pattern does not matter.)
         (fn () => $this->parameterNames = null)->call($route);
 
-        $this->tenantUris['/'.ltrim($uri, '/')] = true;
         $this->parameters[$parameter] = true;
 
         return $route;
@@ -163,7 +219,7 @@ class WayfinderIntegration
      */
     public function patch(string $path, string $appUrl, bool $routesSkipped = false): void
     {
-        if ($this->tenantUris === []) {
+        if (! $this->tenantRoutes) {
             return;
         }
 
@@ -227,7 +283,7 @@ class WayfinderIntegration
         //     url: '/login',
         // } satisfies RouteDefinition<...>
         preg_match_all(
-            '/^([A-Za-z_$][\w$]*)\.definition\s*=\s*\{\s*methods:\s*\[[^\]]*\],\s*url:\s*([\'"])(.*?)\2/m',
+            '/^([A-Za-z_$][\w$]*)\.definition\s*=\s*\{\s*methods:\s*(\[[^\]]*\]),\s*url:\s*([\'"])(.*?)\3/m',
             $content,
             $matches,
             PREG_SET_ORDER,
@@ -236,12 +292,15 @@ class WayfinderIntegration
         $wrapped = [];
 
         foreach ($matches as $match) {
-            $url = stripcslashes($match[3]);
+            $url = stripcslashes($match[4]);
+            $methods = json_decode($match[2], true);
 
             $this->assertTenantSegmentHidden($file, $url);
 
-            if ($this->isTenantUrl($url, $basePath)) {
-                $wrapped[$match[1]] = true;
+            if (($withoutDomain = $this->withoutDomain($url)) !== null) {
+                $wrapped[$match[1]] = $withoutDomain;
+            } elseif (is_array($methods) && $this->isTenantUrl($methods, $url, $basePath)) {
+                $wrapped[$match[1]] = null;
             }
         }
 
@@ -254,13 +313,34 @@ class WayfinderIntegration
 
         $lines = [self::MARKER, "import { withTenantUrl as __emWithTenantUrl } from '{$import}'"];
 
-        foreach (array_keys($wrapped) as $name) {
+        foreach ($wrapped as $name => $url) {
+            if ($url !== null) {
+                $lines[] = "{$name}.definition.url = ".json_encode($url, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_APOS);
+            }
+
             $lines[] = "{$name}.url = __emWithTenantUrl({$name}.url)";
         }
 
         $this->files->put($file, rtrim($content)."\n\n".implode("\n", $lines)."\n");
 
         return [count($matches), count($wrapped)];
+    }
+
+    /**
+     * The URL of a tenant route given the DOMAIN while generating, as
+     * Wayfinder writes it without that domain; null for other routes.
+     */
+    protected function withoutDomain(string $url): ?string
+    {
+        if (preg_match('#^((?:[a-z][a-z0-9+.-]*:)?//)'.preg_quote(self::DOMAIN, '#').'(?=[/?\#]|$)(.*)$#i', $url, $match) !== 1) {
+            return null;
+        }
+
+        if ($this->forcedHost !== null) {
+            return $match[1].$this->forcedHost.$match[2];
+        }
+
+        return $match[2] === '' ? '/' : $match[2];
     }
 
     protected function assertTenantSegmentHidden(string $file, string $url): void
@@ -273,7 +353,10 @@ class WayfinderIntegration
         }
     }
 
-    protected function isTenantUrl(string $url, string $basePath): bool
+    /**
+     * @param  array<int, mixed>  $methods
+     */
+    protected function isTenantUrl(array $methods, string $url, string $basePath): bool
     {
         // A route with a domain: "//example.com/login".
         if (preg_match('#^(?:[a-z][a-z0-9+.-]*:)?//[^/]*(/.*)?$#i', $url, $match) === 1) {
@@ -287,7 +370,34 @@ class WayfinderIntegration
         // Parameters with a default value are written optional ("{locale?}").
         $url = preg_replace('/\{(\w+)\?\}/', '{$1}', $url) ?? $url;
 
-        return isset($this->tenantUris['/'.ltrim($url, '/')]);
+        return isset($this->tenantUris[$this->key(array_map('strval', $methods), $url)]);
+    }
+
+    /**
+     * @param  array<int, string>  $methods
+     */
+    protected function key(array $methods, string $uri): string
+    {
+        $methods = array_map('strtolower', $methods);
+        sort($methods);
+
+        return implode('|', $methods).' /'.trim($uri, '/');
+    }
+
+    /**
+     * The host (and port) of the root URL forced on the URL generator.
+     */
+    protected function forcedHost(): ?string
+    {
+        $url = app('url');
+        $forced = (fn () => $this->forcedRoot ?? null)->call($url);
+        $parts = is_string($forced) && $forced !== '' ? parse_url($forced) : false;
+
+        if (! is_array($parts) || ! isset($parts['host'])) {
+            return null;
+        }
+
+        return $parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '');
     }
 
     /**
