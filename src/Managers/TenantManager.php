@@ -148,10 +148,10 @@ class TenantManager
         $existing = config("database.connections.{$connection}");
         $existing = is_array($existing) ? $existing : [];
 
-        // A connection URL (or read/write overrides) would replace the tenant
-        // database path when the connection is parsed, pointing every tenant
-        // at the same database.
-        unset($existing['url'], $existing['read'], $existing['write']);
+        // A connection URL (or read/write overrides, or the "direct" block
+        // used for migrations) would replace the tenant database path when the
+        // connection is parsed, pointing every tenant at the same database.
+        unset($existing['url'], $existing['read'], $existing['write'], $existing['direct']);
 
         Config::set("database.connections.{$connection}", array_merge([
             'driver' => 'sqlite',
