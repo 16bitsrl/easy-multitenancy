@@ -161,17 +161,29 @@
     w.WebSocket = TenantWebSocket;
 
     // The authorization of a channel, as pusher-js asks for it (a form posted
-    // to /broadcasting/auth): to the tenant, for the channel with the tenant.
+    // to /broadcasting/auth) or a custom authorizer does (JSON): to the
+    // tenant, for the channel with the tenant.
     var authUrl = function (url) {
         try {
             var parsed = new URL(String(url), w.location.href);
             var path = parsed.pathname;
 
-            if (parsed.origin !== w.location.origin || path.indexOf(base) !== 0 || authPaths.indexOf(path.slice(base.length)) === -1) {
+            if (parsed.origin !== w.location.origin || path.indexOf(base) !== 0) {
                 return null;
             }
 
-            parsed.pathname = base + '/' + state.tenant + path.slice(base.length);
+            path = path.slice(base.length);
+
+            // An authEndpoint already pointing at the tenant of the page.
+            if (path.indexOf('/' + state.tenant + '/') === 0 && authPaths.indexOf(path.slice(state.tenant.length + 1)) !== -1) {
+                return parsed.href;
+            }
+
+            if (authPaths.indexOf(path) === -1) {
+                return null;
+            }
+
+            parsed.pathname = base + '/' + state.tenant + path;
 
             return parsed.href;
         } catch (e) {
@@ -180,6 +192,23 @@
     };
 
     var authBody = function (body) {
+        // A custom authorizer posting JSON (axios).
+        if (typeof body === 'string' && /^\s*\{/.test(body)) {
+            try {
+                var json = JSON.parse(body);
+
+                if (json && typeof json.channel_name === 'string') {
+                    json.channel_name = withTenant(json.channel_name);
+
+                    return JSON.stringify(json);
+                }
+            } catch (e) {
+                // Not JSON after all: sent as it is.
+            }
+
+            return body;
+        }
+
         if (typeof body === 'string' || (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams)) {
             var params = new URLSearchParams(body);
 

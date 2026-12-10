@@ -113,6 +113,9 @@ xhr('https://example.com/broadcasting/auth', 'socket_id=1.2&channel_name=private
 xhr('/orders', 'channel_name=private-orders.1');
 await W.fetch('/broadcasting/auth', { method: 'POST', body: 'socket_id=1.2&channel_name=presence-room.1' });
 await W.fetch('/orders', { method: 'POST', body: 'channel_name=private-orders.1' });
+xhr('/acme/broadcasting/auth', 'socket_id=1.2&channel_name=private-orders.1');
+xhr('/globex/broadcasting/auth', 'socket_id=1.2&channel_name=private-orders.1');
+xhr('/broadcasting/auth', '{"socket_id":"1.2","channel_name":"private-orders.1"}');
 
 process.stdout.write(JSON.stringify({
     app: app.sent.map((data) => { try { const m = JSON.parse(data); return m.data?.channel ?? m.channel ?? m.event; } catch { return data; } }),

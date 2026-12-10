@@ -50,6 +50,11 @@ it('lets Echo keep the channel names of the app without tenants, on the connecti
             'POST /orders channel_name=private-orders.1',
             'POST http://localhost/acme/broadcasting/auth socket_id=1.2&channel_name=presence-tenant%40acme.room.1',
             'POST /orders channel_name=private-orders.1',
+            // An authEndpoint already pointing at the tenant of the page.
+            'POST http://localhost/acme/broadcasting/auth socket_id=1.2&channel_name=private-tenant%40acme.orders.1',
+            'POST /globex/broadcasting/auth socket_id=1.2&channel_name=private-orders.1',
+            // A JSON body (a custom authorizer posting with axios).
+            'POST http://localhost/acme/broadcasting/auth {"socket_id":"1.2","channel_name":"private-tenant@acme.orders.1"}',
         ],
         'native' => true,
     ]);
