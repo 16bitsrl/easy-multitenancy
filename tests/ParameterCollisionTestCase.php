@@ -48,6 +48,11 @@ class ParameterCollisionTestCase extends TestCase
         $router->middleware('web')->get('{tenant}/board', fn (string $tenant) => 'board:'.$tenant.' tenant:'.(Tenant::current() ?? 'none'))
             ->name('team.board');
 
+        // A route whose domain has a parameter named like the tenant one.
+        $router->middleware('web')->domain('{tenant}.teams.test')
+            ->get('reports', fn (Request $request) => 'reports:'.$request->route('tenant').' tenant:'.(Tenant::current() ?? 'none'))
+            ->name('team.reports');
+
         // Routes of the app with their own parameter, kept out of tenants.
         $router->middleware('web')->get('{tenant}/webhooks', fn (string $tenant) => 'webhooks:'.$tenant.' tenant:'.(Tenant::current() ?? 'none'))
             ->name('team.webhooks');

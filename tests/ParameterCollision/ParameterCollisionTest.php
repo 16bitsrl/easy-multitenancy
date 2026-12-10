@@ -21,6 +21,17 @@ it('serves a route with its own tenant parameter inside the tenant', function ()
     $this->get('/acme/7/board')->assertOk()->assertSee('board:7 tenant:acme');
 });
 
+it('leaves the values of the route\'s own parameter unconstrained', function () {
+    // Only the tenant segment takes the form of a tenant identifier.
+    $this->get('/acme/app/Team_7/settings')->assertOk()->assertSee('team:Team_7 tenant:acme');
+});
+
+it('names the tenant segment apart from a parameter of the domain named like it', function () {
+    expect(app('router')->getRoutes()->getByName('team.reports')->uri())->toBe('{_tenant}/reports');
+
+    $this->get('http://team-7.teams.test/acme/reports')->assertOk()->assertSee('reports:team-7 tenant:acme');
+});
+
 it('keeps the routes with their own tenant parameter excluded by name or pattern out of tenants', function () {
     expect(app('router')->getRoutes()->getByName('team.webhooks')->uri())->toBe('{tenant}/webhooks')
         ->and(app('router')->getRoutes()->getByName('team.hooks.ping')->uri())->toBe('{tenant}/hooks/ping');
