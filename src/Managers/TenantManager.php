@@ -24,6 +24,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Once;
+use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Testing\Fakes\Fake;
+use Illuminate\Notifications\ChannelManager;
+use Illuminate\Config\Repository as ConfigRepository;
 use Illuminate\Support\Str;
 use WeakMap;
 use Closure;
@@ -43,6 +47,18 @@ class TenantManager
      * @var array<string, mixed>
      */
     protected array $snapshot = [];
+
+    /**
+     * The whole configuration as it was before entering the tenant, put back
+     * when the tenant is left or another one is entered: what a tenant sets at
+     * runtime (a mail sender read from its settings, an API key) must not
+     * reach the next context of a process serving many (queue workers,
+     * Octane, tenant:run). Arrays are copied on write: keeping it costs
+     * nothing until the configuration changes.
+     *
+     * @var array<string, mixed>|null
+     */
+    protected ?array $configuration = null;
 
     /**
      * Disks replaced with Storage::fake(), by name: the folder of the fake, the
@@ -114,6 +130,12 @@ class TenantManager
 
             if ($previous !== $tenant) {
                 $this->leaveContextState();
+
+                // Entered from another tenant: start from the configuration
+                // from before it, as when entered from the central context.
+                if ($previous !== null) {
+                    $this->restoreConfiguration();
+                }
             }
 
             $this->switchDatabase($tenant, $database);
@@ -211,6 +233,52 @@ class TenantManager
     protected function leaveContextState(): void
     {
         Once::flush();
+
+        $this->forgetMailers();
+    }
+
+    /**
+     * Mailers are built from the configuration of the context that first used
+     * them (sender, transport credentials), and kept: an app reading them from
+     * the settings of a tenant (Cachet sets them once the mail manager is
+     * resolved) would send the mail of the next tenants with them. Let the
+     * next context build its own. Fakes from tests are kept.
+     */
+    protected function forgetMailers(): void
+    {
+        $app = app();
+
+        if ($app->resolved('mail.manager') && ! $app->make('mail.manager') instanceof Fake) {
+            $app->forgetInstance('mail.manager');
+            Facade::clearResolvedInstance('mail.manager');
+        }
+
+        // Notification channels hold the mail manager they were built with.
+        if ($app->resolved(ChannelManager::class) && ($channels = $app->make(ChannelManager::class)) instanceof ChannelManager) {
+            $channels->forgetDrivers();
+        }
+    }
+
+    /**
+     * Put back the configuration from before the tenant was entered.
+     */
+    protected function restoreConfiguration(): void
+    {
+        if ($this->configuration === null) {
+            return;
+        }
+
+        $config = app('config');
+
+        if ($config instanceof ConfigRepository) {
+            (fn (array $items) => $this->items = $items)->call($config, $this->configuration);
+
+            return;
+        }
+
+        foreach ($this->configuration as $key => $value) {
+            $config->set($key, $value);
+        }
     }
 
     /**
@@ -223,6 +291,8 @@ class TenantManager
         }
 
         $connection = config('easy-multitenancy.database.connection', 'tenant');
+
+        $this->configuration = app('config')->all();
 
         $this->snapshot = [
             'database.default' => config('database.default'),
@@ -1068,12 +1138,34 @@ class TenantManager
      */
     public function forget(bool $keepOpenTransaction = false): void
     {
+        $this->leave($keepOpenTransaction, restoreConfiguration: true);
+    }
+
+    /**
+     * Leave the tenant as forget() does, keeping the configuration the app
+     * changed in it: only what the package set is put back. The testing trait
+     * leaves the tenant a test acts as around each request, and the test's
+     * config() calls must still hold in the request and after it.
+     *
+     * @internal
+     */
+    public function forgetKeepingConfiguration(): void
+    {
+        $this->leave(false, restoreConfiguration: false);
+    }
+
+    protected function leave(bool $keepOpenTransaction, bool $restoreConfiguration): void
+    {
         if ($this->currentTenant !== null) {
             $this->leaveContextState();
         }
 
         if (! empty($this->snapshot)) {
             $connection = config('easy-multitenancy.database.connection', 'tenant');
+
+            if ($restoreConfiguration) {
+                $this->restoreConfiguration();
+            }
 
             foreach ($this->snapshot as $key => $value) {
                 Config::set($key, $value);
@@ -1101,6 +1193,7 @@ class TenantManager
             $this->diskContext = '';
 
             $this->snapshot = [];
+            $this->configuration = null;
         }
 
         $this->currentTenant = null;

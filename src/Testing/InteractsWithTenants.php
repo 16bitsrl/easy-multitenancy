@@ -126,7 +126,7 @@ trait InteractsWithTenants
         $tenant = Tenant::current();
 
         $this->keepContextSessions();
-        Tenant::forget();
+        Tenant::forgetKeepingConfiguration();
         $this->resumeContextSession();
 
         try {

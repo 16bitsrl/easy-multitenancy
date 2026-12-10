@@ -61,3 +61,13 @@ it('runs central requests without the tenant the test is acting as', function ()
 
     expect(Tenant::current())->toBe('acme');
 });
+
+it('keeps the configuration the test sets while acting as a tenant across its requests', function () {
+    $this->actingAsTenant('acme');
+    config()->set('services.example.key', 'set-by-test');
+
+    $this->get(route('config.value'))->assertOk()->assertSee('config:set-by-test');
+
+    expect(config('services.example.key'))->toBe('set-by-test')
+        ->and(Tenant::current())->toBe('acme');
+});
