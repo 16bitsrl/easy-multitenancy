@@ -114,6 +114,60 @@ snapshot of a page of another tenant answers 404.
 `failJobWithoutTenant()` fails it. Only code that calls `beginJob()` directly is affected: call
 `failJobWithoutTenant()` right after it.
 
+### Inertia starter kits (Wayfinder, SSR, passkeys)
+
+Apps built on Laravel's Inertia starter kits (React, Vue) now work in tenants, frontend included. Run
+`npm run build` (or restart `npm run dev`) after upgrading: Wayfinder's generated files are written
+again without the tenant segment, and the package adds the tenant of the page to their URLs. The
+files are gitignored by the kits, so nothing changes in the repository.
+
+- Only laravel/wayfinder 0.1 is supported. With a version whose generated files the package does not
+  know (1.0 / `next`), `wayfinder:generate` fails with an explicit error instead of producing URLs
+  without the tenant.
+- Server-side rendering is supported with Inertia v3 only.
+- An Inertia visit to a page of another tenant (a link from one tenant to another, or from a central
+  page) answers 409 and the browser loads the page in full.
+- With a Content Security Policy, call `Vite::useCspNonce()` (as for the app's own scripts): the small
+  script that sends `@laravel/passkeys` requests to the tenant carries that nonce.
+
+### Tenant names
+
+`tenant:create` and `tenant:rename` now also reject the first segment of the app's own routes
+(`register`, `settings`, `user`, `passkeys`, `dashboard`...): `/settings/profile` would be the
+profile page of every tenant and also a page of the tenant `settings`. Existing tenants with such a
+name keep working; `tenant:upgrade-check` lists them. Rename them with
+`php artisan tenant:rename settings settings-team` (users log in again, links change).
+
+### Broadcasting
+
+Inside a tenant, events are now broadcast on channels of that tenant: a channel `orders.1` becomes
+`tenant.acme.orders.1` (`private-tenant.acme.orders.1`, `presence-tenant.acme.room.1`). Channel
+callbacks in `routes/channels.php` stay as they are: they receive the name without the tenant.
+`/{tenant}/broadcasting/auth` authorizes only the channels of that tenant and answers 403 to the
+others. `tenant:upgrade-check` notes it when the app has `routes/channels.php`.
+
+The frontend has to subscribe with the new names and authorize in the tenant:
+
+```blade
+<script>
+    window.tenantOrdersChannel = @json(Tenant::channel('orders.'.$order->id)); // "tenant.acme.orders.1"
+</script>
+```
+
+```js
+new Echo({ /* ... */ authEndpoint: `/${tenant}/broadcasting/auth` });
+Echo.private(window.tenantOrdersChannel).listen('OrderShipped', (e) => { /* ... */ });
+```
+
+Public channels get the prefix too, but stay public: anyone who knows the name can listen. To keep
+the previous behaviour, where every tenant shares the same channels, set
+`TENANT_BROADCASTING_CHANNELS=false` (`broadcasting.tenant_channels`).
+
+### Ziggy
+
+Inside a tenant, Ziggy's `url` no longer contains the tenant, so `route('dashboard')` in JavaScript
+gives `/acme/dashboard` instead of `/acme/acme/dashboard`. Nothing to change.
+
 ## From 0.x to 1.0
 
 Start by running the upgrade check in your application. It only reads your code and data, and lists

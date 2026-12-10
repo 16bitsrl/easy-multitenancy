@@ -48,6 +48,31 @@ A route that already has its own `{tenant}` parameter, such as a Filament panel 
 `Route::redirect('old', 'new')` (relative destination) stays inside the tenant; streamed responses
 (`streamDownload()`, `Storage::download()`) write their body in the tenant of the request.
 
+## Inertia frontends (Wayfinder, SSR, passkeys, Ziggy)
+
+- `wayfinder:generate` writes routes without the tenant segment; the generated files add the tenant of
+  the page (from `<meta name="easy-multitenancy-tenant">`, added by the package to tenant pages). Call
+  `login.url()`, `dashboard()` and the actions as usual: no tenant argument, no `/acme` hardcoded.
+  Regenerate with `npm run build` / `npm run dev` after changing routes.
+- Only laravel/wayfinder 0.1 is supported: with 1.0 / `next` the command fails with "could not add the
+  tenant". Do not work around the error by editing generated files.
+- SSR works with Inertia v3 only; one SSR server serves every tenant.
+- An Inertia visit to another tenant answers 409 and loads the page in full: link other tenants as
+  usual, nothing to handle in the frontend.
+- `@laravel/passkeys` requests are sent to the tenant by a script on tenant pages. With a CSP, use
+  `Vite::useCspNonce()`.
+- Tenant names cannot be the first segment of an app route (`settings`, `user`, `register`): when
+  adding a route with a new first segment, check `php artisan tenant:list` for a tenant named like it.
+
+## Broadcasting
+
+- Inside a tenant, events go to `tenant.{tenant}.`-prefixed channels (`private-tenant.acme.orders.1`).
+  Write `routes/channels.php` callbacks for the unprefixed name (`orders.{order}`); they run in the
+  tenant and are reached through `/{tenant}/broadcasting/auth`, which refuses other tenants' channels.
+- The frontend subscribes to `Tenant::channel('orders.1')` (pass it from the server) with Echo's
+  `authEndpoint` set to `/{tenant}/broadcasting/auth`.
+- Public channels are prefixed but public: never broadcast tenant data on them.
+
 ## Central (landlord) code
 
 ```php
