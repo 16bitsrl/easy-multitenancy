@@ -1,6 +1,6 @@
 ## Easy Multitenancy
 
-This app is multi-tenant with `16bit/easy-multitenancy`: one SQLite database per tenant, the tenant taken from the first URL segment (`/{tenant}/...`). Every web route is prefixed with `{tenant}` automatically, except central routes and the excluded patterns in `config/easy-multitenancy.php`.
+This app is multi-tenant with `16bit/easy-multitenancy`: one SQLite database per tenant, the tenant taken from the first URL segment (`/{tenant}/...`). Every web route is prefixed with `{tenant}` automatically, the app's `/` included (it becomes each tenant's root page), except central routes and the excluded patterns in `config/easy-multitenancy.php`. `/` serves the package's tenant picker.
 
 - Read the tenant with `Bit16\EasyMultitenancy\Facades\Tenant::current()`. Never add a `$tenant` parameter to controllers or route closures, and never read `$request->route('tenant')`: the tenant is not passed to actions.
 - Declare routes without the tenant segment (`Route::get('invoices/{invoice}', ...)`); generate URLs with `route()` / `url()` without passing the tenant.
@@ -8,5 +8,6 @@ This app is multi-tenant with `16bit/easy-multitenancy`: one SQLite database per
 - Queued jobs carry the tenant automatically. Jobs that must run without a tenant implement `Bit16\EasyMultitenancy\Contracts\GlobalJob`.
 - Files: the disks in `easy-multitenancy.storage.disks` are already tenant-scoped; do not add the tenant to paths yourself.
 - Tenant migrations live in `database/migrations` and run with `php artisan tenant:migrate {tenant}` or `tenant:migrate-all`. Run any other command in every tenant with `tenant:run "command --options"`.
-- In tests, use the `Bit16\EasyMultitenancy\Testing\InteractsWithTenants` trait and `$this->actingAsTenant('acme')`.
+- Outside a tenant, `route()` to a tenant page links the tenant picker (`/?to=%2Flogin`); forms, endpoints and signed URLs need the tenant.
+- Tests without the `Bit16\EasyMultitenancy\Testing\InteractsWithTenants` trait run the app without tenants. To test inside a tenant, use the trait and `$this->actingAsTenant('acme')`.
 - Activate the `easy-multitenancy` skill for details, and `easy-multitenancy-upgrade` when upgrading from 0.x.

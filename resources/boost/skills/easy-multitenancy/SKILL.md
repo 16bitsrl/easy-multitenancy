@@ -5,18 +5,20 @@ description: >
   tenant from the first URL segment). Use when adding routes, controllers, Livewire components, models,
   migrations, queued jobs, file storage, cache or tests in such an app, when creating or migrating
   tenants, or when something reads or writes the wrong tenant's data.
-compatibility: Requires 16bit/easy-multitenancy ^1.1 on Laravel 13.
+compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
 ---
 
 # Easy Multitenancy
 
 ## How a request becomes tenant-scoped
 
-- Every route is prefixed with `{tenant}` at boot (`dashboard` becomes `{tenant}/dashboard`), unless it is
-  a central route or matches `routes.excluded_routes` / `routes.excluded_patterns`.
+- Every route is prefixed with `{tenant}` at boot (`dashboard` becomes `{tenant}/dashboard`, the app's
+  `/` becomes the tenant root `{tenant}`), unless it is a central route or matches
+  `routes.excluded_routes` / `routes.excluded_patterns` (`api/*`, `up`, `.well-known/*`, assets...).
+  `/` serves the package's tenant picker unless the app declares a central `/`.
 - The `tenant` middleware runs before the session starts. It switches the default database connection to
-  the tenant's SQLite file, scopes cache keys, session cookie and the configured disks, then removes the
-  tenant from the route parameters.
+  the tenant's SQLite file, scopes cache keys, the session, `XSRF-TOKEN` and remember-me cookies (tenant
+  name and `/{tenant}` path) and the configured disks, then removes the tenant from the route parameters.
 - Identifiers are 2-63 characters of lowercase letters, numbers and single hyphens (`acme`, `acme-corp`).
 
 ## Routes, controllers and URLs
@@ -46,7 +48,10 @@ Tenant::centralRoutes(function () {
 ```
 
 - Central routes keep their URI and run without a tenant. `route('pricing')` is never tenant-prefixed.
-- Inside a tenant, `url('/')` is the tenant home; link the central home with a named central route.
+- Inside a tenant, `url('/')` is the tenant root page; link the central home with a named central route.
+- Outside a tenant, `route('login')` links the tenant picker (`/?to=%2Flogin`), which continues to
+  `/{tenant}/login` once a tenant is chosen. Forms, endpoints and signed URLs still need the tenant:
+  pass it explicitly (`route('logout', ['tenant' => 'acme'])`).
 - Models stored in the central database: `use UsesCentralConnection;` (requires
   `easy-multitenancy.central.enabled`).
 
@@ -89,7 +94,9 @@ try {
 
 ## Tests
 
-Use the package's trait in the app's `TestCase`:
+Tests that do not use the package's trait run the app without tenants (routes without the tenant
+segment, default database), so the tests written before installing the package keep passing. To test
+inside tenants, use the trait in a test class or in the app's `TestCase`:
 
 ```php
 use Bit16\EasyMultitenancy\Testing\InteractsWithTenants;
@@ -113,3 +120,4 @@ abstract class TestCase extends BaseTestCase
 - Each request made by the test runs in the tenant of its URL (central URLs run without a tenant);
   the tenant the test acts as is current again afterwards.
 - `createTenant('globex')` adds more tenants; assert isolation by writing in one and reading from another.
+- Works with `RefreshDatabase`; session assertions see the session of the request.

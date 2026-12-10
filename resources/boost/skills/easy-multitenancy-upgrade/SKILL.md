@@ -73,6 +73,17 @@ otherwise port the customisations onto the current package view.
 - The default central home is in English and follows the app locale.
 - `Tenant::sanitize()` turns spaces and underscores into hyphens.
 
+## From 1.1 to 1.2
+
+- **Routes kept central by the previous default config** (flagged by the check): a published config
+  still lists `home` in `routes.excluded_routes`. Remove it so the app's `/` becomes each tenant's root
+  page and `/` shows the tenant picker; if `/` must stay central, register it with
+  `Tenant::centralRoutes()` and make sure it links only to central routes.
+- Add `'.well-known/*'` to a published `routes.excluded_patterns`.
+- A published `central-home` view needs the hidden `to` field (see UPGRADE.md).
+- Tests without `InteractsWithTenants` now run without tenant routes.
+- `route()` to a tenant page outside a tenant links the tenant picker instead of throwing.
+
 ## 5. Verify
 
 ```bash

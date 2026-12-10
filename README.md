@@ -16,13 +16,33 @@ Upgrading from 0.x? See [UPGRADE.md](UPGRADE.md) and run `php artisan tenant:upg
 
 ## Installation
 
-You can install the package via composer:
-
 ```bash
 composer require 16bit/easy-multitenancy
+php artisan tenant:create acme
 ```
 
-Publish the config file:
+That is all: every route of the app now answers under `/{tenant}` (`/acme/login`,
+`/acme/dashboard`), with its own database, session, cache and files, and `/` shows a tenant picker.
+Your existing tests keep passing (see [Testing Your Application](#testing-your-application)).
+
+### What changes in the app
+
+- **Routes.** Every web route gets the `{tenant}` prefix, including the app's `/`, which becomes each
+  tenant's root page (`/acme`). `/` itself serves the package's tenant picker, unless you declare a
+  central `/` with `Tenant::centralRoutes()`. API routes (`api/*`), `up`, Horizon, Telescope,
+  `/.well-known/*` and asset URLs (`*.js`, `*.css`) stay central.
+- **URLs.** `route()` and `url()` add the current tenant. Outside a tenant (a central page, a job
+  without tenant), `route()` to a tenant page links the tenant picker, which continues to that page
+  once the tenant is chosen (`/?to=%2Flogin`).
+- **Data.** Each tenant has a SQLite database in `database/tenants`, migrated with the app's
+  migrations. Sessions, cache keys and the `local` and `public` disks are scoped to the tenant.
+  Queued jobs run in the tenant that dispatched them.
+- **Cookies.** The session, `XSRF-TOKEN` and remember-me cookies of a tenant use the tenant path
+  (`/acme`), so one browser can stay logged in to several tenants.
+
+### Configuration (optional)
+
+Nothing needs configuring. To change the defaults, publish the config file:
 
 ```bash
 php artisan vendor:publish --tag="easy-multitenancy-config"
@@ -87,19 +107,25 @@ return [
         'parameter' => 'tenant',
         'middleware' => ['web'],
         'auto_prefix' => env('TENANT_AUTO_PREFIX_ROUTES', true),
-        'excluded_routes' => [
-            'home',
-        ],
+        'excluded_routes' => [],
         'excluded_patterns' => [
             'up',
             'horizon*',
             'telescope*',
             'api/*',
             '_debugbar/*',
+            '_boost/*',
+            'livewire-unit-test-endpoint/*',
+            '.well-known/*',
             '*.js',
             '*.css',
             '*.map',
         ],
+    ],
+
+    'testing' => [
+        // Only tests using the InteractsWithTenants trait get tenant routes.
+        'tenants_only_with_trait' => true,
     ],
 ];
 ```
@@ -208,7 +234,8 @@ for the old name fail.
 
 The package automatically identifies tenants from the URL and switches the database context. All routes are automatically prefixed with `{tenant}` parameter.
 
-The tenant is identified before the session starts, so every tenant gets its own session cookie and
+The tenant is identified before the session starts, so every tenant gets its own session cookie
+(named after the tenant and limited to its path, like the `XSRF-TOKEN` and remember-me cookies) and
 route model bindings resolve against the tenant database. The tenant parameter is removed from the
 route parameters once identified: controllers and closures receive only their own parameters
 (`function (Post $post)` on `{tenant}/posts/{post}`). Use `Tenant::current()` to read the tenant.
@@ -317,7 +344,13 @@ Tenant::centralRoutes(function () {
 ```
 
 These routes keep their original URI (no `{tenant}/` prefix), run on the default/central
-connection, and are skipped by tenant identification.
+connection, and are skipped by tenant identification. A central `/` replaces the package's tenant
+picker.
+
+A central page can still link tenant pages: `route('login')` there points at the tenant picker
+(`/?to=%2Flogin`), which sends the user to `/{tenant}/login` once they choose a tenant. Forms,
+endpoints and signed URLs cannot go through the picker and still need the tenant
+(`route('logout', ['tenant' => 'acme'])`).
 
 ### Recently Visited Tenants
 
@@ -361,7 +394,9 @@ from a tenant.
 
 ### Route Configuration
 
-By default, all routes are automatically prefixed with the tenant parameter. You can exclude specific routes:
+By default, all routes are automatically prefixed with the tenant parameter, the app's `/` included.
+Prefer `Tenant::centralRoutes()` for central pages; to exclude routes by name or URI pattern instead,
+publish the config:
 
 ```php
 // In config/easy-multitenancy.php
@@ -370,7 +405,7 @@ By default, all routes are automatically prefixed with the tenant parameter. You
     'middleware' => ['web'],
     'auto_prefix' => env('TENANT_AUTO_PREFIX_ROUTES', true),
     'excluded_routes' => [
-        'home',
+        // 'marketing.home',
     ],
     'excluded_patterns' => [
         'up',
@@ -378,12 +413,19 @@ By default, all routes are automatically prefixed with the tenant parameter. You
         'telescope*',
         'api/*',
         '_debugbar/*',
+        '_boost/*',
+        'livewire-unit-test-endpoint/*',
+        '.well-known/*',
         '*.js',
         '*.css',
         '*.map',
     ],
 ],
 ```
+
+Tenant names that collide with a path the app serves outside tenants (an excluded pattern, a route
+left unprefixed such as `flux/flux.js`, a file or folder of `public/` such as `build` or `storage`)
+are rejected by `tenant:create` and `tenant:rename`.
 
 ### Generating URLs
 
@@ -402,9 +444,12 @@ route('dashboard', ['tenant' => 'acme']);
 // Central routes (Tenant::centralRoutes()) are never prefixed
 route('pricing'); // /pricing
 url('/pricing'); // /pricing
+
+// Outside a tenant, a tenant page links the tenant picker
+route('dashboard'); // /?to=%2Fdashboard
 ```
 
-Inside a tenant, `url('/')` points at the tenant home; use `route()` to link the central home.
+Inside a tenant, `url('/')` points at the tenant root page (the app's `/`).
 
 ### AI assistants (Laravel Boost)
 
@@ -430,7 +475,11 @@ prefixed per tenant.
 
 ## Testing Your Application
 
-Add the trait to your `TestCase`:
+Your existing tests keep passing after installing the package: while PHPUnit or Pest runs, tests
+that do not use the package's trait see the app as before, with routes without the tenant segment
+and the default database (set `testing.tenants_only_with_trait` to `false` to change this).
+
+To test inside tenants, add the trait to a test class, or to your `TestCase` for every test:
 
 ```php
 use Bit16\EasyMultitenancy\Testing\InteractsWithTenants;
@@ -464,6 +513,8 @@ it('lists the invoices of the tenant', function () {
 - Each request runs in the tenant of its own URL, and central URLs run without a tenant, as in
   production. After the request, the tenant the test acts as is current again.
 - `createTenant('globex')` adds more tenants, for example to check that data stays separate.
+- It works with `RefreshDatabase` and `DatabaseTransactions`, and session assertions
+  (`assertSessionHasErrors()`) see the session of the request.
 
 ## Testing
 

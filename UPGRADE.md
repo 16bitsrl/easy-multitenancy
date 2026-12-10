@@ -15,6 +15,42 @@ it to get the new behaviour. If your `/` must stay central, register it with
 `Tenant::centralRoutes()` instead, and make sure it links only to central routes: `route('login')`
 needs a tenant.
 
+### Links to tenant pages outside tenants
+
+`route()` to a tenant page (a GET route) no longer throws outside a tenant: it links the tenant
+picker with the page to continue to (`/?to=%2Flogin`). Code that relied on the exception to detect a
+missing tenant should check `Tenant::current()` instead. If you published the `central-home` view,
+add the hidden field that carries the page, inside the form:
+
+```blade
+@if(! empty($to))
+    <input type="hidden" name="to" value="{{ $to }}">
+@endif
+```
+
+### Well-known URLs
+
+`.well-known/*` is now excluded from tenant prefixing. A published config keeps the previous list:
+add `'.well-known/*'` to `routes.excluded_patterns`.
+
+### Cookies
+
+Session, `XSRF-TOKEN` and remember-me cookies set in a tenant now use the tenant path (`/acme`).
+Nothing to do: browsers keep sending the previous cookies until they are replaced, so users stay
+logged in, and logging out also clears the previous remember-me cookie.
+
+### Tests
+
+Tests that do not use `InteractsWithTenants` now run without tenant routes, as the app did before
+installing the package. If some of your tests relied on tenant routes without the trait, add the
+trait to them, or set `testing.tenants_only_with_trait` to `false`.
+
+### Queue strict mode
+
+`QueueTenantInjector::beginJob()` no longer fails a job whose tenant is gone: it records it, and
+`failJobWithoutTenant()` fails it. Only code that calls `beginJob()` directly is affected: call
+`failJobWithoutTenant()` right after it.
+
 ## From 0.x to 1.0
 
 Start by running the upgrade check in your application. It only reads your code and data, and lists
