@@ -19,10 +19,12 @@ it('flushes the tenant context on octane request lifecycle events', function (st
     'Laravel\Octane\Events\RequestReceived',
     'Laravel\Octane\Events\RequestTerminated',
     'Laravel\Octane\Events\TaskReceived',
+    'Laravel\Octane\Events\TaskTerminated',
     'Laravel\Octane\Events\TickReceived',
+    'Laravel\Octane\Events\TickTerminated',
 ]);
 
-it('flushes the tenant context of the request sandbox, not of the application booted by octane', function (string $event) {
+it('flushes the tenant context of the request sandbox, not of the application booted by octane', function (string $event, bool $withSandbox) {
     $this->createTenant('acme');
 
     // Octane serves each request with a clone of the booted application. With
@@ -37,7 +39,8 @@ it('flushes the tenant context of the request sandbox, not of the application bo
     try {
         Tenant::identify('acme');
 
-        $sandbox['events']->dispatch($event, [(object) ['app' => $booted, 'sandbox' => $sandbox]]);
+        // Octane passes the sandbox; without one, the current application.
+        $sandbox['events']->dispatch($event, $withSandbox ? [(object) ['app' => $booted, 'sandbox' => $sandbox]] : []);
 
         expect($sandbox->make('tenant')->current())->toBeNull()
             ->and($sandbox['db']->getDefaultConnection())->toBe('testing');
@@ -50,5 +53,18 @@ it('flushes the tenant context of the request sandbox, not of the application bo
     'Laravel\Octane\Events\RequestReceived',
     'Laravel\Octane\Events\RequestTerminated',
     'Laravel\Octane\Events\TaskReceived',
+    'Laravel\Octane\Events\TaskTerminated',
     'Laravel\Octane\Events\TickReceived',
-]);
+    'Laravel\Octane\Events\TickTerminated',
+])->with(['with the sandbox' => true, 'without' => false]);
+
+it('drops the session store of the tenant on octane request boundaries', function () {
+    $this->createTenant('acme');
+    Tenant::identify('acme');
+    $tenantSession = app('session.store');
+
+    $this->app['events']->dispatch('Laravel\Octane\Events\RequestReceived');
+
+    expect(app('session.store'))->not->toBe($tenantSession)
+        ->and(app('session.store')->getName())->toBe(config('session.cookie'));
+});

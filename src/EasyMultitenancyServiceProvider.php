@@ -473,7 +473,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
             'Laravel\Octane\Events\RequestReceived',
             'Laravel\Octane\Events\RequestTerminated',
             'Laravel\Octane\Events\TaskReceived',
+            'Laravel\Octane\Events\TaskTerminated',
             'Laravel\Octane\Events\TickReceived',
+            'Laravel\Octane\Events\TickTerminated',
         ];
 
         foreach ($events as $event) {
