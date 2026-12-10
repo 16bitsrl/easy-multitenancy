@@ -35,7 +35,8 @@ it('generates tenant routes without the tenant segment, as in the app without te
     expect(generateWayfinder($this->generatedPath))->toBe(0);
 
     foreach (generatedFiles($this->generatedPath) as $name => $content) {
-        expect($content)->not->toContain('{tenant}', $name);
+        // The route placeholder, not the tenant of the patched helper ("${tenant}").
+        expect($content)->not->toMatch('/(?<!\$)\{tenant\??\}/');
     }
 
     $passkeys = File::get($this->generatedPath.'/routes/passkey/index.ts');
@@ -148,7 +149,8 @@ it('generates the routes from cached routes as well', function () {
     expect(generateWayfinder($this->generatedPath))->toBe(0);
 
     foreach (generatedFiles($this->generatedPath) as $name => $content) {
-        expect($content)->not->toContain('{tenant}', $name);
+        // The route placeholder, not the tenant of the patched helper ("${tenant}").
+        expect($content)->not->toMatch('/(?<!\$)\{tenant\??\}/');
     }
 
     expect($this->runGenerated([
