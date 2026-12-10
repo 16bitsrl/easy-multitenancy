@@ -10,7 +10,8 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Records the visited tenant in a shared, browser-scoped cookie so the
  * landlord can list recently visited tenants (e.g. a tenant switcher).
- * The cookie is set at the root path so it is shared across every tenant.
+ * The cookie is set on the app's base path (the site root, or the folder the
+ * app is served from) so it is shared across every tenant, and only them.
  */
 class TrackRecentTenant
 {
@@ -37,7 +38,7 @@ class TrackRecentTenant
         $recent = array_slice($recent, 0, max(1, $max), true);
 
         $response->headers->setCookie(
-            cookie($cookieName, json_encode($recent, JSON_THROW_ON_ERROR), $lifetime, '/')
+            cookie($cookieName, json_encode($recent, JSON_THROW_ON_ERROR), $lifetime, Tenant::baseCookiePath())
         );
 
         return $response;

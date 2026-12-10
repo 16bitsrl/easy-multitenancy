@@ -228,6 +228,15 @@ it('scopes the tenant cookies under the path of a forced root URL', function () 
         ->and($paths['XSRF-TOKEN'])->toBe('/app/acme');
 });
 
+it('shares the recent tenants cookie only within the folder the app is served from', function () {
+    config()->set('easy-multitenancy.track_recent_tenants', true);
+    $this->createTenant('acme');
+
+    $paths = cookiePaths($this->call('GET', 'http://localhost/sub/acme/dashboard', [], [], [], inSubfolder()));
+
+    expect($paths['em_recent_tenants'])->toBe('/sub');
+});
+
 it('puts the default cookie path back after a tenant request', function () {
     $this->createTenant('acme');
 
