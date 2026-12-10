@@ -19,6 +19,19 @@ it('serves a route with its own tenant parameter inside the tenant', function ()
     $this->get('/acme/7/board')->assertOk()->assertSee('board:7 tenant:acme');
 });
 
+it('keeps the routes with their own tenant parameter excluded by name or pattern out of tenants', function () {
+    expect(app('router')->getRoutes()->getByName('team.webhooks')->uri())->toBe('{tenant}/webhooks')
+        ->and(app('router')->getRoutes()->getByName('team.hooks.ping')->uri())->toBe('{tenant}/hooks/ping');
+
+    $this->get('/team-7/webhooks')->assertOk()->assertSee('webhooks:team-7 tenant:none');
+    $this->get('/team-7/hooks/ping')->assertOk()->assertSee('ping:team-7 tenant:none');
+
+    Tenant::identify('acme');
+    URL::defaults(['tenant' => 'acme']);
+
+    expect(route('team.webhooks', ['tenant' => 'team-7'], false))->toBe('/team-7/webhooks');
+});
+
 it('answers unknown paths of a tenant with a 404', function () {
     $this->get('/acme/nonexistent')->assertNotFound();
     $this->get('/acme/app/7')->assertNotFound();

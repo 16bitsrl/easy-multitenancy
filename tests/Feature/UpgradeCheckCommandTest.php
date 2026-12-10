@@ -124,7 +124,7 @@ it('flags a published tenant picker that cannot continue to the requested page',
 
 it('notes that the app root became the root page of each tenant when the config is not published', function () {
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
-    app('router')->get('{tenant}', fn () => 'welcome')->name('home');
+    app('router')->get('{tenant}', fn () => 'welcome')->middleware('tenant')->name('home');
     app('router')->getRoutes()->refreshNameLookups();
     $this->app->useConfigPath($this->tenantPath.'/config');
 
@@ -136,7 +136,7 @@ it('notes that the app root became the root page of each tenant when the config 
 
 it('does not note the app root when the config is published', function () {
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
-    app('router')->get('{tenant}', fn () => 'welcome')->name('home');
+    app('router')->get('{tenant}', fn () => 'welcome')->middleware('tenant')->name('home');
     app('router')->getRoutes()->refreshNameLookups();
     mkdir($this->tenantPath.'/config', 0755, true);
     touch($this->tenantPath.'/config/easy-multitenancy.php');

@@ -88,7 +88,12 @@ class UpgradeCheckCommand extends Command
             $names = $route->parameterNames();
             // The tenant segment of a route with its own parameter named like
             // it has another name: the action receives its own parameter.
-            $parameter = TenantParameter::of($route) ?? TenantParameter::name();
+            // Other routes (central, excluded) keep all their parameters.
+            $parameter = TenantParameter::of($route);
+
+            if ($parameter === null) {
+                continue;
+            }
 
             if ($parameter !== TenantParameter::name()) {
                 $renamed[] = '/'.$route->uri();
@@ -271,11 +276,10 @@ class UpgradeCheckCommand extends Command
     protected function checkTenantAppRoot(): void
     {
         $route = app('router')->getRoutes()->getByName('home');
-        $placeholder = '{'.config('easy-multitenancy.routes.parameter', 'tenant').'}';
 
         if ($route === null
             || file_exists(config_path('easy-multitenancy.php'))
-            || ($route->uri() !== $placeholder && ! str_starts_with($route->uri(), $placeholder.'/'))) {
+            || TenantParameter::of($route) === null) {
             return;
         }
 

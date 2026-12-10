@@ -551,11 +551,15 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $excludedRoutes = config('easy-multitenancy.routes.excluded_routes', []);
         $excludedPatterns = config('easy-multitenancy.routes.excluded_patterns', []);
 
+        $router = $this->app->make(Router::class);
+
         foreach ($routes->getRoutes() as $route) {
             // Central routes: strip the marker prefix and skip tenant prefixing.
             if ($this->processCentralRoute($route)) {
                 continue;
             }
+
+            $this->recordDeclaredTenantRoute($route, $router);
 
             if ($autoPrefix && $this->shouldPrefixRoute($route, $excludedRoutes, $excludedPatterns)) {
                 $this->prefixRoute($route);
@@ -564,6 +568,28 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $routes->refreshNameLookups();
         $routes->refreshActionLookups();
+    }
+
+    /**
+     * A route the app declared with the tenant segment ("{tenant}/reports")
+     * and the tenant middleware, even through a middleware group, is a tenant
+     * route as it is: record its tenant parameter, as prefixing does, so it is
+     * recognized from then on (and from the route cache) without resolving
+     * its middleware again. Only the route's own middleware is resolved: the
+     * one of its controller would need the controller built here.
+     */
+    protected function recordDeclaredTenantRoute(Route $route, Router $router): void
+    {
+        $name = TenantParameter::name();
+        $uri = ltrim($route->uri(), '/');
+
+        if ($route->getAction(TenantParameter::ACTION_KEY) !== null
+            || ($uri !== '{'.$name.'}' && ! str_starts_with($uri, '{'.$name.'}/'))
+            || ! in_array(IdentifyTenant::class, $router->resolveMiddleware($route->middleware(), $route->excludedMiddleware()), true)) {
+            return;
+        }
+
+        $route->setAction([...$route->getAction(), TenantParameter::ACTION_KEY => $name]);
     }
 
     /**

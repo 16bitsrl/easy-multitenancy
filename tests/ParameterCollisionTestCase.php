@@ -12,6 +12,17 @@ use Illuminate\Routing\Router;
  */
 class ParameterCollisionTestCase extends TestCase
 {
+    public function getEnvironmentSetUp($app)
+    {
+        parent::getEnvironmentSetUp($app);
+
+        config()->set('easy-multitenancy.routes.excluded_routes', ['landing', 'team.webhooks']);
+        config()->set('easy-multitenancy.routes.excluded_patterns', [
+            ...config('easy-multitenancy.routes.excluded_patterns', []),
+            'team.hooks.*',
+        ]);
+    }
+
     protected function defineRoutes($router)
     {
         parent::defineRoutes($router);
@@ -26,5 +37,11 @@ class ParameterCollisionTestCase extends TestCase
         // A panel served at the root of the app: its own parameter comes first.
         $router->middleware('web')->get('{tenant}/board', fn (string $tenant) => 'board:'.$tenant.' tenant:'.(Tenant::current() ?? 'none'))
             ->name('team.board');
+
+        // Routes of the app with their own parameter, kept out of tenants.
+        $router->middleware('web')->get('{tenant}/webhooks', fn (string $tenant) => 'webhooks:'.$tenant.' tenant:'.(Tenant::current() ?? 'none'))
+            ->name('team.webhooks');
+        $router->middleware('web')->get('{tenant}/hooks/ping', fn (string $tenant) => 'ping:'.$tenant.' tenant:'.(Tenant::current() ?? 'none'))
+            ->name('team.hooks.ping');
     }
 }

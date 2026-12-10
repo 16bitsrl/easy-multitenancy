@@ -143,6 +143,11 @@ class TestCase extends Orchestra
             });
         });
 
+        // Declared with the tenant segment by the app, the tenant middleware
+        // coming from a middleware group.
+        $router->middlewareGroup('tenant-web', ['web', 'tenant']);
+        $router->middleware('tenant-web')->get('{tenant}/grouped', fn () => 'grouped:'.(Tenant::current() ?? 'none'))->name('grouped');
+
         // Asset routes registered by packages, left unprefixed by the default
         // "*.js" exclusion.
         $router->get('livewire-3cf89dd2/livewire.js', fn () => 'livewire.js');

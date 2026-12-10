@@ -50,3 +50,24 @@ it('does not treat malformed path segments as tenants', function () {
     expect($route->wheres)->toHaveKey('tenant');
     $this->get('/Not_A_Tenant/dashboard')->assertNotFound();
 });
+
+it('serves a route declared with the tenant segment and the tenant middleware from a group', function () {
+    $this->createTenant('acme');
+
+    expect(app('router')->getRoutes()->getByName('grouped')->uri())->toBe('{tenant}/grouped');
+
+    $this->get('/acme/grouped')->assertOk()->assertSee('grouped:acme');
+
+    Tenant::identify('acme');
+    expect(route('grouped', [], false))->toBe('/acme/grouped');
+    Tenant::forget();
+
+    expect(route('grouped', [], false))->toBe('/?to=%2Fgrouped');
+
+    // Recognized from the route cache as well.
+    $router = app('router');
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+
+    $this->get('/acme/grouped')->assertOk()->assertSee('grouped:acme');
+    expect(route('grouped', [], false))->toBe('/?to=%2Fgrouped');
+});
