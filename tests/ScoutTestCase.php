@@ -4,7 +4,6 @@ namespace Bit16\EasyMultitenancy\Tests;
 
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordingSearchEngine;
 use Bit16\EasyMultitenancy\Tests\Fixtures\SearchablePost;
-use Illuminate\Routing\Router;
 use Laravel\Scout\EngineManager;
 use Laravel\Scout\ScoutServiceProvider;
 

@@ -62,8 +62,8 @@ class TenantSchedule
 
     public static function mark(Event $event, string $where): void
     {
-        static::$marks ??= new WeakMap();
-        static::$marks[$event] = $where;
+        $marks = static::$marks ??= new WeakMap();
+        $marks[$event] = $where;
     }
 
     /**
@@ -71,14 +71,14 @@ class TenantSchedule
      */
     public function prepare(Schedule $schedule): void
     {
-        static::$prepared ??= new WeakMap();
+        $prepared = static::$prepared ??= new WeakMap();
 
         foreach ($schedule->events() as $event) {
-            if (isset(static::$prepared[$event])) {
+            if (isset($prepared[$event])) {
                 continue;
             }
 
-            static::$prepared[$event] = true;
+            $prepared[$event] = true;
 
             if ($event instanceof CallbackEvent) {
                 $this->prepareCallback($event);
@@ -158,8 +158,9 @@ class TenantSchedule
                 Tenant::identify($tenant);
 
                 try {
+                    // As CallbackEvent calls it.
                     $response = is_object($callback)
-                        ? $container->call([$callback, '__invoke'], $parameters)
+                        ? $container->call([$callback, '__invoke'], $parameters) // @phpstan-ignore argument.type
                         : $container->call($callback, $parameters);
 
                     if ($response === false) {

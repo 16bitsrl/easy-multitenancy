@@ -27,7 +27,6 @@ use Illuminate\Support\Once;
 use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Testing\Fakes\Fake;
 use Illuminate\Notifications\ChannelManager;
-use Illuminate\Config\Repository as ConfigRepository;
 use Illuminate\Support\Str;
 use WeakMap;
 use Closure;
@@ -256,7 +255,7 @@ class TenantManager
         }
 
         // Notification channels hold the mail manager they were built with.
-        if ($app->resolved(ChannelManager::class) && ($channels = $app->make(ChannelManager::class)) instanceof ChannelManager) {
+        if ($app->resolved(ChannelManager::class) && ! ($channels = $app->make(ChannelManager::class)) instanceof Fake) {
             $channels->forgetDrivers();
         }
     }
@@ -270,17 +269,8 @@ class TenantManager
             return;
         }
 
-        $config = app('config');
-
-        if ($config instanceof ConfigRepository) {
-            (fn (array $items) => $this->items = $items)->call($config, $this->configuration);
-
-            return;
-        }
-
-        foreach ($this->configuration as $key => $value) {
-            $config->set($key, $value);
-        }
+        // Replaced whole: keys a tenant added must go too.
+        (fn (array $items) => $this->items = $items)->call(app('config'), $this->configuration);
     }
 
     /**
@@ -494,8 +484,8 @@ class TenantManager
     {
         $manager = 'Laravel\Scout\EngineManager';
 
-        if (app()->resolved($manager) && method_exists($engines = app($manager), 'forgetEngines')) {
-            $engines->forgetEngines();
+        if (app()->resolved($manager)) {
+            app($manager)->forgetEngines();
         }
     }
 

@@ -201,7 +201,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
     protected function registerTenantPathRecovery(): void
     {
         $this->callAfterResolving(ExceptionHandler::class, function ($handler) {
-            if (method_exists($handler, 'renderable')) {
+            if (is_object($handler) && method_exists($handler, 'renderable')) {
                 $handler->renderable(fn (NotFoundHttpException $e, Request $request) => $this->app->make(TenantPathRecovery::class)->recover($request));
             }
         });
@@ -223,7 +223,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         }
 
         Event::listen(CommandStarting::class, function (CommandStarting $event) {
-            if (is_string($event->command) && str_starts_with($event->command, 'schedule:')
+            if (str_starts_with($event->command, 'schedule:')
                 && config('easy-multitenancy.schedule.tenant_aware', true)) {
                 $this->app->make(TenantSchedule::class)->prepare($this->app->make(Schedule::class));
             }
