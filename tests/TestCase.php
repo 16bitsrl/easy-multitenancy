@@ -100,6 +100,8 @@ class TestCase extends Orchestra
 
             $router->get('posts/{post}', fn (string $post) => 'post:'.$post);
             $router->get('legacy/{item}', fn ($tenant, $item) => 'legacy:'.$item)->name('legacy');
+            // Its parameter names are read before the tenant segment is added.
+            $router->get('early-names/{item}', fn () => 'item:'.request()->route('item').' tenant:'.Tenant::current())->parameterNames();
             $router->get('bound-posts/{post}', fn (Post $post) => 'title:'.$post->title);
             $router->get('posts-by-title/{post:title}', fn (Post $post) => 'id:'.$post->id)->name('posts.by-title');
 

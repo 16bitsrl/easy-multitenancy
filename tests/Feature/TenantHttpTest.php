@@ -52,6 +52,12 @@ it('does not treat malformed path segments as tenants', function () {
     $this->get('/Not_A_Tenant/dashboard')->assertNotFound();
 });
 
+it('serves a route whose parameter names were read before it was prefixed', function () {
+    $this->createTenant('acme');
+
+    $this->get('/acme/early-names/5')->assertOk()->assertSee('item:5 tenant:acme');
+});
+
 it('serves a route declared with the tenant segment and the tenant middleware from a group', function () {
     $this->createTenant('acme');
 
