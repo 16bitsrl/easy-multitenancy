@@ -45,3 +45,20 @@ it('keeps tenant-prefixed group routes working once routes are cached', function
     $this->get('/acme/dashboard')->assertOk()->assertSee('tenant:acme');
     $this->get('/pricing')->assertOk()->assertSee('pricing:none');
 });
+
+it('generates URLs from cached routes when the URL generator was resolved before they were loaded', function () {
+    $router = app('router');
+    $compiled = $router->getRoutes()->compile();
+
+    // As at boot, before the route cache is loaded: no routes yet, and a
+    // provider resolving the URL generator (a Filament panel calling url()).
+    (fn () => $this->routes = new \Illuminate\Routing\RouteCollection())->call($router);
+    app()->offsetUnset('routes');
+    app()->forgetInstance('url');
+    \Illuminate\Support\Facades\URL::clearResolvedInstance('url');
+    url('images/logo.svg');
+
+    $router->setCompiledRoutes($compiled);
+
+    $this->get('/acme/links')->assertOk()->assertJsonPath('dashboard', '/acme/dashboard');
+});

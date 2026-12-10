@@ -80,6 +80,11 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->singleton('url', function ($app) {
             $routes = $app['router']->getRoutes();
 
+            // As Laravel's own binding does: "routes" must be bound for the
+            // generator to follow the routes loaded later (the route cache,
+            // when the generator is resolved first, e.g. by a panel provider).
+            $app->instance('routes', $routes);
+
             $url = new TenantUrlGenerator(
                 $routes,
                 $app->rebinding('request', function ($app, $request) {
