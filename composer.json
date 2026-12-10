@@ -21,8 +21,11 @@
         "spatie/laravel-package-tools": "^1.16"
     },
     "require-dev": {
+        "inertiajs/inertia-laravel": "^3.0",
         "larastan/larastan": "^3.0",
+        "laravel/passkeys": "^0.3",
         "laravel/pint": "^1.14",
+        "laravel/wayfinder": "^0.1.23",
         "livewire/livewire": "^4.0",
         "nunomaduro/collision": "^8.8",
         "orchestra/testbench": "^11.0",
@@ -32,7 +35,9 @@
         "phpstan/extension-installer": "^1.4",
         "phpstan/phpstan-deprecation-rules": "^2.0",
         "phpstan/phpstan-phpunit": "^2.0",
-        "spatie/laravel-ray": "^1.35"
+        "pusher/pusher-php-server": "^7.2",
+        "spatie/laravel-ray": "^1.35",
+        "tightenco/ziggy": "^2.0"
     },
     "autoload": {
         "psr-4": {
