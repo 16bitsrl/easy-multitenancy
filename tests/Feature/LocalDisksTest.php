@@ -67,3 +67,12 @@ it('keeps only the listed disks when the other local disks are left out', functi
 
     expect(file_exists(storage_path('app/images/file.txt')))->toBeTrue();
 });
+
+it('notes in tenant:upgrade-check the local disks now given tenant folders, and those left shared', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath.'/docs']])
+        ->expectsOutputToContain('The local disks images, media now have a folder for each tenant')
+        ->expectsOutputToContain('are shared by every tenant: covers')
+        ->assertExitCode(0);
+});

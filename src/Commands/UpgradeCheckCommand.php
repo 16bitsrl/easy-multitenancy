@@ -49,6 +49,7 @@ class UpgradeCheckCommand extends Command
         $this->checkApiRoutes();
         $this->checkSchedule();
         $this->checkSearchIndexes();
+        $this->checkLocalDisks();
 
         if ($this->notes !== []) {
             $this->components->warn('Behaviour changes to check (nothing to fix)');
@@ -398,6 +399,42 @@ class UpgradeCheckCommand extends Command
             : implode(', ', array_map(fn ($model) => 'php artisan tenant:run "scout:import \''.$model.'\'"', $models));
 
         $this->notes[] = 'Search indexes are now kept for each tenant (Scout\'s prefix gets the tenant: "acme_posts"); before v1.2 the tenants shared them. Import the indexes of every tenant: '.$import.'. The old shared indexes can then be flushed.';
+    }
+
+    /**
+     * Before v1.2 only the disks listed in storage.disks had a folder for
+     * each tenant; the other local disks holding the app's files have one too.
+     */
+    protected function checkLocalDisks(): void
+    {
+        if (! config('easy-multitenancy.storage.suffix_enabled', true)) {
+            return;
+        }
+
+        $listed = (array) config('easy-multitenancy.storage.disks', ['local', 'public']);
+        $scoped = Tenant::tenantDisks();
+        $added = [];
+        $shared = [];
+
+        foreach ((array) config('filesystems.disks') as $name => $disk) {
+            if (! is_array($disk) || ($disk['driver'] ?? null) !== 'local' || in_array($name, $listed, true)) {
+                continue;
+            }
+
+            if (in_array($name, $scoped, true)) {
+                $added[] = $name;
+            } else {
+                $shared[] = $name;
+            }
+        }
+
+        if ($added !== []) {
+            $this->notes[] = 'The local disks '.implode(', ', $added).' now have a folder for each tenant (tenants/{tenant}); before v1.2 the tenants shared them. Files the tenants wrote there before stay at the root of the disk, where tenants no longer find them: move each tenant\'s files into its folder, or set storage.other_local_disks to false.';
+        }
+
+        if ($shared !== []) {
+            $this->notes[] = 'These local disks are shared by every tenant: '.implode(', ', $shared).'. They are outside storage/ and do not build the URLs of their files (no "url" option). If tenants keep files there, give the disk a "url", build its URLs with Storage::disk()->url(), and list it in storage.disks.';
+        }
     }
 
     /**
