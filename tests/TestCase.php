@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Orchestra\Testbench\TestCase as Orchestra;
 
 class TestCase extends Orchestra
@@ -111,6 +112,15 @@ class TestCase extends Orchestra
             $router->prefix('admin')->group(function (Router $router) {
                 $router->get('review', fn () => 'review:'.(Tenant::current() ?? 'none'));
             });
+
+            // Responses whose body is written while being sent, after the
+            // request went through the middleware.
+            $router->get('stream/download', fn () => response()->streamDownload(function () {
+                echo Storage::disk('local')->get('report.csv').' posts:'.Post::count();
+            }, 'report.csv'));
+            $router->get('stream/json', fn () => response()->streamJson(['posts' => Post::query()->lazy()->map(fn (Post $post) => $post->title)]));
+            $router->get('stream/file', fn () => Storage::disk('local')->download('report.csv'));
+            $router->get('stream/binary', fn () => response()->download(Storage::disk('local')->path('report.csv')));
 
             $router->get('jobs/dispatch', function () {
                 RecordTenantJob::dispatch();

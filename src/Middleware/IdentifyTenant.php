@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class IdentifyTenant
 {
@@ -58,7 +59,7 @@ class IdentifyTenant
 
             Tenant::scopeQueuedRememberCookies();
 
-            return $response;
+            return $this->streamInTenant($response, $tenant);
         } catch (TenantNotFoundException $e) {
             abort(404);
         } finally {
@@ -66,6 +67,37 @@ class IdentifyTenant
                 Tenant::forget();
             }
         }
+    }
+
+    /**
+     * A streamed response (streamDownload(), stream(), streamJson(),
+     * eventStream(), Storage downloads) writes its body while it is sent,
+     * after the tenant has been left here: write it in the tenant, so it
+     * reads the tenant's files and database.
+     */
+    protected function streamInTenant(Response $response, string $tenant): Response
+    {
+        if (! $response instanceof StreamedResponse || ! ($callback = $response->getCallback())) {
+            return $response;
+        }
+
+        $response->setCallback(function () use ($callback, $tenant) {
+            $previous = Tenant::current();
+
+            if ($previous === $tenant) {
+                return $callback();
+            }
+
+            Tenant::identify($tenant);
+
+            try {
+                return $callback();
+            } finally {
+                $previous === null ? Tenant::forget() : Tenant::identify($previous);
+            }
+        });
+
+        return $response;
     }
 
     /**
