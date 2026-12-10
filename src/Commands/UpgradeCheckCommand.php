@@ -35,6 +35,7 @@ class UpgradeCheckCommand extends Command
         $this->checkTenantNames();
         $this->checkStorageLocation();
         $this->checkPublishedViews();
+        $this->checkCentralAppRoot();
 
         if ($this->findings === []) {
             $this->components->info('Nothing to upgrade: this application is ready for easy-multitenancy v1.');
@@ -196,6 +197,28 @@ class UpgradeCheckCommand extends Command
                     "{$this->relativePath($file->getPathname())} has fixed texts: compare it with {$this->relativePath($original)}, or delete it to use the default view, which follows the app language.";
             }
         }
+    }
+
+    /**
+     * Until v1.2 the default config excluded the route named "home" from
+     * tenant prefixing. Laravel's starter kits name their "/" welcome page
+     * "home" and link it to tenant routes (login, register), so it failed
+     * outside a tenant. A published config still carries that exclusion.
+     */
+    protected function checkCentralAppRoot(): void
+    {
+        $route = app('router')->getRoutes()->getByName('home');
+
+        if ($route === null
+            || $route->getAction('central') === true
+            || ! in_array('home', (array) config('easy-multitenancy.routes.excluded_routes', []), true)) {
+            return;
+        }
+
+        $uri = trim($route->uri(), '/');
+
+        $this->findings['Routes kept central by the previous default config'][] =
+            "routes.excluded_routes keeps the route \"home\" (/{$uri}) central: remove \"home\" from config/easy-multitenancy.php so it becomes each tenant's page (\"/\" then shows the tenant picker), or register it with Tenant::centralRoutes() if it must stay central and links only to central routes.";
     }
 
     /**

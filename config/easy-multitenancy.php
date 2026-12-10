@@ -87,8 +87,11 @@ return [
         'parameter' => 'tenant',
         'middleware' => ['web'],
         'auto_prefix' => env('TENANT_AUTO_PREFIX_ROUTES', true),
+        // Route names to keep central (unprefixed). The app's "/" is not one of
+        // them: it becomes each tenant's root page, "/" itself shows the
+        // tenant picker. Declare central pages with Tenant::centralRoutes().
         'excluded_routes' => [
-            'home',
+            //
         ],
         'excluded_patterns' => [
             'up',

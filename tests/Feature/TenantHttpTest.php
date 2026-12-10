@@ -16,8 +16,8 @@ it('returns 404 for an unknown tenant', function () {
     $this->get('/acme/dashboard')->assertNotFound();
 });
 
-it('keeps excluded routes unprefixed and without a tenant', function () {
-    $this->get('/home')
+it('keeps routes excluded by name unprefixed and without a tenant', function () {
+    $this->get('/landing')
         ->assertOk()
         ->assertSee('central:none');
 });

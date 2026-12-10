@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- The route named `home` is no longer excluded from tenant prefixing by default. Laravel's starter kits name their `/` welcome page `home` and link it to `login`, `register` and `dashboard`: it answered 500 outside a tenant, and `/{tenant}` (where logout redirects) answered 404. Now the app's `/` is each tenant's root page (`/acme`) and `/` shows the package's tenant picker. A published config that still lists `home` keeps the old behaviour; `tenant:upgrade-check` flags it.
+
+### Fixed
+- `composer analyse` passes again with Larastan 3.16 / PHPStan 2.4.
+- Testing trait: with `RefreshDatabase` (or `DatabaseTransactions`) on Laravel's base TestCase, every test after the first failed with "cannot VACUUM from within a transaction". The tenant is now left before the database is rolled back.
+- Testing trait: session assertions (`assertSessionHas`, `assertSessionHasErrors`) after a tenant request now see the session that request wrote.
+
 ## v1.1.0 - 2026-10-19
 
 ### Added

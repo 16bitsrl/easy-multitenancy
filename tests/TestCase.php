@@ -55,13 +55,14 @@ class TestCase extends Orchestra
     {
         config()->set('database.default', 'testing');
         config()->set('app.key', 'base64:'.base64_encode(random_bytes(32)));
+        config()->set('easy-multitenancy.routes.excluded_routes', ['landing']);
     }
 
     protected function defineRoutes($router)
     {
         $router->middleware('web')->group(function (Router $router) {
             $router->get('dashboard', fn () => 'tenant:'.(Tenant::current() ?? 'none'))->name('dashboard');
-            $router->get('home', fn () => 'central:'.(Tenant::current() ?? 'none'))->name('home');
+            $router->get('landing', fn () => 'central:'.(Tenant::current() ?? 'none'))->name('landing');
             $router->get('login', fn () => 'login')->name('login');
             $router->get('account', fn () => 'account')->middleware('auth')->name('account');
 

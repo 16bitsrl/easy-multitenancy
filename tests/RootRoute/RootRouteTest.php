@@ -26,14 +26,14 @@ it('keeps the prefixed root route when compiling for the route cache', function 
     // root route from the collection and drop its name from the cached routes.
     $compiled = app('router')->getRoutes()->compile();
 
-    expect($compiled['attributes'])->toHaveKey('approot')
-        ->and($compiled['attributes']['approot']['uri'])->toBe('{tenant}');
+    expect($compiled['attributes'])->toHaveKey('home')
+        ->and($compiled['attributes']['home']['uri'])->toBe('{tenant}');
 
     // The central home "/" still makes it into the compiled routes too.
     expect(collect($compiled['attributes'])->pluck('uri'))->toContain('/');
 
     // Name-based generation resolves the prefixed root route from the cache.
-    expect(route('approot', ['tenant' => 'acme'], false))->toBe('/acme');
+    expect(route('home', ['tenant' => 'acme'], false))->toBe('/acme');
 });
 
 it('serves central routes registered after the app root instead of treating them as a tenant', function () {
@@ -48,4 +48,21 @@ it('keeps central routes ahead of the tenant root once routes are cached', funct
     $router->setCompiledRoutes($router->getRoutes()->compile());
 
     $this->get('/about')->assertOk()->assertSee('about:none');
+});
+
+it('serves the app root named "home" as the root page of each tenant', function () {
+    $this->createTenant('acme');
+
+    $this->get('/acme')
+        ->assertOk()
+        ->assertSee('app-root:acme login=http://localhost/acme/login');
+
+    expect(route('home', ['tenant' => 'acme'], false))->toBe('/acme');
+});
+
+it('sends users back to the tenant root after a redirect to "/"', function () {
+    $this->createTenant('acme');
+
+    $this->post('/acme/logout')->assertRedirect('/acme');
+    $this->get('/acme')->assertOk();
 });

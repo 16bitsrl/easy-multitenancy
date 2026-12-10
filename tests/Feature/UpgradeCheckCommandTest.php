@@ -88,3 +88,14 @@ it('accepts published views that use the translations', function () {
         ->expectsOutputToContain('Nothing to upgrade')
         ->assertExitCode(0);
 });
+
+it('flags an app root kept central by the previous default route exclusion', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    config()->set('easy-multitenancy.routes.excluded_routes', ['home']);
+    app('router')->get('/', fn () => 'welcome')->name('home');
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('excluded_routes keeps the route "home" (/) central')
+        ->assertExitCode(1);
+});

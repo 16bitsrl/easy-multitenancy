@@ -1,5 +1,20 @@
 # Upgrade guide
 
+## From 1.1 to 1.2
+
+Run `php artisan tenant:upgrade-check`: it flags what follows.
+
+### The app's `/` is a tenant page
+
+The default config no longer excludes the route named `home` from tenant prefixing. If you have
+not published the config, your `/` route now answers at `/{tenant}` (where `url('/')` and Fortify's
+logout already pointed), and `/` shows the package's tenant picker.
+
+If you published the config, `routes.excluded_routes` still lists `home` and nothing changes. Remove
+it to get the new behaviour. If your `/` must stay central, register it with
+`Tenant::centralRoutes()` instead, and make sure it links only to central routes: `route('login')`
+needs a tenant.
+
 ## From 0.x to 1.0
 
 Start by running the upgrade check in your application. It only reads your code and data, and lists
