@@ -72,6 +72,11 @@ class TenantManager
     protected array $identifiedCallbacks = [];
 
     /**
+     * Whether identifying a tenant dispatches its events.
+     */
+    protected bool $announce = true;
+
+    /**
      * Run a callback each time a tenant is identified, before the
      * TenantIdentified event, even when events are faked.
      *
@@ -89,7 +94,9 @@ class TenantManager
         $database = $this->getDatabasePath($tenant);
 
         if ($database === null || ! file_exists($database)) {
-            event(new TenantNotFound($tenant));
+            if ($this->announce) {
+                event(new TenantNotFound($tenant));
+            }
 
             throw new TenantNotFoundException($tenant);
         }
@@ -103,11 +110,13 @@ class TenantManager
 
             $this->switchDatabase($tenant, $database);
 
-            foreach ($this->identifiedCallbacks as $callback) {
-                $callback($tenant);
-            }
+            if ($this->announce) {
+                foreach ($this->identifiedCallbacks as $callback) {
+                    $callback($tenant);
+                }
 
-            event(new TenantIdentified($tenant, $database));
+                event(new TenantIdentified($tenant, $database));
+            }
         } catch (\Throwable $e) {
             // Never leave a half-applied tenant context behind.
             $this->forget();
@@ -163,7 +172,27 @@ class TenantManager
 
         $this->refreshUnstartedSession();
 
-        event(new DatabaseSwitched($tenant, $database, $connection));
+        if ($this->announce) {
+            event(new DatabaseSwitched($tenant, $database, $connection));
+        }
+    }
+
+    /**
+     * Enter a tenant again, without dispatching its events: its listeners ran
+     * when it was identified, and what they set up is still there. Used for
+     * the work a request leaves for after its response.
+     *
+     * @internal
+     */
+    public function resume(string $tenant): void
+    {
+        $this->announce = false;
+
+        try {
+            $this->identify($tenant);
+        } finally {
+            $this->announce = true;
+        }
     }
 
     /**

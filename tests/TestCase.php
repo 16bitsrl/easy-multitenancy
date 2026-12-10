@@ -7,6 +7,7 @@ use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordGlobalJob;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
+use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantOnTerminate;
 use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Auth;
@@ -15,6 +16,8 @@ use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Orchestra\Testbench\TestCase as Orchestra;
+
+use function Illuminate\Support\defer;
 
 class TestCase extends Orchestra
 {
@@ -136,6 +139,13 @@ class TestCase extends Orchestra
 
                 return 'dispatched';
             });
+            // Work done once the response has been sent.
+            $router->get('jobs/after-response', function () {
+                RecordTenantJob::dispatchAfterResponse();
+                defer(fn () => RecordTenantJob::$seen[] = 'deferred in '.(Tenant::current() ?? 'none'));
+
+                return 'dispatched';
+            })->middleware(RecordTenantOnTerminate::class);
             $router->get('jobs/sync', function () {
                 RecordTenantJob::dispatchSync();
                 RecordGlobalJob::dispatchSync();

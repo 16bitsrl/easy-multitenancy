@@ -21,6 +21,12 @@ class IdentifyTenant
      */
     public const TENANT = 'easy-multitenancy.tenant';
 
+    /**
+     * The request attribute telling that the tenant is active again for the
+     * work left for after the response.
+     */
+    protected const AFTER_RESPONSE = 'easy-multitenancy.after-response';
+
     public function handle(Request $request, Closure $next): Response
     {
         $route = $request->route();
@@ -124,11 +130,53 @@ class IdentifyTenant
      */
     public function terminate(Request $request, Response $response): void
     {
-        if ($request->attributes->has(self::TENANT)) {
-            $this->urlGenerator()?->useRequestTenant(null);
+        $tenant = $request->attributes->get(self::TENANT);
+
+        if (! is_string($tenant)) {
+            Tenant::flushSessionState();
+
+            return;
         }
 
-        Tenant::flushSessionState();
+        $this->urlGenerator()?->useRequestTenant(null);
+
+        if (! $this->enterForWorkAfterResponse($request, $tenant)) {
+            Tenant::flushSessionState();
+        }
+    }
+
+    /**
+     * Run what the request left for after its response in its tenant, as the
+     * app without tenants would: callbacks of defer(), jobs dispatched after
+     * the response, the terminate() of the other middleware. They run after
+     * this one (route middleware first, then the global ones such as the one
+     * running the deferred callbacks, then the app's terminating callbacks,
+     * where jobs dispatched after the response wait): leave the tenant in a
+     * terminating callback, registered after theirs.
+     */
+    protected function enterForWorkAfterResponse(Request $request, string $tenant): bool
+    {
+        // Gone if the request deleted it.
+        if (Tenant::current() !== null || ! Tenant::exists($tenant)) {
+            return false;
+        }
+
+        // Its listeners already ran when it was identified.
+        Tenant::resume($tenant);
+
+        $request->attributes->set(self::AFTER_RESPONSE, true);
+
+        // The app keeps its terminating callbacks: run this one only once.
+        app()->terminating(function () use ($request) {
+            if ($request->attributes->get(self::AFTER_RESPONSE) === true) {
+                $request->attributes->set(self::AFTER_RESPONSE, false);
+
+                Tenant::forget();
+                Tenant::flushSessionState();
+            }
+        });
+
+        return true;
     }
 
     protected function urlGenerator(): ?TenantUrlGenerator
