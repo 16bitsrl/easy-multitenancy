@@ -23,12 +23,9 @@ trait ChecksRouteExclusions
     protected function isRouteExcluded(?Route $route, ?string $name, ?string $uri, array $excludedRoutes, array $excludedPatterns): bool
     {
         // A tenant route is never excluded. A route of the app starting with
-        // its own "{tenant}" parameter is not one: it can be excluded.
-        if ($route !== null) {
-            if (TenantParameter::of($route) !== null) {
-                return false;
-            }
-        } elseif ($uri && str_starts_with(ltrim($uri, '/'), '{'.TenantParameter::name().'}/')) {
+        // its own "{tenant}" parameter is not one: it can be excluded. A path
+        // given to url() is never a route URI with its placeholders.
+        if ($route !== null && TenantParameter::of($route) !== null) {
             return false;
         }
 
