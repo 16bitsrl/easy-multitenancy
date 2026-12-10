@@ -10,6 +10,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\View\FileViewFinder;
 use ReflectionFunction;
@@ -50,6 +51,7 @@ class UpgradeCheckCommand extends Command
         $this->checkSchedule();
         $this->checkSearchIndexes();
         $this->checkLocalDisks();
+        $this->checkQueuedJobs();
 
         if ($this->notes !== []) {
             $this->components->warn('Behaviour changes to check (nothing to fix)');
@@ -434,6 +436,35 @@ class UpgradeCheckCommand extends Command
 
         if ($shared !== []) {
             $this->notes[] = 'These local disks are shared by every tenant: '.implode(', ', $shared).'. They are outside storage/ and do not build the URLs of their files (no "url" option). If tenants keep files there, give the disk a "url", build its URLs with Storage::disk()->url(), and list it in storage.disks.';
+        }
+    }
+
+    /**
+     * Jobs queued before the package was installed carry no tenant: they run
+     * outside tenants, on the central database, and fail when they need a
+     * tenant (a signed URL of a tenant route). Only the database queue can be
+     * read here.
+     */
+    protected function checkQueuedJobs(): void
+    {
+        $name = config('queue.default');
+        $queue = is_string($name) ? config("queue.connections.{$name}") : null;
+
+        if (! is_array($queue) || ($queue['driver'] ?? null) !== 'database') {
+            return;
+        }
+
+        try {
+            $count = DB::connection($queue['connection'] ?? null)
+                ->table($queue['table'] ?? 'jobs')
+                ->where('payload', 'not like', '%"tenant_id"%')
+                ->count();
+        } catch (\Throwable) {
+            return;
+        }
+
+        if ($count > 0) {
+            $this->notes[] = ($count === 1 ? '1 job waiting in the queue "'.$name.'" has' : $count.' jobs waiting in the queue "'.$name.'" have').' no tenant: queued before the package was installed, or outside tenants, they run outside tenants, on the central database. Let the queue empty with the previous release before installing, or check that they need no tenant.';
         }
     }
 

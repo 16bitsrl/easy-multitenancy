@@ -174,3 +174,32 @@ it('flags an app root kept central by the previous default route exclusion', fun
         ->expectsOutputToContain('excluded_routes keeps the route "home" (/) central')
         ->assertExitCode(1);
 });
+
+it('notes jobs queued before the installation, which run outside tenants', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    \Illuminate\Support\Facades\Schema::connection('testing')->create('jobs', function (\Illuminate\Database\Schema\Blueprint $table) {
+        $table->id();
+        $table->string('queue')->index();
+        $table->longText('payload');
+        $table->unsignedTinyInteger('attempts');
+        $table->unsignedInteger('reserved_at')->nullable();
+        $table->unsignedInteger('available_at');
+        $table->unsignedInteger('created_at');
+    });
+    config()->set('queue.default', 'database');
+
+    $this->createTenant('acme');
+    \Bit16\EasyMultitenancy\Facades\Tenant::identify('acme');
+    \Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob::dispatch();
+    \Bit16\EasyMultitenancy\Facades\Tenant::forget();
+
+    // As queued before the package: no tenant in the payload.
+    \Illuminate\Support\Facades\DB::connection('testing')->table('jobs')->insert([
+        'queue' => 'default', 'payload' => json_encode(['displayName' => 'App\\Jobs\\SendInvoice']), 'attempts' => 0,
+        'available_at' => time(), 'created_at' => time(),
+    ]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('1 job waiting in the queue "database" has no tenant')
+        ->assertExitCode(0);
+});
