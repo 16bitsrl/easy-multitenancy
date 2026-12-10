@@ -13,6 +13,7 @@ use Bit16\EasyMultitenancy\Commands\SeedAllTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
@@ -38,6 +39,7 @@ use Illuminate\Routing\Router;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
+use Inertia\Ssr\Gateway;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -81,6 +83,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->singleton(QueueTenantInjector::class);
         $this->app->singleton(WayfinderIntegration::class);
 
+        $this->registerInertiaSsrGateway();
+
         $this->app->singleton('url', function ($app) {
             $routes = $app['router']->getRoutes();
 
@@ -111,6 +115,25 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
             return $url;
         });
+    }
+
+    /**
+     * Render tenant pages on the server with Inertia v3 (see TenantSsrGateway).
+     * Earlier versions lack the interfaces the gateway implements.
+     */
+    protected function registerInertiaSsrGateway(): void
+    {
+        $interfaces = ['Gateway', 'DisablesSsr', 'ExcludesSsrPaths', 'ConfiguresSsrRequests', 'HasHealthCheck'];
+
+        foreach ($interfaces as $interface) {
+            if (! interface_exists('Inertia\\Ssr\\'.$interface)) {
+                return;
+            }
+        }
+
+        $this->app->extend(Gateway::class, fn (Gateway $gateway) => $gateway instanceof TenantSsrGateway
+            ? $gateway
+            : new TenantSsrGateway($gateway));
     }
 
     public function bootingPackage(): void

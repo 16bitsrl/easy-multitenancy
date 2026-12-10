@@ -1,0 +1,86 @@
+<?php
+
+namespace Bit16\EasyMultitenancy\Tests;
+
+use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Http\Client\Request;
+use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\View;
+use Inertia\Inertia;
+use Inertia\ServiceProvider as InertiaServiceProvider;
+
+/**
+ * An Inertia v3 app rendering its pages on the server (SSR), with a fake SSR
+ * server that renders the links its pages compute, as the generated
+ * Wayfinder routes do: with a placeholder for the tenant.
+ */
+class InertiaTestCase extends TestCase
+{
+    /**
+     * The pages posted to the SSR server.
+     *
+     * @var array<int, array<string, mixed>>
+     */
+    protected array $rendered = [];
+
+    protected function getPackageProviders($app)
+    {
+        return [
+            ...parent::getPackageProviders($app),
+            InertiaServiceProvider::class,
+        ];
+    }
+
+    public function getEnvironmentSetUp($app)
+    {
+        parent::getEnvironmentSetUp($app);
+
+        config()->set('inertia.ssr.enabled', true);
+        config()->set('inertia.ssr.ensure_bundle_exists', false);
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        View::addLocation(__DIR__.'/Fixtures/views');
+        Inertia::setRootView('inertia.app');
+    }
+
+    protected function defineRoutes($router)
+    {
+        parent::defineRoutes($router);
+
+        $router->middleware('web')->get('settings/profile', fn () => Inertia::render('Profile', ['name' => 'Ada']));
+
+        Tenant::centralRoutes(function (Router $router) {
+            $router->middleware('web')->get('welcome', fn () => Inertia::render('Welcome'));
+        });
+    }
+
+    /**
+     * Fake the SSR server: it renders the URL of the page, links computed in
+     * Node (to the login of the tenant and to a central page) and the active
+     * state of a link compared with the URL of the page.
+     */
+    protected function fakeSsrServer(): void
+    {
+        Http::fake(['127.0.0.1:13714/render' => function (Request $request) {
+            $page = $request->data();
+            $this->rendered[] = $page;
+            $profile = str_starts_with($page['url'], '/__em_tenant__/') ? '/__em_tenant__/settings/profile' : '/settings/profile';
+
+            return Http::response([
+                'head' => ['<link rel="canonical" href="'.$page['url'].'">'],
+                // Node renders the page data for the browser too.
+                'body' => '<script data-page="app" type="application/json">'.json_encode($page).'</script>'
+                    .'<div id="app" data-url="'.$page['url'].'">'
+                    .'<a href="/__em_tenant__/login">Login</a>'
+                    .'<a href="/pricing">Pricing</a>'
+                    .'<a href="'.$profile.'" data-active="'.($profile === $page['url'] ? 'yes' : 'no').'">Profile</a>'
+                    .'</div>',
+            ]);
+        }]);
+    }
+}
