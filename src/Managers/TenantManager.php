@@ -71,8 +71,15 @@ class TenantManager
 
         $this->configureConnection($connection, $database);
 
-        DB::purge($connection);
-        DB::reconnect($connection);
+        if (! $this->inTransaction($connection)) {
+            DB::purge($connection);
+            DB::reconnect($connection);
+        } elseif (DB::connection($connection)->getDatabaseName() !== $database) {
+            throw new \LogicException("Cannot switch to tenant '{$tenant}' inside a database transaction of another tenant.");
+        }
+        // Otherwise this tenant's connection was kept open with its transaction
+        // (e.g. back from a job run synchronously outside the tenant): reuse it.
+
         DB::setDefaultConnection($connection);
 
         // Database sessions: keep them in the tenant DB, or on the central
@@ -389,6 +396,16 @@ class TenantManager
             Config::set($key, $config);
             Storage::forgetDisk($disk);
         }
+    }
+
+    /**
+     * Whether a connection is open with a transaction in progress.
+     */
+    protected function inTransaction(string $connection): bool
+    {
+        $open = DB::getConnections()[$connection] ?? null;
+
+        return $open !== null && $open->transactionLevel() > 0;
     }
 
     public function current(): ?string
@@ -713,7 +730,13 @@ class TenantManager
             }
 
             DB::setDefaultConnection($this->snapshot['database.default']);
-            DB::purge($connection);
+
+            // Closing the connection would roll back an open transaction
+            // without a word (e.g. a global job dispatched synchronously inside
+            // DB::transaction()): keep it, the tenant comes back to it.
+            if (! $this->inTransaction($connection)) {
+                DB::purge($connection);
+            }
 
             $this->resetCookieJarDefaults();
 

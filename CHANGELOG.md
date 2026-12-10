@@ -18,6 +18,7 @@
 - `/.well-known/*` URLs (such as the starter kits' `/.well-known/passkey-endpoints`) stay at the root of the site instead of moving under each tenant, where clients never look for them.
 - The worker output shows the real duration of a job failed by strict mode (it showed the time since 1970, such as "61yrs 10mos ... FAIL"). The failure now happens after the worker's own "before job" listener: `QueueTenantInjector::beginJob()` only records a missing tenant, and `failJobWithoutTenant()` fails the job. Code calling `beginJob()` directly should call both.
 - Database cache store (Laravel's default): a cache repository or rate limiter resolved before a tenant (queue workers, Octane, injected `Illuminate\Contracts\Cache\Repository`) kept using the first context's database, so cache values, rate limits and unique job locks were shared by every tenant. The store now follows the current tenant in place.
+- Leaving a tenant no longer closes its connection while a transaction is open on it: a global job dispatched synchronously inside `DB::transaction()` silently rolled back what the transaction had written before it. Switching to another tenant inside a transaction now throws a `LogicException` instead.
 - Testing trait: session assertions (`assertSessionHas`, `assertSessionHasErrors`) after a tenant request now see the session that request wrote.
 
 ## v1.1.0 - 2026-10-19
