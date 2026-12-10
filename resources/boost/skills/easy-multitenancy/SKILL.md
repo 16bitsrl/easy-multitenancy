@@ -14,7 +14,10 @@ compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
 
 - Every route is prefixed with `{tenant}` at boot (`dashboard` becomes `{tenant}/dashboard`, the app's
   `/` becomes the tenant root `{tenant}`), unless it is a central route or matches
-  `routes.excluded_routes` / `routes.excluded_patterns` (`api/*`, `up`, `.well-known/*`, assets...).
+  `routes.excluded_routes` / `routes.excluded_patterns` (`up`, `.well-known/*`, assets...). The API
+  (`api/*`) is a tenant route: `/{tenant}/api/...`, Sanctum tokens stored in the tenant database.
+- In a tenant the request path includes the tenant (`acme/api/users`): `$request->is('api/*')` does not
+  match; use `expectsJson()`, route names or `is('*/api/*')`.
   `/` serves the package's tenant picker unless the app declares a central `/`.
 - The `tenant` middleware runs before the session starts. It switches the default database connection to
   the tenant's SQLite file, scopes cache keys, the session, `XSRF-TOKEN` and remember-me cookies (tenant
@@ -99,16 +102,30 @@ Tenant::centralRoutes(function () {
 - Every cache store is scoped per tenant, also when read by name (`Cache::store('file')`): keys are
   prefixed (Redis, Memcached), database stores use the tenant database, `file` stores a tenant folder.
 - Disks in `storage.disks` (default `local`, `public`) store under `tenants/{tenant}`; S3-like disks get an
-  object prefix. Use `Storage::disk(...)` normally and never build tenant paths by hand.
+  object prefix. The app's other `local` disks in `storage/` or with a `url` do too
+  (`storage.other_local_disks`); local disks elsewhere stay shared. Use `Storage::disk(...)` normally and
+  never build tenant paths by hand.
+- Laravel Scout indexes are per tenant (`scout.prefix` gets `acme_`): import with
+  `php artisan tenant:run "scout:import 'App\Models\Post'"`.
+- Configuration changed at runtime in a tenant is put back when the tenant changes, and mailers are
+  rebuilt per tenant: set tenant-specific config inside the tenant, not once at boot.
 
 ## Queues
 
 - Jobs dispatched inside a tenant carry it and run in that tenant; nothing to add to the job.
 - Jobs for all tenants or the landlord: implement `GlobalJob`, list them in `queue.excluded_jobs` /
   `queue.excluded_patterns`, or set `public bool $tenantAware = false;`.
-- To run an Artisan command in every tenant (also from the scheduler), use
-  `php artisan tenant:run "reports:send --daily"` (`--tenant=acme` to pick tenants). It keeps going
-  when one tenant fails and exits with a failure listing them.
+- To run an Artisan command in every tenant, use `php artisan tenant:run "reports:send --daily"`
+  (`--tenant=acme` to pick tenants). It keeps going when one tenant fails and exits with a failure
+  listing them. Quote class names as in a shell: `tenant:run "scout:import 'App\Models\Post'"`.
+
+## Scheduler
+
+- `schedule:run` runs every scheduled task in every tenant (commands through `tenant:run`, callbacks and
+  jobs in each tenant in turn); no `tenant:run` needed in `routes/console.php`.
+- Once, outside tenants: commands in `schedule.central_commands` (`tenant:*`, `queue:*`, `backup:*`,
+  `optimize`...), shell commands, `GlobalJob` jobs and tasks marked `->inCentral()`. `->everyTenant()`
+  runs a central-listed command in every tenant. `TENANT_SCHEDULE_AWARE=false` turns it off.
 
 ## Running code for a tenant outside a request
 

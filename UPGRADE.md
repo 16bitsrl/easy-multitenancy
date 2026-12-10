@@ -199,6 +199,98 @@ the previous behaviour, where every tenant shares the same channels, set
 Inside a tenant, Ziggy's `url` no longer contains the tenant, so `route('dashboard')` in JavaScript
 gives `/acme/dashboard` instead of `/acme/acme/dashboard`. Nothing to change.
 
+### API routes (breaking)
+
+`api/*` is no longer excluded from tenant prefixing: the app's API answers at `/{tenant}/api/...`
+and works on the tenant's database, like the pages that call it. A frontend that builds the API URL
+from the page (`url('/api')`, a base URL read from the page) needs no change. Clients calling
+`/api/...` without the tenant (mobile apps, integrations) must add it: `/acme/api/...`.
+
+- **Sanctum.** Personal access tokens are stored in the tenant database (`personal_access_tokens`
+  must be among the migrations run in tenants, as it is in a default app): a token works only in the
+  tenant that issued it, and tokens issued in the central database before the upgrade are not seen
+  by tenants. Issue them again in each tenant.
+- **Keeping an API central.** Register it with `Tenant::centralRoutes()`, or publish the config and
+  add `'api/*'` to `routes.excluded_patterns` (a config published before 1.2 still lists it and
+  nothing changes).
+- **Request path checks.** In a tenant the request path starts with the tenant: `$request->is('api/*')`
+  (used to render JSON errors, for example) no longer matches `acme/api/users`. Use
+  `$request->is('*/api/*', 'api/*')`, `$request->expectsJson()` or the route name.
+  `tenant:upgrade-check` flags these comparisons, and notes the API routes that moved.
+- `api` stays a reserved tenant name when the app has API routes (the first segment of an app route).
+
+### Scheduled tasks (breaking)
+
+`schedule:run` now runs the app's scheduled tasks in every tenant: Artisan commands through
+`tenant:run`, callbacks and jobs in each tenant in turn. Until now they ran once on the central
+database, which in a multitenant app holds no tenant data, so they did nothing useful. Nothing to
+change in the crontab or in `routes/console.php`.
+
+These still run once, outside tenants:
+
+- commands of the infrastructure, listed in `schedule.central_commands` (`tenant:*`, `queue:*`,
+  `horizon:*`, `backup:*`, `optimize`, `config:*`, `route:*`...);
+- shell commands (`Schedule::exec()`) and jobs kept out of tenants (`GlobalJob`,
+  `queue.excluded_jobs`, `queue.excluded_patterns`);
+- tasks marked with `->inCentral()`.
+
+```php
+Schedule::command('reports:send')->daily();                 // in every tenant
+Schedule::command('sitemap:generate')->daily()->inCentral(); // once, outside tenants
+Schedule::command('backup:clean')->daily()->everyTenant();   // listed as central, run in every tenant
+```
+
+A task already written as `Schedule::command('tenant:run "reports:send"')` keeps working (`tenant:*`
+is central). Filters (`when()`, `skip()`, `environments()`) and `withoutOverlapping()` apply to the
+task as a whole, checked once outside tenants. To go back to the previous behaviour, set
+`TENANT_SCHEDULE_AWARE=false` (`schedule.tenant_aware`). `tenant:upgrade-check` lists the tasks that
+now run in every tenant.
+
+### Search indexes (breaking)
+
+With Laravel Scout, each tenant now has its own indexes: inside a tenant `scout.prefix` gets the
+tenant (`acme_`). Import the searchable models again in each tenant; `tenant:upgrade-check` prints
+the commands:
+
+```bash
+php artisan tenant:run "scout:import 'App\Models\Post'"
+```
+
+The indexes shared until now (without the tenant in their name) can then be flushed from the central
+context.
+
+### Other local disks (breaking)
+
+Every disk of the app with the `local` driver now gets a tenant folder when its root is in
+`storage/` or it has a `url`, not only `local` and `public`. Move the files of each tenant into
+`<root>/tenants/<tenant>`; `tenant:upgrade-check` lists the disks. Local disks elsewhere (files
+shipped with the code, files in `public/` whose URLs the app builds itself) stay shared; the check
+lists them too. To keep every other disk shared, set `TENANT_STORAGE_LOCAL_DISKS=false`
+(`storage.other_local_disks`).
+
+### Configuration changed by a tenant
+
+Configuration changed at runtime while a tenant is active (`config([...])`, mail settings read from
+the tenant's database) is put back when the tenant is left or another tenant takes over, and the
+mailers and notification channels are built again in each tenant. Before, a queue worker or an
+Octane process kept the first tenant's settings (the sender of its mails) for the next tenants.
+Code that changed the configuration inside a tenant to affect the central context too must do so
+outside the tenant (or in a service provider).
+
+### Jobs queued before installing
+
+Jobs queued before installing the package have no tenant: they run in the central context, where
+tenant routes (signed URLs, `route()` to forms) and data are missing. Let the queue drain before
+installing, or retry them per tenant. `tenant:upgrade-check` counts the jobs without a tenant in
+`database` queues.
+
+### Links without the tenant
+
+A GET request to a tenant page without the tenant (`/dashboard`) coming from a tenant page is now
+redirected to that tenant's page; other GET requests go to the tenant picker. Files of `public/`
+requested under a tenant (`/acme/sw.js`) are served. Nothing to change, but forms posted to a fixed
+path still need `url()` or `route()`.
+
 ## From 0.x to 1.0
 
 Start by running the upgrade check in your application. It only reads your code and data, and lists
