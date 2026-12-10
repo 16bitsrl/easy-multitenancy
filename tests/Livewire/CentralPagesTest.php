@@ -1,0 +1,96 @@
+<?php
+
+use Bit16\EasyMultitenancy\Facades\Tenant;
+use Livewire\Mechanisms\HandleComponents\Checksum;
+
+/*
+ * Livewire pages on central routes (Tenant::centralRoutes()) post their
+ * updates to a central endpoint: the update endpoint of Livewire is a tenant
+ * route, whose URL needs a tenant (500 on the page).
+ */
+
+beforeEach(function () {
+    $this->createTenant('acme');
+});
+
+function updateUriIn(string $html): string
+{
+    preg_match('/data-update-uri="([^"]+)"/', $html, $matches);
+
+    return html_entity_decode($matches[1]);
+}
+
+function snapshotIn(string $html): string
+{
+    preg_match('/wire:snapshot="([^"]+)"/', $html, $matches);
+
+    return html_entity_decode($matches[1]);
+}
+
+function saveIn($test, string $html, ?string $endpoint = null)
+{
+    return $test->withHeaders(['X-Livewire' => '1'])->postJson($endpoint ?? updateUriIn($html), [
+        'components' => [['snapshot' => snapshotIn($html), 'updates' => [], 'calls' => [['method' => 'save', 'params' => [], 'metadata' => []]]]],
+    ]);
+}
+
+it('updates a livewire page on a central route through a central endpoint', function () {
+    $html = $this->get('/central-save')->assertOk()->getContent();
+
+    expect(parse_url(updateUriIn($html), PHP_URL_PATH))->toStartWith('/livewire-')->toEndWith('/update');
+
+    $response = saveIn($this, $html)->assertOk();
+
+    expect(json_decode($response->json('components.0.snapshot'), true)['data']['savedIn'])->toBe('')
+        ->and(json_decode($response->json('components.0.snapshot'), true)['memo']['update'])->toBe(parse_url(updateUriIn($html), PHP_URL_PATH))
+        ->and(Tenant::current())->toBeNull();
+});
+
+it('keeps the tenant endpoint for the pages of tenants', function () {
+    $html = $this->get('/acme/save')->assertOk()->getContent();
+
+    expect(parse_url(updateUriIn($html), PHP_URL_PATH))->toStartWith('/acme/livewire-');
+
+    $response = saveIn($this, $html)->assertOk();
+
+    expect(json_decode($response->json('components.0.snapshot'), true)['data']['savedIn'])->toBe('acme');
+});
+
+it('refuses the page of a tenant posted to the central endpoint', function () {
+    $central = $this->get('/central-save')->assertOk()->getContent();
+    $tenant = $this->get('/acme/save')->assertOk()->getContent();
+
+    saveIn($this, $tenant, updateUriIn($central))->assertNotFound();
+
+    // Signed for the central endpoint (as an older Livewire, or a stolen key,
+    // would let through), it would run outside the tenant: refused too.
+    $snapshot = json_decode(snapshotIn($tenant), true);
+    unset($snapshot['checksum']);
+    $snapshot['memo']['update'] = parse_url(updateUriIn($central), PHP_URL_PATH);
+    $snapshot['checksum'] = Checksum::generate($snapshot);
+
+    $this->withHeaders(['X-Livewire' => '1'])->postJson(updateUriIn($central), [
+        'components' => [['snapshot' => json_encode($snapshot), 'updates' => [], 'calls' => [['method' => 'save', 'params' => [], 'metadata' => []]]]],
+    ])->assertNotFound();
+});
+
+// Livewire adds its script, with the update URL, to the first page of a process only.
+it('updates central pages with the routes cached', function () {
+    $router = app('router');
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+
+    $html = $this->get('/central-save')->assertOk()->getContent();
+
+    expect(parse_url(updateUriIn($html), PHP_URL_PATH))->toStartWith('/livewire-');
+    saveIn($this, $html)->assertOk();
+});
+
+it('updates the pages of tenants with the routes cached', function () {
+    $router = app('router');
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+
+    $html = $this->get('/acme/save')->assertOk()->getContent();
+
+    expect(parse_url(updateUriIn($html), PHP_URL_PATH))->toStartWith('/acme/livewire-');
+    saveIn($this, $html)->assertOk();
+});

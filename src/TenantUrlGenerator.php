@@ -3,6 +3,7 @@
 namespace Bit16\EasyMultitenancy;
 
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Illuminate\Routing\Route;
@@ -99,6 +100,8 @@ class TenantUrlGenerator extends UrlGenerator
 
     public function toRoute($route, $parameters, $absolute)
     {
+        $route = $this->livewireUpdateRouteOfContext($route);
+
         // Central routes are never tenant-scoped.
         if ($route->getAction('central') === true) {
             return parent::toRoute($route, $parameters, $absolute);
@@ -149,6 +152,37 @@ class TenantUrlGenerator extends UrlGenerator
         }
 
         return $url;
+    }
+
+    /**
+     * Livewire's update endpoint is a tenant route: outside tenants (a page
+     * of a central route) the URL of its central copy is given instead, and
+     * the other way around.
+     */
+    protected function livewireUpdateRouteOfContext(Route $route): Route
+    {
+        $name = (string) $route->getName();
+        $central = $name === CentralLivewireUpdateController::ROUTE;
+
+        if (! $central && ! str_ends_with($name, 'livewire.update')) {
+            return $route;
+        }
+
+        $tenant = $this->resolveTenant();
+
+        if (! $central && $tenant === null && TenantParameter::of($route) !== null) {
+            return $this->routes->getByName(CentralLivewireUpdateController::ROUTE) ?? $route;
+        }
+
+        if ($central && $tenant !== null) {
+            foreach ($this->routes->getRoutes() as $candidate) {
+                if (TenantParameter::of($candidate) !== null && str_ends_with((string) $candidate->getName(), 'livewire.update')) {
+                    return $candidate;
+                }
+            }
+        }
+
+        return $route;
     }
 
     /**

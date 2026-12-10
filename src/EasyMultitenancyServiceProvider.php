@@ -14,6 +14,7 @@ use Bit16\EasyMultitenancy\Commands\SeedAllTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
 use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
@@ -177,6 +178,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->registerDefaultCentralHome();
 
+        $this->registerCentralLivewireUpdateRoute();
+
         $this->reindexRoutesAfterRewrite();
 
         if (config('easy-multitenancy.queue.tenant_aware', true)) {
@@ -312,6 +315,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->rewriteRouteCollection($this->app->make(Router::class)->getRoutes());
         $this->addDefaultCentralHome();
+        $this->addCentralLivewireUpdateRoute();
         $this->reindexRoutes();
     }
 
@@ -438,6 +442,67 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                 $this->addDefaultCentralHome();
             }
         });
+    }
+
+    /**
+     * Give the Livewire pages of central routes an update endpoint outside
+     * tenants (see CentralLivewireUpdateController). Runs once the routes are
+     * prefixed, and is baked into the route cache.
+     */
+    protected function registerCentralLivewireUpdateRoute(): void
+    {
+        if ($this->app->routesAreCached()) {
+            return;
+        }
+
+        $this->app->booted(function () {
+            if (! $this->tenantRoutesDeferred) {
+                $this->addCentralLivewireUpdateRoute();
+            }
+        });
+    }
+
+    protected function addCentralLivewireUpdateRoute(): void
+    {
+        $router = $this->app->make(Router::class);
+        $routes = $router->getRoutes();
+
+        if ($routes->getByName(CentralLivewireUpdateController::ROUTE) !== null) {
+            return;
+        }
+
+        foreach ($routes->getRoutes() as $route) {
+            $parameter = TenantParameter::of($route);
+
+            if ($parameter === null || ! str_ends_with((string) $route->getName(), 'livewire.update')) {
+                continue;
+            }
+
+            $middleware = array_values(array_filter(
+                (array) $route->middleware(),
+                fn ($middleware) => ! in_array($middleware, ['tenant', IdentifyTenant::class, TrackRecentTenant::class], true),
+            ));
+
+            $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/#', '', $route->uri());
+            $central = null;
+
+            // On a slot of its own in the collection, which still indexes the
+            // tenant endpoint under its URI from before prefixing.
+            $this->app->make('tenant')->centralRoutes(function () use ($router, $uri, $middleware, &$central) {
+                $central = $router->post($uri, CentralLivewireUpdateController::class)
+                    ->middleware($middleware)
+                    ->name(CentralLivewireUpdateController::ROUTE);
+            });
+
+            if ($central instanceof Route) {
+                $this->processCentralRoute($central);
+            }
+
+            $routes->refreshNameLookups();
+            $routes->refreshActionLookups();
+
+            return;
+        }
     }
 
     protected function addDefaultCentralHome(): void

@@ -1,0 +1,68 @@
+<?php
+
+namespace Bit16\EasyMultitenancy\Http\Controllers;
+
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+
+/**
+ * The update endpoint of Livewire for the pages of central routes. Livewire's
+ * own endpoint is a tenant route ("/{tenant}/livewire-.../update": the
+ * session cookie of a tenant has its path); a central page cannot post there.
+ *
+ * Livewire recognizes its update requests by the name of the route ending in
+ * "livewire.update", and takes such a route as a replacement of its own
+ * endpoint: this route gets that name only while it handles a request.
+ */
+class CentralLivewireUpdateController
+{
+    public const ROUTE = 'easy-multitenancy.central-livewire-update';
+
+    public function __invoke(Request $request): mixed
+    {
+        $this->refusePagesOfTenants($request);
+
+        $route = $request->route();
+        $action = $route instanceof Route ? $route->getAction() : null;
+
+        if ($route instanceof Route) {
+            $route->setAction([...$action, 'as' => 'easy-multitenancy.central.livewire.update']);
+        }
+
+        try {
+            return app('Livewire\Mechanisms\HandleRequests\HandleRequests')->handleUpdate();
+        } finally {
+            if ($route instanceof Route && $action !== null) {
+                $route->setAction($action);
+            }
+        }
+    }
+
+    /**
+     * The components of a page of a tenant update through the endpoint of
+     * that tenant, in its database: here they would run outside it.
+     */
+    protected function refusePagesOfTenants(Request $request): void
+    {
+        foreach ((array) $request->input('components', []) as $component) {
+            $snapshot = is_array($component) && is_string($component['snapshot'] ?? null)
+                ? json_decode($component['snapshot'], true)
+                : null;
+            $path = is_array($snapshot) ? ($snapshot['memo']['path'] ?? null) : null;
+
+            if (! is_string($path)) {
+                continue;
+            }
+
+            try {
+                $page = app('router')->getRoutes()->match(Request::create('/'.ltrim($path, '/'), (string) ($snapshot['memo']['method'] ?? 'GET')));
+            } catch (HttpException) {
+                continue;
+            }
+
+            abort_if(TenantParameter::of($page) !== null, 404);
+        }
+    }
+}
