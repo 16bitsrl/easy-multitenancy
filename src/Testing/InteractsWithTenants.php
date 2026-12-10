@@ -3,6 +3,7 @@
 namespace Bit16\EasyMultitenancy\Testing;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\URL;
@@ -104,12 +105,35 @@ trait InteractsWithTenants
         Tenant::forget();
 
         try {
-            return parent::call($method, $uri, $parameters, $cookies, $files, $server, $content);
+            $response = parent::call($method, $uri, $parameters, $cookies, $files, $server, $content);
         } finally {
             if ($tenant !== null) {
                 Tenant::identify($tenant);
             }
         }
+
+        $this->keepRequestSession($response->baseRequest);
+
+        return $response;
+    }
+
+    /**
+     * A tenant request drops its session store once it ends, so that a later
+     * request never reuses it. In a test the store is what session assertions
+     * read and what the next request continues (the array driver keeps its
+     * data in the store), as without tenants: put it back.
+     */
+    private function keepRequestSession(?Request $request): void
+    {
+        if ($request === null || ! $request->hasSession()) {
+            return;
+        }
+
+        $session = $request->session();
+        $manager = app('session');
+
+        app()->instance('session.store', $session);
+        (fn () => $this->drivers[$this->getDefaultDriver()] = $session)->call($manager);
     }
 
     private function tenantTemplate(): string

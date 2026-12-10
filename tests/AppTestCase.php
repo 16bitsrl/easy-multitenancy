@@ -40,6 +40,17 @@ class AppTestCase extends Orchestra
 
                 return 'created';
             })->name('posts.store');
+            $router->post('posts/validate', function (Request $request) {
+                $request->validate(['title' => 'required']);
+
+                return 'valid';
+            })->name('posts.validate');
+            $router->get('session/flash', function () {
+                session()->flash('status', 'saved in '.Tenant::current());
+
+                return 'flashed';
+            })->name('session.flash');
+            $router->get('session/read', fn () => 'value='.session('value', 'none'))->name('session.read');
         });
 
         Tenant::centralRoutes(function (Router $router) {
