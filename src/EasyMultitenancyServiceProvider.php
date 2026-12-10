@@ -406,13 +406,14 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         // collection slot (auto-prefixed app roots keep their "/" slot, so
         // adding "/" directly would evict them), then strip the marker.
         $added = [];
-        $this->app->make('tenant')->centralRoutes(function () use ($router, &$added) {
+        // Each answer tells whether a tenant exists: limit the guesses, unless
+        // the limit is turned off (0).
+        $attempts = (int) config('easy-multitenancy.central.picker_attempts', 20);
+        $limit = $attempts > 0 ? [ThrottleRequests::with($attempts, 1, 'tenant-picker')] : [];
+
+        $this->app->make('tenant')->centralRoutes(function () use ($router, &$added, $limit) {
             $added[] = $router->get('/', [CentralHomeController::class, 'show'])->middleware('web');
-            // Each answer tells whether a tenant exists: limit the guesses.
-            $added[] = $router->post('/', [CentralHomeController::class, 'submit'])->middleware([
-                'web',
-                ThrottleRequests::with((int) config('easy-multitenancy.central.picker_attempts', 20), 1, 'tenant-picker'),
-            ]);
+            $added[] = $router->post('/', [CentralHomeController::class, 'submit'])->middleware(['web', ...$limit]);
         });
 
         foreach ($added as $route) {

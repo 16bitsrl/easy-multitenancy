@@ -99,3 +99,23 @@ it('keeps counting the tries on the tenant picker across tenant requests with an
     $this->post('/', ['tenant' => 'guess-20'])->assertRedirect('/');
     $this->post('/', ['tenant' => 'guess-21'])->assertTooManyRequests();
 });
+
+it('answers a tenant sent as a list on the tenant picker as an unknown tenant', function () {
+    $this->createTenant('acme');
+
+    $this->post('/', ['tenant' => ['acme']])
+        ->assertRedirect('/')
+        ->assertSessionHas('error');
+
+    $this->get('/')->assertOk();
+
+    $this->post('/', ['tenant' => 'acme', 'to' => ['/dashboard']])->assertRedirect('/acme');
+});
+
+it('counts the tries on the tenant picker apart from the other limits of the app', function () {
+    for ($attempt = 1; $attempt <= 20; $attempt++) {
+        $this->get('/throttled')->assertOk();
+    }
+
+    $this->post('/', ['tenant' => 'guess'])->assertRedirect('/');
+});

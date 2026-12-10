@@ -39,7 +39,10 @@ class CentralHomeController
 
     public function submit(Request $request): RedirectResponse
     {
-        $candidate = strtolower(trim((string) $request->input('tenant')));
+        // A name, not a list ("tenant[]=acme"): anything else is no tenant.
+        $input = $request->input('tenant');
+        $input = is_string($input) ? $input : '';
+        $candidate = strtolower(trim($input));
         $to = $this->destination($request->input('to'));
 
         if ($candidate !== '' && Tenant::isValid($candidate) && Tenant::exists($candidate)) {
@@ -47,7 +50,7 @@ class CentralHomeController
         }
 
         return redirect('/'.($to !== '' ? '?'.http_build_query(['to' => $to]) : ''))
-            ->withInput()
+            ->withInput(['tenant' => $input])
             ->with('error', __('easy-multitenancy::central-home.not_found'));
     }
 

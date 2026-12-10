@@ -24,7 +24,8 @@ return [
         'default_home' => env('TENANT_CENTRAL_DEFAULT_HOME', true),
 
         // Tenant names one client (IP address) can try on the default central
-        // home per minute: each answer tells whether a tenant exists.
+        // home per minute: each answer tells whether a tenant exists. 0 turns
+        // the limit off.
         'picker_attempts' => (int) env('TENANT_PICKER_ATTEMPTS', 20),
     ],
 

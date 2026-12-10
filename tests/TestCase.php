@@ -167,6 +167,7 @@ class TestCase extends Orchestra
         Tenant::centralRoutes(function (Router $router) {
             $router->middleware('web')->get('pricing', fn () => 'pricing:'.(Tenant::current() ?? 'none'))->name('pricing');
             $router->middleware('web')->get('recent', fn () => Tenant::getRecentTenants())->name('recent');
+            $router->middleware(['web', 'throttle:60,1'])->get('throttled', fn () => 'throttled')->name('throttled');
             $router->middleware('web')->get('central-posts/{post:title}', fn (Post $post) => 'central-id:'.$post->id)->name('central.posts.by-title');
             $router->middleware('web')->get('central-session', fn () => 'session:'.session()->getName().' who='.(session('who') ?? 'null'));
         });
