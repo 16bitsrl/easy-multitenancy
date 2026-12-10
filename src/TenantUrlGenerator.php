@@ -31,7 +31,7 @@ class TenantUrlGenerator extends UrlGenerator
 
         if ($tenant && ! $this->isValidUrl($path)) {
             $normalizedPath = ltrim($path, '/');
-            $firstSegment = explode('/', $normalizedPath)[0];
+            $firstSegment = explode('/', ltrim($this->parseUriPath($normalizedPath), '/'))[0];
 
             if ($firstSegment !== $tenant
                 && ! $this->shouldExcludeRoute(null, null, $normalizedPath)

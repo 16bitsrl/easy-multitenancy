@@ -104,6 +104,8 @@ class TestCase extends Orchestra
                 'fragment' => url('#top'),
                 'lookalike' => url('/acme-docs/intro'),
                 'already_prefixed' => url('acme/dashboard'),
+                'root_with_query' => url('/acme?tab=1'),
+                'root_with_fragment' => url('/acme#top'),
             ]);
 
             $router->prefix('admin')->group(function (Router $router) {

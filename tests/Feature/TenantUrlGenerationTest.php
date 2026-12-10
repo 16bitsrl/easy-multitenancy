@@ -16,7 +16,9 @@ it('generates tenant and central urls correctly from a tenant request', function
         ->mailto->toBe('mailto:hello@example.com')
         ->fragment->toBe('#top')
         ->lookalike->toBe('http://localhost/acme/acme-docs/intro')
-        ->already_prefixed->toBe('http://localhost/acme/dashboard');
+        ->already_prefixed->toBe('http://localhost/acme/dashboard')
+        ->root_with_query->toBe('http://localhost/acme?tab=1')
+        ->root_with_fragment->toBe('http://localhost/acme#top');
 });
 
 it('does not carry the tenant url default over to later requests', function () {
