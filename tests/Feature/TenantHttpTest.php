@@ -81,7 +81,8 @@ it('refuses a page of another tenant while a tenant is active', function () {
     $this->createTenant('globex');
     Tenant::identify('acme');
 
-    $this->get('/globex/dashboard')->assertNotFound();
+    // A full URL: url() would put a path in the active tenant.
+    $this->get('http://localhost/globex/dashboard')->assertNotFound();
     expect(Tenant::current())->toBe('acme');
 
     // The page of the active tenant is served, without the tenant argument.
