@@ -191,6 +191,8 @@ class TenantManager
 
         $this->scopeCacheStores($tenant, $connection);
 
+        $this->scopeSearchIndexes($tenant);
+
         if (config('easy-multitenancy.session.suffix_enabled', true)) {
             $this->setSessionSuffix($tenant);
             $this->setCookiePath($tenant);
@@ -305,6 +307,10 @@ class TenantManager
             'session.connection' => config('session.connection'),
             'cache.stores' => config('cache.stores'),
         ];
+
+        if (is_array(config('scout'))) {
+            $this->snapshot['scout.prefix'] = config('scout.prefix');
+        }
     }
 
     /**
@@ -464,6 +470,33 @@ class TenantManager
         }
 
         $this->arrayStores[$store] = $state;
+    }
+
+    /**
+     * Give each tenant its own search indexes (Laravel Scout): the index
+     * names get the tenant after the app's prefix ("acme_posts"), so engines
+     * keeping indexes by name, on a server or in files, keep each tenant's
+     * apart. Engines already created read their settings in the previous
+     * context: they are created again.
+     */
+    protected function scopeSearchIndexes(string $tenant): void
+    {
+        if (! array_key_exists('scout.prefix', $this->snapshot)) {
+            return;
+        }
+
+        Config::set('scout.prefix', $this->snapshot['scout.prefix'].$tenant.'_');
+
+        $this->forgetSearchEngines();
+    }
+
+    protected function forgetSearchEngines(): void
+    {
+        $manager = 'Laravel\Scout\EngineManager';
+
+        if (app()->resolved($manager) && method_exists($engines = app($manager), 'forgetEngines')) {
+            $engines->forgetEngines();
+        }
     }
 
     /**
@@ -1179,6 +1212,7 @@ class TenantManager
 
             // The configuration is back to the central one: so are the stores.
             $this->realignResolvedCacheStores(null);
+            $this->forgetSearchEngines();
 
             foreach (array_keys($this->snapshot) as $key) {
                 if (str_starts_with($key, 'filesystems.disks.')) {

@@ -14,6 +14,7 @@ use Bit16\EasyMultitenancy\Tests\PasskeysTestCase;
 use Bit16\EasyMultitenancy\Tests\PickerWithoutLimitTestCase;
 use Bit16\EasyMultitenancy\Tests\RootRouteTestCase;
 use Bit16\EasyMultitenancy\Tests\SanctumTestCase;
+use Bit16\EasyMultitenancy\Tests\ScoutTestCase;
 use Bit16\EasyMultitenancy\Tests\TestCase;
 use Bit16\EasyMultitenancy\Tests\WayfinderTestCase;
 
@@ -32,4 +33,5 @@ uses(InertiaTestCase::class)->in(__DIR__.'/Inertia');
 uses(PasskeysTestCase::class)->in(__DIR__.'/Passkeys');
 uses(PickerWithoutLimitTestCase::class)->in(__DIR__.'/PickerWithoutLimit');
 uses(SanctumTestCase::class)->in(__DIR__.'/Sanctum');
+uses(ScoutTestCase::class)->in(__DIR__.'/Scout');
 uses(TestCase::class)->in(__DIR__.'/Feature');
