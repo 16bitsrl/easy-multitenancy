@@ -74,6 +74,8 @@ class BroadcastingTestCase extends TestCase
 
         Broadcast::channel('central.orders', fn () => true);
 
+        $router->middleware('web')->get('page', fn () => response('<!DOCTYPE html><html><head><title>Page</title></head><body>Page</body></html>'));
+
         $router->middleware('web')->get('channel-name', fn () => \Bit16\EasyMultitenancy\Facades\Tenant::channel('orders.1'));
     }
 
@@ -93,6 +95,48 @@ class BroadcastingTestCase extends TestCase
         }
 
         return $channels;
+    }
+
+    /**
+     * Run the inline scripts of pages in a window at the given URL, then
+     * connect as Echo does (see run-echo-script.mjs).
+     *
+     * @param  array<int, string>  $scripts
+     * @return array<string, mixed>
+     */
+    public function runEchoScript(array $scripts, string $href): array
+    {
+        $process = proc_open(['node', __DIR__.'/Broadcasting/run-echo-script.mjs'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+        fwrite($pipes[0], (string) json_encode(['scripts' => $scripts, 'href' => $href, 'key' => 'pusher-key']));
+        fclose($pipes[0]);
+        $output = stream_get_contents($pipes[1]);
+        $errors = stream_get_contents($pipes[2]);
+        proc_close($process);
+
+        $result = json_decode((string) $output, true);
+
+        if (! is_array($result)) {
+            throw new \RuntimeException('Node failed: '.$errors.$output);
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function scriptsOf(string $html): array
+    {
+        preg_match_all('#<script[^>]*>(.*?)</script>#s', $html, $matches);
+
+        return $matches[1];
+    }
+
+    public static function nodeIsAvailableForTests(): bool
+    {
+        exec('node --version 2>/dev/null', $output, $code);
+
+        return $code === 0 && preg_match('/^v(\d+)/', $output[0] ?? '', $m) === 1 && (int) $m[1] >= 23;
     }
 
     public static function user(int $id): User

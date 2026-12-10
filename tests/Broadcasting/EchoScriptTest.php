@@ -1,0 +1,93 @@
+<?php
+
+use Bit16\EasyMultitenancy\Tests\BroadcastingTestCase;
+use Illuminate\Support\Facades\Vite;
+
+beforeEach(function () {
+    $this->createTenant('acme');
+    $this->createTenant('globex');
+});
+
+it('lets Echo keep the channel names of the app without tenants, on the connection of the app only', function () {
+    $scripts = BroadcastingTestCase::scriptsOf($this->get('/acme/page')->assertOk()->getContent());
+
+    expect($this->runEchoScript($scripts, 'http://localhost/acme/dashboard'))->toBe([
+        'app' => [
+            'private-tenant@acme.orders.1',
+            'presence-tenant@acme.room.1',
+            'tenant@acme.stats',
+            'private-encrypted-tenant@acme.secret.1',
+            // Already with the tenant of the page.
+            'private-tenant@acme.orders.1',
+            // Never another tenant: its authorization fails.
+            'private-tenant@acme.tenant@globex.orders.1',
+            'tenant@acme.stats',
+            'private-tenant@acme.orders.1',
+            'pusher:ping',
+            'not json',
+        ],
+        'vite' => ['stats'],
+        'other' => ['stats'],
+        'received' => [
+            ['app listener', 'private-orders.1'],
+            ['app onmessage', 'private-orders.1'],
+            ['app listener', 'presence-room.1'],
+            ['app onmessage', 'presence-room.1'],
+            ['app listener', 'stats'],
+            ['app onmessage', 'stats'],
+            ['app listener', 'tenant@globex.stats'],
+            ['app onmessage', 'tenant@globex.stats'],
+            ['app listener', null],
+            ['app onmessage', null],
+            ['vite', 'tenant@acme.stats'],
+        ],
+        'requests' => [
+            'POST http://localhost/acme/broadcasting/auth socket_id=1.2&channel_name=private-tenant%40acme.orders.1',
+            'POST http://localhost/acme/broadcasting/auth socket_id=1.2&channel_name=presence-tenant%40acme.room.1',
+            'POST http://localhost/acme/broadcasting/user-auth socket_id=1.2',
+            'POST /api/broadcasting/auth socket_id=1.2&channel_name=private-orders.1',
+            'POST https://example.com/broadcasting/auth socket_id=1.2&channel_name=private-orders.1',
+            'POST /orders channel_name=private-orders.1',
+            'POST http://localhost/acme/broadcasting/auth socket_id=1.2&channel_name=presence-tenant%40acme.room.1',
+            'POST /orders channel_name=private-orders.1',
+        ],
+        'native' => true,
+    ]);
+})->skip(fn () => ! BroadcastingTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the script.');
+
+it('renames once when the script runs again, for the tenant of the last page', function () {
+    $acme = BroadcastingTestCase::scriptsOf($this->get('/acme/page')->getContent());
+    $globex = BroadcastingTestCase::scriptsOf($this->get('/globex/page')->getContent());
+
+    $result = $this->runEchoScript([...$acme, ...$acme, ...$globex], 'http://localhost/globex/dashboard');
+
+    expect($result['app'][0])->toBe('private-tenant@globex.orders.1')
+        ->and($result['requests'][0])->toBe('POST http://localhost/globex/broadcasting/auth socket_id=1.2&channel_name=private-tenant%40globex.orders.1');
+})->skip(fn () => ! BroadcastingTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the script.');
+
+it('adds the script to tenant pages of apps broadcasting with Pusher or Reverb only', function () {
+    $this->get('/acme/page')->assertSee('"tenant@");</script>', false)->assertSee('"pusher-key"', false);
+    $this->get('/page')->assertDontSee('<script', false);
+    $this->get('/acme/channel-name')->assertDontSee('<script', false);
+
+    config()->set('broadcasting.connections.reverb', ['driver' => 'reverb', 'key' => 'reverb-key']);
+    config()->set('broadcasting.default', 'reverb');
+    $this->get('/acme/page')->assertSee('"reverb-key"', false);
+
+    config()->set('broadcasting.default', 'log');
+    $this->get('/acme/page')->assertDontSee('<script', false);
+
+    config()->set('broadcasting.default', 'reverb');
+    config()->set('easy-multitenancy.broadcasting.echo_script', false);
+    $this->get('/acme/page')->assertDontSee('<script', false);
+
+    config()->set('easy-multitenancy.broadcasting.echo_script', true);
+    config()->set('easy-multitenancy.broadcasting.tenant_channels', false);
+    $this->get('/acme/page')->assertDontSee('<script', false);
+});
+
+it('carries the CSP nonce of the app', function () {
+    Vite::useCspNonce('nonce-123');
+
+    $this->get('/acme/page')->assertSee('<script nonce="nonce-123">', false);
+});

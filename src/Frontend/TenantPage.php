@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Frontend;
 
+use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Http\Response as IlluminateResponse;
 use Illuminate\Http\Request;
@@ -28,7 +29,12 @@ class TenantPage
      */
     public const SSR_RENDERED = 'easy-multitenancy.ssr-rendered';
 
-    protected static ?string $passkeysScript = null;
+    /**
+     * The scripts of resources/js, once read.
+     *
+     * @var array<string, string>
+     */
+    protected static array $scripts = [];
 
     /**
      * Whether a page rendered without the SSR gateway was logged.
@@ -48,7 +54,11 @@ class TenantPage
         }
 
         if (app()->providerIsLoaded('Laravel\Passkeys\PasskeysServiceProvider')) {
-            $tags .= $this->passkeysScript($request, $tenant);
+            $tags .= $this->script('passkeys-fetch', [$tenant, rtrim($request->getBasePath(), '/')]);
+        }
+
+        if (($key = $this->broadcastingKey()) !== null) {
+            $tags .= $this->script('echo-channels', [$tenant, rtrim($request->getBasePath(), '/'), $key, TenantBroadcaster::prefix('')]);
         }
 
         $sent = (string) $response->getContent();
@@ -119,15 +129,40 @@ class TenantPage
             && ! $response->headers->has('X-Inertia');
     }
 
-    protected function passkeysScript(Request $request, string $tenant): string
+    /**
+     * The key of the Pusher or Reverb connection the app broadcasts with,
+     * whose channels the script of tenant pages renames for Echo; null when
+     * the channels are not renamed.
+     */
+    protected function broadcastingKey(): ?string
     {
-        static::$passkeysScript ??= trim((string) file_get_contents(__DIR__.'/../../resources/js/passkeys-fetch.js'));
+        if (! config('easy-multitenancy.broadcasting.tenant_channels', true) || ! config('easy-multitenancy.broadcasting.echo_script', true)) {
+            return null;
+        }
 
-        $arguments = json_encode([$tenant, rtrim($request->getBasePath(), '/')], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $connection = config('broadcasting.connections.'.config('broadcasting.default'));
+
+        if (! is_array($connection) || ! in_array($connection['driver'] ?? null, ['pusher', 'reverb'], true)) {
+            return null;
+        }
+
+        return is_string($connection['key'] ?? null) && $connection['key'] !== '' ? $connection['key'] : null;
+    }
+
+    /**
+     * An inline script of resources/js, called with the given arguments.
+     *
+     * @param  array<int, string>  $arguments
+     */
+    protected function script(string $name, array $arguments): string
+    {
+        static::$scripts[$name] ??= trim((string) file_get_contents(__DIR__.'/../../resources/js/'.$name.'.js'));
+
+        $arguments = json_encode($arguments, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
         $nonce = Vite::cspNonce();
 
         return '<script'.($nonce ? ' nonce="'.e($nonce).'"' : '').'>'
-            .static::$passkeysScript.'(window, '.substr((string) $arguments, 1, -1).');'
+            .static::$scripts[$name].'(window, '.substr((string) $arguments, 1, -1).');'
             .'</script>';
     }
 }
