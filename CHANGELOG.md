@@ -59,6 +59,7 @@
 - The tenant picker link (`/?to=...`) from an app served from a folder named like the start of `tenant-placeholder` (`/t`, `/ten`, `/tenant`) lost the start of the destination (`?to=%2Fashboard`).
 - The tenant picker answers a tenant sent as a list (`tenant[]=acme`) as an unknown tenant instead of 500.
 - Octane: the tenant is also left when a task or a tick ends (`TaskTerminated`, `TickTerminated`), not only when the next one starts.
+- Tenant pages that get the tenant meta tag (Wayfinder) or the passkeys script keep the view they were made from: in tests with the testing trait, `assertViewHas()` and Inertia's `assertInertia()` failed on them ("Not a valid Inertia response"), as on the starter kits' security and password confirmation pages.
 - `tenant:upgrade-check` no longer reports the actions of routes that are not tenant routes (central or excluded ones with their own `{tenant}` parameter) as expecting the tenant argument.
 
 ## v1.1.0 - 2026-10-19

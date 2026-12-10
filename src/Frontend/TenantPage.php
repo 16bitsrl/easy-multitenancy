@@ -3,6 +3,7 @@
 namespace Bit16\EasyMultitenancy\Frontend;
 
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
+use Illuminate\Http\Response as IlluminateResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Vite;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -84,7 +85,16 @@ class TenantPage
         $content = preg_replace('/<head\b[^>]*>/i', '$0'.str_replace(['\\', '$'], ['\\\\', '\\$'], $tags), $content, 1, $count);
 
         if (is_string($content) && $count === 1) {
+            // Keep what the response was made from (the view, whose data the
+            // assertions of tests read, as Inertia's assertInertia() does):
+            // only the HTML sent changes.
+            $original = $response instanceof IlluminateResponse ? $response->original : null;
+
             $response->setContent($content);
+
+            if ($response instanceof IlluminateResponse) {
+                $response->original = $original;
+            }
         }
 
         return $response;

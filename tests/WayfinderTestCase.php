@@ -62,6 +62,7 @@ class WayfinderTestCase extends TestCase
             $router->get('up', fn () => 'up')->name('health');
             $router->get('page', fn () => response(static::PAGE))->name('page');
             $router->get('data', fn () => ['page' => 'data'])->name('data');
+            $router->get('view-page', fn () => view('page', ['title' => 'Page']))->name('view-page');
         });
 
         Tenant::centralRoutes(function (Router $router) {

@@ -1,0 +1,1 @@
+<html><head><title>{{ $title }}</title></head><body>page</body></html>
