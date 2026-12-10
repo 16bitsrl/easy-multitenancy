@@ -48,6 +48,7 @@ class UpgradeCheckCommand extends Command
         $this->checkBroadcastChannels();
         $this->checkApiRoutes();
         $this->checkSchedule();
+        $this->checkSearchIndexes();
 
         if ($this->notes !== []) {
             $this->components->warn('Behaviour changes to check (nothing to fix)');
@@ -366,6 +367,37 @@ class UpgradeCheckCommand extends Command
         if ($tasks !== []) {
             $this->notes[] = 'Scheduled tasks now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): '.$this->listOf($tasks).'. Before v1.2 they ran once, on the central database. Mark with ->inCentral() a task that must run once: one working on central data, or looping over the tenants itself.';
         }
+    }
+
+    /**
+     * Before v1.2 every tenant wrote to the same search indexes of Laravel
+     * Scout; they now have the tenant in their name.
+     */
+    protected function checkSearchIndexes(): void
+    {
+        if (! is_array(config('scout')) || in_array(config('scout.driver'), [null, 'null', 'database', 'collection'], true)) {
+            return;
+        }
+
+        $models = [];
+
+        foreach ($this->scanPaths() as $directory) {
+            foreach (File::allFiles($directory) as $file) {
+                $code = $file->getExtension() === 'php' ? $file->getContents() : '';
+
+                if (str_contains($code, 'Laravel\\Scout\\Searchable')
+                    && preg_match('/^namespace\s+([^;]+);/m', $code, $namespace)
+                    && preg_match('/^(?:final\s+|abstract\s+|readonly\s+)*class\s+(\w+)/m', $code, $class)) {
+                    $models[] = $namespace[1].'\\'.$class[1];
+                }
+            }
+        }
+
+        $import = $models === []
+            ? 'php artisan tenant:run "scout:import \'App\\Models\\Post\'"'
+            : implode(', ', array_map(fn ($model) => 'php artisan tenant:run "scout:import \''.$model.'\'"', $models));
+
+        $this->notes[] = 'Search indexes are now kept for each tenant (Scout\'s prefix gets the tenant: "acme_posts"); before v1.2 the tenants shared them. Import the indexes of every tenant: '.$import.'. The old shared indexes can then be flushed.';
     }
 
     /**

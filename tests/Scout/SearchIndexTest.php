@@ -50,3 +50,15 @@ it('gives each tenant its prefix in a process serving many', function () {
     expect((new SearchablePost())->searchableAs())->toBe('app_posts')
         ->and(config('scout.prefix'))->toBe('app_');
 });
+
+it('notes in tenant:upgrade-check that the search indexes of each tenant are to be imported', function () {
+    $scan = $this->tenantPath.'/app';
+    mkdir($scan.'/Models', 0755, true);
+    file_put_contents($scan.'/Models/Song.php', "<?php\nnamespace App\\Models;\n\nuse Laravel\\Scout\\Searchable;\n\nclass Song\n{\n    use Searchable;\n}\n");
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$scan]])
+        ->expectsOutputToContain('Search indexes are now kept for each tenant')
+        ->expectsOutputToContain('php artisan tenant:run "scout:import \'App\\Models\\Song\'"')
+        ->assertExitCode(0);
+});
