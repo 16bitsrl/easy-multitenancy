@@ -223,22 +223,26 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $rebuilt = new RouteCollection();
         $placeholder = '{'.$this->tenantParameter().'}';
-        $tenantRoutes = [];
+        $others = [];
 
-        // Routes are matched in order: register tenant routes last, so a
-        // catch-all such as "{tenant}" (an app root) cannot shadow central
-        // or excluded routes registered after it (e.g. "/pricing").
+        // Routes are matched in order: register the other routes starting
+        // with a fixed segment first, so a catch-all such as "{tenant}" (an
+        // app root) cannot shadow central or excluded routes registered after
+        // it (e.g. "/pricing"). Those starting with a parameter keep their
+        // place: a central "{page}" catch-all registered after the tenant
+        // routes must not take every tenant.
         foreach ($router->getRoutes()->getRoutes() as $route) {
             $uri = $route->uri();
+            $isTenantRoute = $uri === $placeholder || str_starts_with($uri, $placeholder.'/');
 
-            if ($uri === $placeholder || str_starts_with($uri, $placeholder.'/')) {
-                $tenantRoutes[] = $route;
-            } else {
+            if (! $isTenantRoute && ! str_starts_with(ltrim($uri, '/'), '{')) {
                 $rebuilt->add($route);
+            } else {
+                $others[] = $route;
             }
         }
 
-        foreach ($tenantRoutes as $route) {
+        foreach ($others as $route) {
             $rebuilt->add($route);
         }
 

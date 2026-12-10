@@ -50,6 +50,20 @@ it('keeps central routes ahead of the tenant root once routes are cached', funct
     $this->get('/about')->assertOk()->assertSee('about:none');
 });
 
+it('keeps a central catch-all route after the tenant routes, where it was registered', function (bool $cached) {
+    $this->createTenant('acme');
+
+    if ($cached) {
+        $router = app('router');
+        $router->setCompiledRoutes($router->getRoutes()->compile());
+    }
+
+    $this->get('/acme')->assertOk()->assertSee('app-root:acme');
+    $this->get('/acme/dashboard')->assertOk()->assertSee('tenant:acme');
+    // Paths that cannot be a tenant still reach it.
+    $this->get('/About_Us')->assertOk()->assertSee('central-page:About_Us');
+})->with(['registered' => false, 'cached' => true]);
+
 it('serves the app root named "home" as the root page of each tenant', function () {
     $this->createTenant('acme');
 

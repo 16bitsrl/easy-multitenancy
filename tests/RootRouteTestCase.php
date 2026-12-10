@@ -28,9 +28,11 @@ class RootRouteTestCase extends TestCase
             $router->post('logout', fn () => redirect('/'))->name('logout');
         });
 
-        // A central route registered after the root, which becomes "{tenant}".
+        // Central routes registered after the root, which becomes "{tenant}":
+        // a page, and a catch-all for the paths no other route serves.
         Tenant::centralRoutes(function (Router $router) {
             $router->middleware('web')->get('about', fn () => 'about:'.(Tenant::current() ?? 'none'))->name('about');
+            $router->middleware('web')->get('{page}', fn (string $page) => 'central-page:'.$page)->name('cms');
         });
     }
 }
