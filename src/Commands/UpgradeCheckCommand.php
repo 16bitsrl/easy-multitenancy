@@ -2,8 +2,10 @@
 
 namespace Bit16\EasyMultitenancy\Commands;
 
+use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
+use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Routing\Route;
@@ -43,6 +45,7 @@ class UpgradeCheckCommand extends Command
         $this->checkCentralAppRoot();
         $this->checkTenantAppRoot();
         $this->checkBroadcastChannels();
+        $this->checkEcho();
 
         if ($this->notes !== []) {
             $this->components->warn('Behaviour changes to check (nothing to fix)');
@@ -297,7 +300,80 @@ class UpgradeCheckCommand extends Command
             return;
         }
 
-        $this->notes[] = 'Events broadcast in a tenant now go to the channels of that tenant ("private-orders.1" becomes "private-tenant.acme.orders.1"), authorized at /{tenant}/broadcasting/auth only. Subscribe in the frontend to the name given by Tenant::channel(\'orders.1\'), with the authorization endpoint of the tenant.';
+        $this->notes[] = 'Events broadcast in a tenant now go to the channels of that tenant ("private-orders.1" becomes "'.TenantBroadcaster::channelOf('acme', 'private-orders.1').'"), authorized at /{tenant}/broadcasting/auth only. Clients other than the pages of the app (mobile apps, other services) subscribe to the name given by Tenant::channel(\'orders.1\'), with the authorization endpoint of the tenant.';
+    }
+
+    /**
+     * Echo subscribes to the names of the app without tenants. On tenant
+     * pages, a script of the package gives them the tenant on the socket of
+     * a Pusher or Reverb connection; otherwise private channels are refused
+     * and public ones receive nothing, silently.
+     */
+    protected function checkEcho(): void
+    {
+        if (! config('easy-multitenancy.broadcasting.tenant_channels', true) || ($packages = $this->echoPackages()) === []) {
+            return;
+        }
+
+        $connection = config('broadcasting.connections.'.config('broadcasting.default'));
+        $renamed = config('easy-multitenancy.broadcasting.echo_script', true)
+            && is_array($connection)
+            && in_array($connection['driver'] ?? null, ['pusher', 'reverb'], true)
+            && is_string($connection['key'] ?? null) && $connection['key'] !== '';
+
+        if ($renamed) {
+            $this->notes[] = 'Echo keeps the channel names of the app on tenant pages ('.implode(', ', $packages).' in package.json): a script the package adds to them gives the tenant to the channels of the '.$connection['driver'].' connection and sends their authorizations to /{tenant}/broadcasting/auth. With a Content-Security-Policy the script needs Vite::useCspNonce(). Echo given another authEndpoint or authorizer, central channels listened to from tenant pages and Pusher\'s fallback transports (sockjs, xhr) need the names of Tenant::channel().';
+
+            return;
+        }
+
+        if ($this->frontendNamesTenantChannels()) {
+            $this->notes[] = 'Echo is used ('.implode(', ', $packages).' in package.json) and the frontend names the channels of the tenant itself: check that every channel it listens to in a tenant has the tenant, as Tenant::channel() gives it, and that it is authorized at /{tenant}/broadcasting/auth.';
+
+            return;
+        }
+
+        $this->findings['Echo listens to channels without the tenant'][] =
+            implode(', ', $packages).' in package.json: in a tenant, events go to the channels of the tenant ("orders.1" is "'.TenantBroadcaster::channelOf('acme', 'orders.1').'" in acme). Echo\'s private and presence channels are refused (403) and its public channels receive nothing, without errors. Broadcast with a Pusher or Reverb connection (the package then renames the channels of Echo on tenant pages), or listen to the name given by Tenant::channel(\'orders.1\') with authEndpoint /{tenant}/broadcasting/auth.';
+    }
+
+    /**
+     * @return array<int, string> the Echo and Pusher packages the frontend requires
+     */
+    protected function echoPackages(): array
+    {
+        $manifest = json_decode((string) @file_get_contents(base_path('package.json')), true);
+
+        if (! is_array($manifest)) {
+            return [];
+        }
+
+        $required = array_keys([...(array) ($manifest['dependencies'] ?? []), ...(array) ($manifest['devDependencies'] ?? [])]);
+
+        return array_values(array_intersect(['@laravel/echo-react', '@laravel/echo-vue', 'laravel-echo', 'pusher-js'], $required));
+    }
+
+    /**
+     * Whether the frontend reads the tenant of the page, or gets channel
+     * names from Tenant::channel().
+     */
+    protected function frontendNamesTenantChannels(): bool
+    {
+        foreach ([resource_path('js'), resource_path('views')] as $folder) {
+            if (! is_dir($folder)) {
+                continue;
+            }
+
+            foreach (File::allFiles($folder) as $file) {
+                $content = $file->getContents();
+
+                if (str_contains($content, 'Tenant::channel(') || str_contains($content, WayfinderIntegration::META)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
