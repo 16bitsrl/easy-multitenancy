@@ -216,6 +216,9 @@
 
         <form method="POST" action="{{ url('/') }}">
             @csrf
+            @if(! empty($to))
+                <input type="hidden" name="to" value="{{ $to }}">
+            @endif
             <div class="field">
                 <input type="text" id="tenant" name="tenant" placeholder="{{ __('easy-multitenancy::central-home.placeholder') }}" required
                        value="{{ $prefill ?? '' }}"

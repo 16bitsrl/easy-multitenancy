@@ -17,10 +17,12 @@ class CentralHomeController
 {
     public function show(Request $request): View
     {
+        $to = $this->destination($request->query('to'));
+
         $recentTenants = collect(Tenant::getRecentTenants())
             ->map(fn ($timestamp, $name) => [
                 'name' => $name,
-                'url' => url('/'.$name),
+                'url' => url('/'.$name.$to),
                 'when' => Carbon::createFromTimestamp($timestamp)->diffForHumans(['locale' => app()->getLocale()]),
             ])
             ->values()
@@ -31,18 +33,40 @@ class CentralHomeController
             'recentTenants' => $recentTenants,
             'error' => session('error'),
             'prefill' => old('tenant'),
+            'to' => $to,
         ]);
     }
 
     public function submit(Request $request): RedirectResponse
     {
         $candidate = strtolower(trim((string) $request->input('tenant')));
+        $to = $this->destination($request->input('to'));
 
         if ($candidate !== '' && Tenant::isValid($candidate) && Tenant::exists($candidate)) {
-            return redirect('/'.$candidate);
+            return redirect('/'.$candidate.$to);
         }
 
-        return redirect('/')->withInput()->with('error', __('easy-multitenancy::central-home.not_found'));
+        return redirect('/'.($to !== '' ? '?'.http_build_query(['to' => $to]) : ''))
+            ->withInput()
+            ->with('error', __('easy-multitenancy::central-home.not_found'));
+    }
+
+    /**
+     * The page to continue to inside the chosen tenant, when a link to a
+     * tenant page was generated outside any tenant: a path of this site
+     * ("/dashboard"), never another site. Empty for the tenant root.
+     */
+    protected function destination(mixed $to): string
+    {
+        if (! is_string($to)
+            || ! str_starts_with($to, '/')
+            || str_starts_with($to, '//')
+            || str_contains($to, '\\')
+            || preg_match('/[\x00-\x1F\x7F]/', $to)) {
+            return '';
+        }
+
+        return $to === '/' ? '' : $to;
     }
 
     /**

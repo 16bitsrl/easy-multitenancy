@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy;
 
+use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Illuminate\Routing\RouteCollectionInterface;
 use Illuminate\Routing\UrlGenerator;
@@ -16,6 +17,12 @@ class TenantUrlGenerator extends UrlGenerator
      * @var array<int, string>|null
      */
     protected ?array $centralPathPatterns = null;
+
+    /**
+     * Stands in for the tenant while building the path of a tenant page
+     * linked from outside tenants.
+     */
+    protected const PICKER_PLACEHOLDER = 'tenant-placeholder';
 
     public function to($path, $extra = [], $secure = null)
     {
@@ -68,6 +75,19 @@ class TenantUrlGenerator extends UrlGenerator
         // passed explicitly (e.g. Livewire calling toRoute() directly).
         if ($tenant && $routeIsTenantScoped && ! $excluded && ! isset($parameters[$parameter])) {
             $parameters = array_merge([$parameter => $tenant], $parameters);
+        }
+
+        // Outside tenants a tenant page cannot be linked directly (a central
+        // page such as a welcome page or a well-known URL linking "login"):
+        // link the tenant picker, which continues to the page once a tenant
+        // is chosen. Signed URLs still need the tenant: their signature
+        // covers the final URL.
+        if (! $tenant && $routeIsTenantScoped && ! $excluded
+            && ! isset($parameters[$parameter]) && ! isset($parameters['signature'])
+            && ($picker = $this->routes->getByAction(CentralHomeController::class.'@show'))) {
+            $path = parent::toRoute($route, array_merge([$parameter => self::PICKER_PLACEHOLDER], $parameters), false);
+
+            return parent::toRoute($picker, ['to' => substr($path, strlen('/'.self::PICKER_PLACEHOLDER)) ?: '/'], $absolute);
         }
 
         $url = parent::toRoute($route, $parameters, $absolute);

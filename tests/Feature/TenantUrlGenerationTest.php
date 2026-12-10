@@ -1,7 +1,6 @@
 <?php
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
-use Illuminate\Routing\Exceptions\UrlGenerationException;
 
 beforeEach(function () {
     $this->createTenant('acme');
@@ -24,7 +23,7 @@ it('does not carry the tenant url default over to later requests', function () {
     $this->get('/acme/dashboard')->assertOk();
 
     expect(Tenant::current())->toBeNull();
-    expect(fn () => route('dashboard'))->toThrow(UrlGenerationException::class);
+    expect(route('dashboard', [], false))->toBe('/?to=%2Fdashboard');
 });
 
 it('clears the tenant url default on octane request boundaries', function () {
@@ -33,7 +32,7 @@ it('clears the tenant url default on octane request boundaries', function () {
 
     $this->app['events']->dispatch('Laravel\Octane\Events\RequestReceived');
 
-    expect(fn () => route('dashboard'))->toThrow(UrlGenerationException::class);
+    expect(route('dashboard', [], false))->toBe('/?to=%2Fdashboard');
 });
 
 it('keeps tenant-prefixed group routes working once routes are cached', function () {

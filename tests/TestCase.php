@@ -88,6 +88,8 @@ class TestCase extends Orchestra
 
                 return 'logged out';
             });
+            // Well-known URLs only make sense at the root of the site.
+            $router->get('.well-known/passkey-endpoints', fn () => ['enroll' => route('dashboard')]);
             $router->get('whoami', fn () => 'user:'.(Auth::user()->name ?? 'guest'));
 
             $router->get('posts/{post}', fn (string $post) => 'post:'.$post);
