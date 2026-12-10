@@ -16,7 +16,8 @@ use ReflectionNamedType;
 /**
  * Lists what an application has to change when upgrading to v1. It only
  * reads: nothing is modified. Exits with a failure code while anything is
- * left to fix, so it can run in CI.
+ * left to fix, so it can run in CI. Behaviour changes that need no fix, only
+ * a check, are listed as notes and do not fail it.
  */
 class UpgradeCheckCommand extends Command
 {
@@ -28,6 +29,9 @@ class UpgradeCheckCommand extends Command
     /** @var array<string, array<int, string>> */
     protected array $findings = [];
 
+    /** @var array<int, string> */
+    protected array $notes = [];
+
     public function handle(): int
     {
         $this->checkRouteActions();
@@ -36,6 +40,17 @@ class UpgradeCheckCommand extends Command
         $this->checkStorageLocation();
         $this->checkPublishedViews();
         $this->checkCentralAppRoot();
+        $this->checkTenantAppRoot();
+
+        if ($this->notes !== []) {
+            $this->components->warn('Behaviour changes to check (nothing to fix)');
+
+            foreach ($this->notes as $note) {
+                $this->line('  • '.$note);
+            }
+
+            $this->newLine();
+        }
 
         if ($this->findings === []) {
             $this->components->info('Nothing to upgrade: this application is ready for easy-multitenancy v1.');
@@ -171,7 +186,8 @@ class UpgradeCheckCommand extends Command
 
     /**
      * Views published before v1 have fixed (Italian) texts instead of the
-     * translations the package views use now.
+     * translations the package views use now. A tenant picker published
+     * before v1.2 drops the page it was asked to continue to ("to").
      */
     protected function checkPublishedViews(): void
     {
@@ -187,14 +203,22 @@ class UpgradeCheckCommand extends Command
             foreach (File::allFiles($folder) as $file) {
                 $original = $package.'/'.$file->getRelativePathname();
 
-                if (! is_file($original)
-                    || ! str_contains((string) file_get_contents($original), 'easy-multitenancy::')
-                    || str_contains($file->getContents(), 'easy-multitenancy::')) {
+                if (! is_file($original)) {
                     continue;
                 }
 
-                $this->findings['Published views to update'][] =
-                    "{$this->relativePath($file->getPathname())} has fixed texts: compare it with {$this->relativePath($original)}, or delete it to use the default view, which follows the app language.";
+                $source = (string) file_get_contents($original);
+                $published = $file->getContents();
+
+                if (str_contains($source, 'easy-multitenancy::') && ! str_contains($published, 'easy-multitenancy::')) {
+                    $this->findings['Published views to update'][] =
+                        "{$this->relativePath($file->getPathname())} has fixed texts: compare it with {$this->relativePath($original)}, or delete it to use the default view, which follows the app language.";
+                }
+
+                if (str_contains($source, 'name="to"') && ! str_contains($published, 'name="to"')) {
+                    $this->findings['Published views to update'][] =
+                        "{$this->relativePath($file->getPathname())} has no \"to\" field: links to tenant pages made outside tenants land on the tenant root instead of the page. Add the field from {$this->relativePath($original)}, or delete the view to use the default one.";
+                }
             }
         }
     }
@@ -219,6 +243,25 @@ class UpgradeCheckCommand extends Command
 
         $this->findings['Routes kept central by the previous default config'][] =
             "routes.excluded_routes keeps the route \"home\" (/{$uri}) central: remove \"home\" from config/easy-multitenancy.php so it becomes each tenant's page (\"/\" then shows the tenant picker), or register it with Tenant::centralRoutes() if it must stay central and links only to central routes.";
+    }
+
+    /**
+     * Until v1.2 the default config kept the route named "home" central. With
+     * the config not published, it now becomes each tenant's page and "/"
+     * shows the tenant picker, with nothing to fix: worth a check.
+     */
+    protected function checkTenantAppRoot(): void
+    {
+        $route = app('router')->getRoutes()->getByName('home');
+        $placeholder = '{'.config('easy-multitenancy.routes.parameter', 'tenant').'}';
+
+        if ($route === null
+            || file_exists(config_path('easy-multitenancy.php'))
+            || ($route->uri() !== $placeholder && ! str_starts_with($route->uri(), $placeholder.'/'))) {
+            return;
+        }
+
+        $this->notes[] = "The route \"home\" is now the page of each tenant at /{$route->uri()}, and \"/\" shows the tenant picker: until v1.2 it stayed central. If it must stay central, register it with Tenant::centralRoutes() (it must then link only to central routes).";
     }
 
     /**

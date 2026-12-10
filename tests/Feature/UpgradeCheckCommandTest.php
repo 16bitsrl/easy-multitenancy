@@ -81,11 +81,48 @@ it('accepts published views that use the translations', function () {
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
     $published = $this->tenantPath.'/views/vendor/easy-multitenancy';
     mkdir($published, 0755, true);
-    file_put_contents($published.'/central-home.blade.php', "<h1>{{ __('easy-multitenancy::central-home.recent') }}</h1>");
+    file_put_contents($published.'/central-home.blade.php', "<h1>{{ __('easy-multitenancy::central-home.recent') }}</h1>\n<input type=\"hidden\" name=\"to\" value=\"{{ \$to }}\">");
     View::prependNamespace('easy-multitenancy', $published);
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
         ->expectsOutputToContain('Nothing to upgrade')
+        ->assertExitCode(0);
+});
+
+it('flags a published tenant picker that cannot continue to the requested page', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    $published = $this->tenantPath.'/views/vendor/easy-multitenancy';
+    mkdir($published, 0755, true);
+    file_put_contents($published.'/central-home.blade.php', "<h1>{{ __('easy-multitenancy::central-home.recent') }}</h1>");
+    View::prependNamespace('easy-multitenancy', $published);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('central-home.blade.php has no "to" field')
+        ->assertExitCode(1);
+});
+
+it('notes that the app root became the root page of each tenant when the config is not published', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    app('router')->get('{tenant}', fn () => 'welcome')->name('home');
+    app('router')->getRoutes()->refreshNameLookups();
+    $this->app->useConfigPath($this->tenantPath.'/config');
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('The route "home" is now the page of each tenant at /{tenant}')
+        ->expectsOutputToContain('Nothing to upgrade')
+        ->assertExitCode(0);
+});
+
+it('does not note the app root when the config is published', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    app('router')->get('{tenant}', fn () => 'welcome')->name('home');
+    app('router')->getRoutes()->refreshNameLookups();
+    mkdir($this->tenantPath.'/config', 0755, true);
+    touch($this->tenantPath.'/config/easy-multitenancy.php');
+    $this->app->useConfigPath($this->tenantPath.'/config');
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->doesntExpectOutputToContain('The route "home"')
         ->assertExitCode(0);
 });
 
