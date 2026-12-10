@@ -121,6 +121,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->prioritizeTenantMiddleware();
 
+        $this->registerLivewirePersistentMiddleware();
+
         $this->tenantRoutesDeferred = $this->runningTestsWithoutTenants();
 
         $this->rewriteRoutes();
@@ -194,6 +196,22 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                 [StartSession::class, AuthenticatesRequests::class, Authenticate::class],
                 IdentifyTenant::class,
             );
+        });
+    }
+
+    /**
+     * Livewire replays the middleware marked as persistent on the route of a
+     * page during its update requests (SubstituteBindings binds the route
+     * parameters to the properties of the component): the tenant middleware
+     * runs first there too, so the tenant parameter is gone, as in the page
+     * request, and the page must belong to the tenant of the update request.
+     */
+    protected function registerLivewirePersistentMiddleware(): void
+    {
+        $this->app->booted(function () {
+            if ($this->app->bound('Livewire\LivewireManager')) {
+                $this->app->make('Livewire\LivewireManager')->addPersistentMiddleware([IdentifyTenant::class]);
+            }
         });
     }
 

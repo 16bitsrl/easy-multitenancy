@@ -34,6 +34,17 @@ class IdentifyTenant
             return $next($request);
         }
 
+        // Run again inside a request of a tenant: Livewire replays the
+        // persistent middleware of a page in its update request. Only drop the
+        // parameter; a page of another tenant is not served here.
+        if (($current = Tenant::current()) !== null) {
+            abort_unless($current === $tenant, 404);
+
+            $route->forgetParameter($segment);
+
+            return $next($request);
+        }
+
         $identified = false;
 
         // Read before identifying: once a tenant is active it shows up as a default too.
