@@ -148,6 +148,7 @@ it('notes in tenant:upgrade-check where the scheduled tasks run', function () {
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
         ->expectsOutputToContain('Scheduled tasks now run in every tenant')
         ->expectsOutputToContain('reports:send')
+        ->doesntExpectOutputToContain('2>&1')
         ->doesntExpectOutputToContain('queue:prune-failed')
         ->doesntExpectOutputToContain('cleanup')
         ->assertExitCode(0);

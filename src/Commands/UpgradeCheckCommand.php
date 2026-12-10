@@ -362,7 +362,7 @@ class UpgradeCheckCommand extends Command
 
         foreach (app(Schedule::class)->events() as $event) {
             if ($placement->runsInEveryTenant($event)) {
-                $summary = (string) $event->getSummaryForDisplay();
+                $summary = (string) ($event->description ?? $event->command ?? $event->getSummaryForDisplay());
                 $tasks[] = str_starts_with($summary, $prefix) ? substr($summary, strlen($prefix)) : $summary;
             }
         }
