@@ -6,8 +6,10 @@ use Bit16\EasyMultitenancy\Tests\Fixtures\RecordOptedOutJob;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
 use Illuminate\Console\Application;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\WithConsoleEvents;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Support\ProcessUtils;
 
 /*
@@ -195,6 +197,17 @@ it('runs a scheduled artisan command in a process for every tenant', function ()
     $log = $this->tenantPath.'/schedule.log';
     // The command runs in a process of its own, which finds the tenants of
     // this test through the environment.
+    // The process boots the skeleton of Testbench, which finds the classes
+    // and the package through its own vendor folder: a link to the
+    // package's one, which the testbench command removes once done (absent
+    // on a fresh install, as in CI). With the link in place, package:discover
+    // keeps it and lists the package for the skeleton.
+    if (! is_file(base_path('vendor/autoload.php'))) {
+        $root = dirname(__DIR__, 2);
+        (new Filesystem())->link($root.DIRECTORY_SEPARATOR.'vendor', base_path('vendor'));
+        Process::path($root)->run([PHP_BINARY, 'vendor/bin/testbench', 'package:discover'])->throw();
+    }
+
     putenv('TENANT_DB_PATH='.$this->tenantPath);
     $_SERVER['TENANT_DB_PATH'] = $this->tenantPath;
 
