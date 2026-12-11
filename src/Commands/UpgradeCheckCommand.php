@@ -21,10 +21,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Illuminate\View\FileViewFinder;
+use Composer\Autoload\ClassLoader;
+use ReflectionClass;
 use ReflectionFunction;
 use ReflectionFunctionAbstract;
 use ReflectionMethod;
 use ReflectionNamedType;
+use Symfony\Component\Process\Process;
+use Throwable;
 
 /**
  * Lists what an application has to change when upgrading from 0.x or 1.x to
@@ -229,7 +233,7 @@ class UpgradeCheckCommand extends Command
                 }
 
                 $this->checkPathComparisons($relative, $content);
-                $this->readCode($relative, $content);
+                $this->readCode($relative, $content, $file->getPathname());
             }
         }
 
@@ -249,7 +253,7 @@ class UpgradeCheckCommand extends Command
      * to fix, and uses to note (once(), the paths left out of the CSRF check,
      * the route of Cashier's webhook, a Content Security Policy).
      */
-    protected function readCode(string $relative, string $content): void
+    protected function readCode(string $relative, string $content, string $path): void
     {
         $line = fn (int $offset) => $relative.':'.(substr_count($content, "\n", 0, $offset) + 1);
 
@@ -278,72 +282,69 @@ class UpgradeCheckCommand extends Command
             $this->findings[$this->t('sections.code')][] = $line($call[0][1]).' '.$this->t('code.begin_job');
         }
 
+        $refused = false;
+
         foreach (self::CHANGED_METHODS as $class => $methods) {
             if (! preg_match('/\bextends\s+\\\\?(?:[\w\\\\]+\\\\)?'.$class.'\b/', $content)) {
                 continue;
             }
 
             foreach ($methods as $method => $signature) {
-                if (preg_match('/function\s+'.$method.'\s*(\((?:[^()]|(?1))*\))(\s*:\s*[^{;]+)?/', $content, $definition, PREG_OFFSET_CAPTURE)
-                    && ($signature === null || ! $this->overridesWith($definition[1][0].($definition[2][0] ?? ''), $signature))) {
-                    $this->findings[$this->t('sections.code')][] = $line($definition[0][1]).' '.($signature === null
-                        ? $this->t('code.overrides_removed', ['method' => $class.'::'.$method])
-                        : $this->t('code.overrides', ['method' => $class.'::'.$method, 'signature' => $signature]));
+                if (! preg_match('/function\s+'.$method.'\s*\(/', $content, $definition, PREG_OFFSET_CAPTURE)) {
+                    continue;
                 }
+
+                $where = $line($definition[0][1]);
+
+                if ($signature !== null) {
+                    // PHP itself tells whether the override is compatible.
+                    $refused = $refused === false ? $this->refusedByPhp($path) : $refused;
+                    $named = fn (string $name) => $refused !== null && str_contains($refused['error'], '::'.$name.'(');
+
+                    // Taken, or refused for another method: checked once that one is fixed.
+                    if ($refused === null || (! $named($method) && array_filter(array_keys($methods), $named) !== [])) {
+                        continue;
+                    }
+
+                    $where = $named($method) ? $relative.':'.$refused['line'] : $where;
+                }
+
+                $this->findings[$this->t('sections.code')][] = $where.' '.($signature === null
+                    ? $this->t('code.overrides_removed', ['method' => $class.'::'.$method])
+                    : $this->t('code.overrides', ['method' => $class.'::'.$method, 'signature' => $signature]));
             }
         }
     }
 
     /**
-     * Whether a method declared with these parameters and return type
-     * overrides the one of the package with its 2.0 signature: the same
-     * parameters (by type, whatever their names), the optional ones still
-     * optional, more parameters only optional, a return type among the
-     * package's.
-     */
-    protected function overridesWith(string $declaration, string $signature): bool
-    {
-        [$parameters, $return] = $this->signatureParts($declaration);
-        [$expected, $expectedReturn] = $this->signatureParts(substr($signature, (int) strpos($signature, '(')));
-
-        foreach ($parameters as $index => [$type, $optional]) {
-            [$expectedType, $expectedOptional] = $expected[$index] ?? [null, true];
-
-            if (($expectedType !== null && $type !== $expectedType && ! in_array($type, ['', 'mixed'], true)) || ($expectedOptional && ! $optional)) {
-                return false;
-            }
-        }
-
-        return count($parameters) >= count($expected) && $return !== [] && array_diff($return, $expectedReturn) === [];
-    }
-
-    /**
-     * The parameters of a declaration ("(string $url, bool $absolute = false):
-     * string"), as their type and whether they are optional, and the types of
-     * its return type.
+     * What PHP says declaring the classes of a file of the app, in a process
+     * of its own: an override incompatible with the method of the package is
+     * a fatal error. Null when PHP takes them; when PHP cannot declare them
+     * for another reason, an error naming no method.
      *
-     * @return array{0: array<int, array{0: string, 1: bool}>, 1: array<int, string>}
+     * @return array{error: string, line: int}|null
      */
-    protected function signatureParts(string $declaration): array
+    protected function refusedByPhp(string $path): ?array
     {
-        $types = function (string $type): array {
-            $type = strtolower(str_replace([' ', '\\'], '', $type));
-            $types = explode('|', str_starts_with($type, '?') ? substr($type, 1).'|null' : $type);
-            sort($types);
+        $autoload = dirname((string) (new ReflectionClass(ClassLoader::class))->getFileName(), 2).'/autoload.php';
 
-            return array_values(array_filter($types, fn (string $type) => $type !== ''));
-        };
-
-        $close = (int) strrpos($declaration, ')');
-        $parameters = [];
-
-        foreach (preg_split('/,(?![^\[(]*[\])])/', trim(substr($declaration, 1, $close - 1))) ?: [] as $parameter) {
-            if (preg_match('/^\s*(?:(?:public|protected|private|readonly)\s+)*([^$&.]*?)\s*&?\s*(\.\.\.)?\s*\$\w+\s*(=)?/', $parameter, $parts)) {
-                $parameters[] = [implode('|', $types($parts[1])), ($parts[2] ?? '') !== '' || ($parts[3] ?? '') !== ''];
-            }
+        try {
+            $process = new Process([
+                PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'log_errors=0', '-d', 'html_errors=0',
+                '-r', 'require $argv[1]; require $argv[2]; echo "declared";', '--', $autoload, $path,
+            ]);
+            $process->run();
+        } catch (Throwable) {
+            return ['error' => '', 'line' => 0];
         }
 
-        return [$parameters, $types(ltrim(trim(substr($declaration, $close + 1)), ':'))];
+        if ($process->isSuccessful() && str_ends_with($process->getOutput(), 'declared')) {
+            return null;
+        }
+
+        preg_match('/Fatal error: (.*) in .* on line (\d+)/', $process->getErrorOutput().$process->getOutput(), $error);
+
+        return ['error' => $error[1] ?? '', 'line' => (int) ($error[2] ?? 0)];
     }
 
     /**

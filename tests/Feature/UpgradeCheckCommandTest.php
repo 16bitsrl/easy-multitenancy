@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\View;
 
 /*
@@ -570,19 +571,110 @@ it('passes app classes overriding the methods that changed once their signatures
 });
 
 it('flags the overrides still written for 1.x', function (string $class, string $method, string $declaration) {
-    file_put_contents($this->scanPath.'/Override.php', "<?php\nclass Override extends {$class}\n{\n    {$declaration} {}\n}\n");
+    file_put_contents($this->scanPath.'/Overriding.php', "<?php\nclass Overriding extends {$class}\n{\n    {$declaration} {}\n}\n");
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
-        ->expectsOutputToContain("Override.php:4 overrides {$method}(), whose signature changed in 2.0")
+        ->expectsOutputToContain("Overriding.php:4 overrides {$method}(), whose signature changed in 2.0")
         ->assertExitCode(1);
 })->with([
-    'leaveTenant()' => ['QueueTenantInjector', 'QueueTenantInjector::leaveTenant', 'protected function leaveTenant(): void'],
-    'resolveTenant($parameter)' => ['TenantUrlGenerator', 'TenantUrlGenerator::resolveTenant', 'protected function resolveTenant(string $parameter): ?string'],
-    'prefixGeneratedUrl() without $absolute' => ['TenantUrlGenerator', 'TenantUrlGenerator::prefixGeneratedUrl', 'protected function prefixGeneratedUrl(string $url, string $tenant): string'],
-    'createDefaultUser(): ?array' => ['CreateTenantCommand', 'CreateTenantCommand::createDefaultUser', 'protected function createDefaultUser(string $tenant, string $email, ?string $password = null): ?array'],
-    'forget(string)' => ['TenantManager', 'TenantManager::forget', 'public function forget(string $keep = \'\'): void'],
+    'leaveTenant()' => ['\\Bit16\\EasyMultitenancy\\Queue\\QueueTenantInjector', 'QueueTenantInjector::leaveTenant', 'protected function leaveTenant(): void'],
+    'resolveTenant($parameter)' => ['\\Bit16\\EasyMultitenancy\\TenantUrlGenerator', 'TenantUrlGenerator::resolveTenant', 'protected function resolveTenant(string $parameter): ?string'],
+    'prefixGeneratedUrl() without $absolute' => ['\\Bit16\\EasyMultitenancy\\TenantUrlGenerator', 'TenantUrlGenerator::prefixGeneratedUrl', 'protected function prefixGeneratedUrl(string $url, string $tenant): string'],
+    'createDefaultUser(): ?array' => ['\\Bit16\\EasyMultitenancy\\Commands\\CreateTenantCommand', 'CreateTenantCommand::createDefaultUser', 'protected function createDefaultUser(string $tenant, string $email, ?string $password = null): ?array'],
+    'forget(string)' => ['\\Bit16\\EasyMultitenancy\\Managers\\TenantManager', 'TenantManager::forget', 'public function forget(string $keep = \'\'): void'],
 ]);
+
+// Round 11: PHP itself says whether an override is compatible with the
+// method of 2.0 (the class is declared in a process of its own). The check
+// flags what PHP refuses, and only that: a wider parameter type, an
+// attribute, a comment in the signature are taken.
+it('flags the overrides PHP refuses, and only those', function (string $class, string $declaration, bool $taken) {
+    $method = (string) preg_replace('/^.*function (\w+)\(.*$/', '$1', $declaration);
+    file_put_contents($this->scanPath.'/Overriding.php', "<?php\nclass Overriding extends \\Bit16\\EasyMultitenancy\\".match ($class) {
+        'TenantManager' => 'Managers\\',
+        'QueueTenantInjector' => 'Queue\\',
+        'CreateTenantCommand' => 'Commands\\',
+        default => '',
+    }."{$class}\n{\n    const KEEP = false;\n\n    {$declaration} {}\n}\n");
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $exitCode = Artisan::call('tenant:upgrade-check', ['--path' => [$this->scanPath]]);
+    $output = Artisan::output();
+
+    expect([str_contains($output, "Overriding.php:6 overrides {$class}::{$method}(), whose signature changed in 2.0"), $exitCode])
+        ->toBe([! $taken, $taken ? 0 : 1]);
+})->with([
+    'forget: 2.0' => ['TenantManager', 'public function forget(bool $keepOpenTransaction = false): void', true],
+    'forget: 1.x' => ['TenantManager', 'public function forget(): void', false],
+    'forget: required' => ['TenantManager', 'public function forget(bool $keep): void', false],
+    'forget: no return type' => ['TenantManager', 'public function forget(bool $keep = false)', false],
+    'forget: untyped' => ['TenantManager', 'public function forget($keep = false): void', true],
+    'forget: mixed' => ['TenantManager', 'public function forget(mixed $keep = false): void', true],
+    'forget: nullable (wider)' => ['TenantManager', 'public function forget(?bool $keep = false): void', true],
+    'forget: union (wider)' => ['TenantManager', 'public function forget(bool|int $keep = false): void', true],
+    'forget: narrower (true)' => ['TenantManager', 'public function forget(true $keep = true): void', false],
+    'forget: variadic more' => ['TenantManager', 'public function forget(bool $keep = false, string ...$more): void', true],
+    'forget: constant default' => ['TenantManager', 'public function forget(bool $keep = self::KEEP): void', true],
+    'forget: attribute' => ['TenantManager', 'public function forget(#[\\SensitiveParameter] bool $keep = false): void', true],
+    'forget: comment with a comma' => ['TenantManager', 'public function forget(bool $keep = false /* kept, or not */): void', true],
+    'forget: protected' => ['TenantManager', 'protected function forget(bool $keep = false): void', false],
+    'forget: static' => ['TenantManager', 'public static function forget(bool $keep = false): void', false],
+    'forget: by reference' => ['TenantManager', 'public function forget(bool &$keep = false): void', false],
+    'leaveTenant: public' => ['QueueTenantInjector', 'public function leaveTenant(bool $keepOpenTransaction = false): void', true],
+    'leaveTenant: 1.x' => ['QueueTenantInjector', 'protected function leaveTenant(): void', false],
+    'resolveTenant: 1.x' => ['TenantUrlGenerator', 'protected function resolveTenant(string $parameter): ?string', false],
+    'resolveTenant: 1.x made optional' => ['TenantUrlGenerator', 'protected function resolveTenant(string $parameter = \'tenant\'): ?string', true],
+    'resolveTenant: string' => ['TenantUrlGenerator', 'protected function resolveTenant(): string', true],
+    'resolveTenant: null|string' => ['TenantUrlGenerator', 'protected function resolveTenant(): null|string', true],
+    'resolveTenant: mixed' => ['TenantUrlGenerator', 'protected function resolveTenant(): mixed', false],
+    'prefixGeneratedUrl: 1.x' => ['TenantUrlGenerator', 'protected function prefixGeneratedUrl(string $url, string $tenant): string', false],
+    'prefixGeneratedUrl: optional' => ['TenantUrlGenerator', 'protected function prefixGeneratedUrl(string $url, string $tenant, bool $absolute = true): string', true],
+    'prefixGeneratedUrl: wider' => ['TenantUrlGenerator', 'protected function prefixGeneratedUrl(string|\\Stringable $url, string $tenant, bool $absolute): string', true],
+    'prefixGeneratedUrl: other order' => ['TenantUrlGenerator', 'protected function prefixGeneratedUrl(string $url, bool $absolute, string $tenant): string', false],
+    'prefixGeneratedUrl: ?string returned' => ['TenantUrlGenerator', 'protected function prefixGeneratedUrl(string $url, string $tenant, bool $absolute): ?string', false],
+    'createDefaultUser: 1.x' => ['CreateTenantCommand', 'protected function createDefaultUser(string $tenant, string $email, ?string $password = null): ?array', false],
+    'createDefaultUser: array' => ['CreateTenantCommand', 'protected function createDefaultUser(string $tenant, string $email, ?string $password = null): array', true],
+    'createDefaultUser: string|array' => ['CreateTenantCommand', 'protected function createDefaultUser(string $tenant, string $email, string|null $password = null): string|array', true],
+    'createDefaultUser: implicit nullable' => ['CreateTenantCommand', 'protected function createDefaultUser(string $tenant, string $email, string $password = null): array|string', true],
+    'createDefaultUser: not nullable' => ['CreateTenantCommand', 'protected function createDefaultUser(string $tenant, string $email, string $password = \'\'): array|string', false],
+    'createDefaultUser: default with a comma' => ['CreateTenantCommand', 'protected function createDefaultUser(string $tenant, string $email, ?string $password = null, string $roles = \'admin,editor\'): array|string', true],
+    'createDefaultUser: default array' => ['CreateTenantCommand', 'protected function createDefaultUser(string $tenant, string $email, ?string $password = null, array $roles = [\'admin\', \'editor\']): array|string', true],
+]);
+
+// The declaration PHP reads, not a comment quoting the signature of 2.0.
+it('reads the declaration of the method, not a comment quoting it', function () {
+    file_put_contents($this->scanPath.'/Manager.php', <<<'PHP'
+        <?php
+        class Manager extends \Bit16\EasyMultitenancy\Managers\TenantManager
+        {
+            // 2.0: public function forget(bool $keepOpenTransaction = false): void
+            public function forget(): void {}
+        }
+        PHP);
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Manager.php:5 overrides TenantManager::forget(), whose signature changed')
+        ->assertExitCode(1);
+});
+
+// A class PHP cannot declare alone (an interface missing) is not known to be
+// compatible: flagged, as without the check.
+it('flags the overrides of a class PHP cannot declare for another reason', function () {
+    file_put_contents($this->scanPath.'/Manager.php', <<<'PHP'
+        <?php
+        class Manager extends \Bit16\EasyMultitenancy\Managers\TenantManager implements \App\Missing\Contract
+        {
+            public function forget(bool $keep = false): void {}
+        }
+        PHP);
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Manager.php:4 overrides TenantManager::forget(), whose signature changed')
+        ->assertExitCode(1);
+});
 
 it('notes the uses of once(), of paths left out of the CSRF check, of the route of Cashier and of a Content Security Policy', function () {
     file_put_contents($this->scanPath.'/app.php', <<<'PHP'
