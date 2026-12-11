@@ -675,7 +675,8 @@ configuration is left as the app sets it; list other keys the app sets per tenan
 The package works with Filament panels, also with Filament's own tenancy (teams inside each tenant),
 and with `php artisan optimize`. Horizon, Telescope and Pulse stay central (their dashboards, and
 Pulse's entries on the central connection); `tenant:migrate` and `tenant:run migrate` leave out
-their migrations. Cashier's webhook is per tenant (`/acme/stripe/webhook`).
+their migrations. Cashier's webhook stays at `/stripe/webhook` and handles each event in the tenant of its Stripe customer
+(or of `metadata.tenant`); `/acme/stripe/webhook` serves apps with a Stripe account per tenant.
 
 ## Testing Your Application
 

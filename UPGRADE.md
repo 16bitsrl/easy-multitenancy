@@ -380,9 +380,12 @@ in each tenant: add the two patterns (`tenant:upgrade-check` flags it). `tenant:
 `tenant:run migrate` leave out the migrations of Pulse and Telescope, which name the central
 connection; run them with `php artisan migrate`.
 
-Horizon and Telescope stay central as before. Cashier's webhook is a tenant route
-(`/acme/stripe/webhook`), where the tenant's customers are: register one endpoint per tenant in
-Stripe. Nova was not tested: its frontend calls `/nova-api/...` from a fixed path, which misses the
+Horizon and Telescope stay central as before. Cashier's webhook stays at `/stripe/webhook` (nothing
+to change in Stripe): each event is handled in the tenant of its customer, found in the tenant
+databases, or in the tenant named by the object's metadata (`'tenant' => 'acme'`); the others outside
+tenants. Finding the tenant of a new customer opens the tenant databases in turn: with many tenants,
+put the tenant in the metadata of what the app creates in Stripe. With a Stripe account per tenant,
+register `/acme/stripe/webhook` (`route('cashier.webhook.tenant')`) for each. Nova was not tested: its frontend calls `/nova-api/...` from a fixed path, which misses the
 tenant. Keep it central (add `'nova*'` to `routes.excluded_patterns`).
 
 ## From 0.x to 1.0

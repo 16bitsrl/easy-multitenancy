@@ -22,7 +22,9 @@ compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
   exceptions (`validateCsrfTokens(except: ...)`) also hold right after the tenant segment.
 - Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`); Pulse writes on the central
   connection and `tenant:migrate` (and `tenant:run migrate`) skips migrations naming another connection than the tenant one.
-  Cashier's webhook is per tenant (`/{tenant}/stripe/webhook`).
+  Cashier's webhook stays at `/stripe/webhook` (what `cashier:webhook` registers): each event runs in
+  the tenant whose billable model has its customer, or in `metadata.tenant` of the Stripe object; set
+  that metadata on what the app creates in Stripe when there are many tenants.
   `/` serves the package's tenant picker unless the app declares a central `/`.
 - The `tenant` middleware runs before the session starts. It switches the default database connection to
   the tenant's SQLite file, scopes cache keys, the session, `XSRF-TOKEN` and remember-me cookies (tenant
