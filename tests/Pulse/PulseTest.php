@@ -143,3 +143,53 @@ it('leaves the central migrations of a --path out of tenant:run migrate', functi
     expect($tables)->toBeFalse()
         ->and(Schema::hasTable('pulse_entries'))->toBeFalse();
 });
+
+// Merge of round 8: on a presence channel of a tenant the member has the id
+// of its sign-in on the socket ("tenant@acme.1"), while Pulse keys the same
+// user "acme:1". The authorization of the channel is a request of the user:
+// Pulse records it under its own key, never under the id of the socket, and
+// the channel keeps the id of the socket.
+it('keys in Pulse the user authorizing a presence channel of a tenant, whose member has the id of the socket', function () {
+    createPulseTables();
+
+    foreach (['acme', 'globex'] as $tenant) {
+        $this->createTenant($tenant);
+        Tenant::identify($tenant);
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('email');
+            $table->string('password');
+            $table->rememberToken();
+            $table->timestamps();
+        });
+        User::forceCreate(['name' => "admin of {$tenant}", 'email' => "admin@{$tenant}.example", 'password' => 'x']);
+        Tenant::forget();
+    }
+
+    config()->set('broadcasting.default', 'pusher');
+    config()->set('broadcasting.connections.pusher', [
+        'driver' => 'pusher', 'key' => 'pusher-key', 'secret' => 'pusher-secret', 'app_id' => '1',
+        'options' => ['host' => 'pusher.test', 'port' => 443, 'scheme' => 'https'],
+    ]);
+    Illuminate\Support\Facades\Broadcast::channel('room.{room}', fn ($user, $room) => ['id' => $user->getKey(), 'name' => $user->name]);
+
+    app('router')->middleware(['web', 'tenant'])->post('{tenant}/room-auth', function (Illuminate\Http\Request $request) {
+        Auth::login(User::query()->firstOrFail());
+
+        return Illuminate\Support\Facades\Broadcast::auth($request);
+    });
+    app('router')->getRoutes()->refreshNameLookups();
+
+    foreach (['acme', 'globex'] as $tenant) {
+        $member = json_decode($this->post("/{$tenant}/room-auth", ['channel_name' => "presence-tenant@{$tenant}.room.1", 'socket_id' => '1234.5678'])
+            ->assertOk()->json('channel_data'), true);
+
+        expect($member)->toBe(['user_id' => "tenant@{$tenant}.1", 'user_info' => ['id' => 1, 'name' => "admin of {$tenant}"]]);
+    }
+
+    Pulse::ingest();
+
+    expect(DB::table('pulse_entries')->where('type', 'user_request')->pluck('key')->unique()->sort()->values()->all())->toBe(['acme:1', 'globex:1'])
+        ->and(Tenant::current())->toBeNull();
+});

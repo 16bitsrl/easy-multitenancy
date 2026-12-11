@@ -101,3 +101,47 @@ it('mentions cors in the note of tenant:upgrade-check on the api', function () {
 
     expect(Artisan::output())->toContain('cors.paths');
 });
+
+// Merge of round 8: the configuration the listeners of a tenant set is put
+// back when it is left, and the variants of the paths under the tenant are
+// computed for each request, never written in the configuration.
+it('leaves the whole configuration of the app as it was, with listeners setting cors and csrf per tenant', function () {
+    $this->createTenant('globex');
+    $this->app->detectEnvironment(fn () => 'production');
+    Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::except(['webhooks/*']);
+    app('router')->middleware(['web', 'tenant'])->post('{tenant}/webhooks/payments', fn () => 'received in '.Tenant::current());
+    app('router')->getRoutes()->refreshNameLookups();
+
+    Illuminate\Support\Facades\Event::listen(Bit16\EasyMultitenancy\Events\TenantIdentified::class, function ($event) {
+        config([
+            'cors.allowed_origins' => ["https://{$event->tenant}.example"],
+            'cors.paths' => [...config('cors.paths'), 'reports/*'],
+        ]);
+    });
+
+    $before = config()->all();
+    $neverVerify = (new ReflectionProperty(Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class, 'neverVerify'))->getValue();
+
+    try {
+        foreach (['acme', 'globex', 'acme'] as $tenant) {
+            $this->getJson("/{$tenant}/api/ping", ['Origin' => 'https://spa.example.com'])->assertOk()->assertHeader('Access-Control-Allow-Origin', '*');
+            $this->call('OPTIONS', "/{$tenant}/api/ping", server: [
+                'HTTP_ORIGIN' => 'https://spa.example.com',
+                'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+            ])->assertNoContent();
+            $this->post("/{$tenant}/webhooks/payments")->assertOk()->assertSee("received in {$tenant}");
+            expect(Tenant::current())->toBeNull();
+        }
+
+        // The tenant connection is left unset (null) once the tenant is left.
+        $after = config()->all();
+        expect(Illuminate\Support\Arr::pull($after, 'database.connections.tenant'))->toBeNull();
+        Illuminate\Support\Arr::forget($before, 'database.connections.tenant');
+
+        expect($after)->toBe($before)
+            ->and((new ReflectionProperty(Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class, 'neverVerify'))->getValue())->toBe($neverVerify);
+    } finally {
+        Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::flushState();
+        $this->app->detectEnvironment(fn () => 'testing');
+    }
+});
