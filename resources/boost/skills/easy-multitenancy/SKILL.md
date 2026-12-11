@@ -21,7 +21,7 @@ compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
   (`statefulApi()`) use the tenant's session at `/{tenant}/api/...`; `config/cors.php` paths also
   match under a tenant.
 - Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`); Pulse writes on the central
-  connection and `tenant:migrate` skips migrations naming another connection than the tenant one.
+  connection and `tenant:migrate` (and `tenant:run migrate`) skips migrations naming another connection than the tenant one.
   Cashier's webhook is per tenant (`/{tenant}/stripe/webhook`).
   `/` serves the package's tenant picker unless the app declares a central `/`.
 - The `tenant` middleware runs before the session starts. It switches the default database connection to

@@ -375,9 +375,9 @@ to change, but forms posted to a fixed path still need `url()` or `route()`.
 Pulse stays central: its dashboard is at `/pulse` (`pulse` and `pulse/*` are now in
 `routes.excluded_patterns`), and its entries go to the central connection when
 `pulse.storage.database.connection` is not set. A config published before 1.2 serves the dashboard
-in each tenant: add the two patterns (`tenant:upgrade-check` flags it). `tenant:migrate` leaves out
-the migrations of Pulse and Telescope, which name the central connection; run them with
-`php artisan migrate`.
+in each tenant: add the two patterns (`tenant:upgrade-check` flags it). `tenant:migrate` and
+`tenant:run migrate` leave out the migrations of Pulse and Telescope, which name the central
+connection; run them with `php artisan migrate`.
 
 Horizon and Telescope stay central as before. Cashier's webhook is a tenant route
 (`/acme/stripe/webhook`), where the tenant's customers are: register one endpoint per tenant in
