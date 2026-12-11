@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Commands;
 
+use Bit16\EasyMultitenancy\Commands\Concerns\SkipsMigrationsOfOtherDatabases;
 use Bit16\EasyMultitenancy\Console\CommandLine;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Console\Application;
@@ -14,6 +15,8 @@ use Illuminate\Support\Facades\Artisan;
  */
 class RunCommand extends Command
 {
+    use SkipsMigrationsOfOtherDatabases;
+
     protected $signature = 'tenant:run
         {artisan : The command to run, with its arguments, in quotes}
         {--tenant=* : Run only in these tenants (default: all)}';
@@ -50,6 +53,11 @@ class RunCommand extends Command
             // Artisan::call() reports it below.
         }
 
+        // The app's migrations run by hand in each tenant ("migrate",
+        // "migrate:fresh") leave out those of the central database, as
+        // tenant:migrate does.
+        $migrates = preg_match('/^migrate(:|$)/', (string) ($arguments[0] ?? '')) === 1;
+
         $failed = [];
 
         try {
@@ -65,7 +73,9 @@ class RunCommand extends Command
                 try {
                     Tenant::identify($tenant);
 
-                    $exitCode = Artisan::call($command, [], $this->output);
+                    $exitCode = $migrates
+                        ? $this->withoutMigrationsOfOtherDatabases(fn () => Artisan::call($command, [], $this->output))
+                        : Artisan::call($command, [], $this->output);
                 } catch (\Throwable $e) {
                     $this->error($e->getMessage());
                 } finally {

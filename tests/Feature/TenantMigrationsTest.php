@@ -88,6 +88,24 @@ it('leaves the migrations of the central database out of the tenants', function 
     expect((fn () => static::$withoutMigrations)->bindTo(null, Migrator::class)())->toBe([]);
 });
 
+// The migrations of the app, run by hand in every tenant.
+it('leaves the migrations of the central database out of migrate run by tenant:run', function () {
+    $this->artisan('tenant:run', ['artisan' => 'migrate --force'])->assertExitCode(0);
+
+    expect(Schema::connection('testing')->hasTable('monitor_entries'))->toBeFalse();
+
+    foreach (['acme', 'globex'] as $tenant) {
+        Tenant::identify($tenant);
+
+        expect(Schema::hasTable('notes'))->toBeTrue()
+            ->and(Schema::hasTable('monitor_entries'))->toBeFalse();
+
+        Tenant::forget();
+    }
+
+    expect((fn () => static::$withoutMigrations)->bindTo(null, Migrator::class)())->toBe([]);
+});
+
 it('runs the migrations without a connection of their own in the tenant', function () {
     config()->set('monitor.connection', null);
 
