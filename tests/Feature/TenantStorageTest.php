@@ -91,6 +91,12 @@ it('keeps the files of each tenant apart on disks wrapping a tenant disk, as sco
     Tenant::identify('contoso');
     expect(Storage::disk('exports')->exists('old/secret.txt'))->toBeFalse()
         ->and(Storage::disk('archive')->exists('secret.txt'))->toBeFalse();
+
+    // From one tenant straight to another, as a worker or tenant:run may.
+    Tenant::identify('acme');
+    expect(Storage::disk('archive')->exists('secret.txt'))->toBeTrue();
+    Tenant::identify('contoso');
+    expect(Storage::disk('archive')->exists('secret.txt'))->toBeFalse();
     Tenant::forget();
 
     expect(file_get_contents($this->tenantPath.'/storage/private/tenants/acme/exports/old/secret.txt'))->toBe('acme-confidential');
