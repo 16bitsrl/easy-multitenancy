@@ -160,6 +160,8 @@ return [
             'up',
             'horizon*',
             'telescope*',
+            'pulse',
+            'pulse/*',
             '_debugbar/*',
             '_boost/*',
             // Well-known URLs (RFC 8615) belong to the root of the site.
