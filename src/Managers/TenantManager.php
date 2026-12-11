@@ -19,6 +19,11 @@ use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\Filesystem as Files;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Mail\Mailer;
+use Illuminate\Mail\MailManager;
+use Illuminate\Mail\Markdown;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -48,16 +53,54 @@ class TenantManager
     protected array $snapshot = [];
 
     /**
-     * The whole configuration as it was before entering the tenant, put back
-     * when the tenant is left or another one is entered: what a tenant sets at
-     * runtime (a mail sender read from its settings, an API key) must not
-     * reach the next context of a process serving many (queue workers,
-     * Octane, tenant:run). Arrays are copied on write: keeping it costs
-     * nothing until the configuration changes.
+     * The configuration listed in context.restored_config (the mail
+     * configuration by default) as it was before entering the tenant, put back
+     * when the tenant is left or another one is entered: a sender or mail
+     * credentials a tenant reads from its settings must not reach the next
+     * context of a process serving many (queue workers, Octane, tenant:run).
+     * The rest of the configuration is left as the app set it.
      *
      * @var array<string, mixed>|null
      */
     protected ?array $configuration = null;
+
+    /**
+     * The disks as the app configured them, before the tenant folders.
+     *
+     * @var array<string, mixed>|null
+     */
+    protected ?array $configuredDisks = null;
+
+    /**
+     * That configuration as tenants left for a while had it, by tenant: put
+     * back when the work of the request or of the job comes back to the
+     * tenant (resume()). The most recent ones only.
+     *
+     * @var array<string, array<string, mixed>>
+     */
+    protected array $suspended = [];
+
+    /**
+     * The custom transports registered on the mail managers (Mail::extend()),
+     * given to the manager built again for each context.
+     *
+     * @var array<string, Closure>
+     */
+    protected array $mailTransports = [];
+
+    protected bool $extendsMailManager = false;
+
+    /**
+     * The users the guards had when a tenant was left, with that tenant.
+     *
+     * @var WeakMap<object, array{0: string, 1: mixed}>|null
+     */
+    protected ?WeakMap $usersOfTenants = null;
+
+    /**
+     * How many times a tenant was left (forgotten, or replaced by another).
+     */
+    protected int $departures = 0;
 
     /**
      * Disks replaced with Storage::fake(), by name: the folder of the fake, the
@@ -128,13 +171,20 @@ class TenantManager
             $this->currentDatabase = $database;
 
             if ($previous !== $tenant) {
-                $this->leaveContextState();
+                $this->leaveContextState(fromCentral: $previous === null);
 
                 // Entered from another tenant: start from the configuration
                 // from before it, as when entered from the central context.
                 if ($previous !== null) {
+                    $this->suspend($previous);
                     $this->restoreConfiguration();
+                    $this->rememberUsersOf($previous);
+                    $this->departures++;
                 }
+
+                // A user authenticated in another tenant (a job or a command
+                // acting as one) is not a user of this one.
+                $this->forgetUsersOfOtherTenants($tenant);
             }
 
             $this->switchDatabase($tenant, $database);
@@ -209,21 +259,83 @@ class TenantManager
     }
 
     /**
-     * Enter a tenant again, without dispatching its events: its listeners ran
-     * when it was identified, and what they set up is still there. Used for
-     * the work a request leaves for after its response.
+     * Enter a tenant left for a while again, with the configuration it had
+     * when it was left (what its listeners and the request set, which leaving
+     * put back). Without its events by default: its listeners ran when it was
+     * entered. Used for the work a request leaves for after its response, and
+     * when a job run synchronously comes back to the tenant of the request.
      *
      * @internal
      */
-    public function resume(string $tenant): void
+    public function resume(string $tenant, bool $announce = false): void
     {
-        $this->announce = false;
+        $configuration = $this->suspended[$tenant] ?? null;
+        unset($this->suspended[$tenant]);
+
+        $this->announce = $announce;
 
         try {
             $this->identify($tenant);
         } finally {
             $this->announce = true;
         }
+
+        foreach ($configuration ?? [] as $key => $value) {
+            Config::set($key, $value);
+        }
+    }
+
+    /**
+     * Keep the configuration a tenant being left has, for resume().
+     */
+    protected function suspend(string $tenant): void
+    {
+        if ($this->configuration === null) {
+            return;
+        }
+
+        unset($this->suspended[$tenant]);
+
+        $this->suspended[$tenant] = array_combine(
+            array_keys($this->configuration),
+            array_map(fn (string $key) => config($key), array_keys($this->configuration)),
+        );
+
+        // Work comes back to the tenants left last: keep a few.
+        if (count($this->suspended) > 8) {
+            array_shift($this->suspended);
+        }
+    }
+
+    /**
+     * How many times a tenant was left: forgotten (not for a while, as around
+     * a job run synchronously) or replaced by another tenant.
+     *
+     * @internal Used by the scheduler to find the tasks entering the tenants themselves.
+     */
+    public function departures(): int
+    {
+        return $this->departures;
+    }
+
+    /**
+     * End the work a process serving many tenants in turn (tenant:run,
+     * scheduled callbacks) did in one of them, as a queue worker ends a job:
+     * run what it deferred with defer(), then drop the scoped instances it
+     * resolved, which belong to that tenant.
+     *
+     * @internal
+     */
+    public function endScope(bool $successful = true): void
+    {
+        $app = app();
+
+        if ($this->resolvedInstance(DeferredCallbackCollection::class) instanceof DeferredCallbackCollection) {
+            $app->make(DeferredCallbackCollection::class)->invokeWhen(fn ($callback) => $successful || $callback->always);
+        }
+
+        $app->forgetScopedInstances();
+        Facade::clearResolvedInstances();
     }
 
     /**
@@ -231,28 +343,45 @@ class TenantManager
      * computed there would be served to the next tenant by a process serving
      * many (queue workers, Octane, tenant:run).
      */
-    protected function leaveContextState(): void
+    protected function leaveContextState(bool $fromCentral = false): void
     {
         Once::flush();
 
-        $this->forgetMailers();
+        $this->forgetMailers($fromCentral);
     }
 
     /**
      * Mailers are built from the configuration of the context that first used
      * them (sender, transport credentials), and kept: an app reading them from
-     * the settings of a tenant (Cachet sets them once the mail manager is
-     * resolved) would send the mail of the next tenants with them. Let the
-     * next context build its own. Fakes from tests are kept.
+     * the settings of a tenant would send the mail of the next tenants with
+     * them. Let the next context build its own, with a mail manager resolved
+     * again, as the app sets its mail up once the manager is resolved
+     * (Cachet). What the app registered on the manager is kept: its
+     * transports (Mail::extend()) and the addresses it set on the mailers
+     * outside tenants (Mail::alwaysTo()), which become the configuration of
+     * those mailers. Fakes from tests are kept.
      */
-    protected function forgetMailers(): void
+    protected function forgetMailers(bool $fromCentral): void
     {
         $app = app();
+        $manager = $this->resolvedInstance('mail.manager');
 
-        if ($app->resolved('mail.manager') && ! $app->make('mail.manager') instanceof Fake) {
+        if ($manager instanceof MailManager) {
+            if ($fromCentral) {
+                $this->keepGlobalAddresses($manager);
+            }
+
+            $this->mailTransports = array_merge($this->mailTransports, (fn () => $this->customCreators)->call($manager));
+            $this->extendMailManager();
+
+            // Code holding this manager builds its mailers again too.
+            $manager->forgetMailers();
             $app->forgetInstance('mail.manager');
             Facade::clearResolvedInstance('mail.manager');
         }
+
+        // Built with the theme and paths of the configuration (mail.markdown).
+        $app->forgetInstance(Markdown::class);
 
         // Notification channels hold the mail manager they were built with.
         if ($app->resolved(ChannelManager::class) && ! ($channels = $app->make(ChannelManager::class)) instanceof Fake) {
@@ -261,16 +390,123 @@ class TenantManager
     }
 
     /**
+     * Give the transports registered on the previous mail managers to the
+     * manager built for the new context, before the app's own callbacks run.
+     */
+    protected function extendMailManager(): void
+    {
+        if ($this->extendsMailManager) {
+            return;
+        }
+
+        $this->extendsMailManager = true;
+
+        $extender = function ($manager) {
+            if ($manager instanceof MailManager) {
+                foreach ($this->mailTransports as $driver => $creator) {
+                    $manager->extend($driver, $creator);
+                }
+            }
+
+            return $manager;
+        };
+
+        // Kept for the managers resolved from now on: Container::extend()
+        // would apply it to the manager being dropped only, or resolve a
+        // new one right away (before the context it is for).
+        (fn () => $this->extenders['mail.manager'][] = $extender)->call(app());
+    }
+
+    /**
+     * Addresses the app set on mailers outside tenants (Mail::alwaysTo(),
+     * alwaysFrom(), alwaysReplyTo(), alwaysReturnPath(): a staging inbox) go
+     * to the configuration of those mailers, where Laravel reads the same
+     * addresses when it builds a mailer.
+     */
+    protected function keepGlobalAddresses(MailManager $manager): void
+    {
+        $legacy = (bool) config('mail.driver');
+
+        foreach ((fn () => $this->mailers)->call($manager) as $name => $mailer) {
+            if (! $mailer instanceof Mailer) {
+                continue;
+            }
+
+            $config = $legacy ? (array) config('mail') : (array) config("mail.mailers.{$name}");
+
+            foreach (['from' => 'from', 'reply_to' => 'replyTo', 'to' => 'to', 'return_path' => 'returnPath'] as $type => $property) {
+                // Unset unless an address was set (despite the PHPDoc).
+                $address = (new \ReflectionProperty($mailer, $property))->getValue($mailer);
+                $configured = Arr::get($config, $type, config("mail.{$type}"));
+                $expected = is_array($configured) && isset($configured['address'])
+                    ? ($type === 'return_path' ? ['address' => $configured['address']] : ['address' => $configured['address'], 'name' => $configured['name'] ?? null])
+                    : null;
+
+                if (is_array($address) && $address !== $expected) {
+                    Config::set($legacy ? "mail.{$type}" : "mail.mailers.{$name}.{$type}", $address);
+                }
+            }
+        }
+    }
+
+    /**
+     * Remember that the users the guards have were authenticated in a tenant
+     * being left.
+     */
+    protected function rememberUsersOf(string $tenant): void
+    {
+        foreach ($this->resolvedGuards() as $guard) {
+            if (($user = (fn () => $this->user ?? null)->call($guard)) !== null) {
+                $this->usersOfTenants ??= new WeakMap();
+                $this->usersOfTenants[$guard] = [$tenant, $user];
+            }
+        }
+    }
+
+    /**
+     * Forget the users the guards still have from another tenant (their
+     * session stays with the session store of that tenant). A user set
+     * outside tenants (actingAs() in tests) is kept.
+     */
+    protected function forgetUsersOfOtherTenants(string $tenant): void
+    {
+        foreach ($this->resolvedGuards() as $guard) {
+            [$owner, $user] = $this->usersOfTenants[$guard] ?? [null, null];
+
+            if ($owner !== null && $owner !== $tenant && (fn () => $this->user ?? null)->call($guard) === $user && method_exists($guard, 'forgetUser')) {
+                $guard->forgetUser();
+            }
+
+            unset($this->usersOfTenants[$guard]);
+        }
+    }
+
+    /**
+     * @return array<int, object>
+     */
+    protected function resolvedGuards(): array
+    {
+        $auth = $this->resolvedInstance('auth');
+
+        return is_object($auth) ? array_values(array_filter((array) (fn () => $this->guards ?? [])->call($auth), 'is_object')) : [];
+    }
+
+    /**
+     * The instance the container holds for an abstract, without resolving it.
+     */
+    protected function resolvedInstance(string $abstract): mixed
+    {
+        return (fn () => $this->instances[$abstract] ?? null)->call(app());
+    }
+
+    /**
      * Put back the configuration from before the tenant was entered.
      */
     protected function restoreConfiguration(): void
     {
-        if ($this->configuration === null) {
-            return;
+        foreach ($this->configuration ?? [] as $key => $value) {
+            Config::set($key, $value);
         }
-
-        // Replaced whole: keys a tenant added must go too.
-        (fn (array $items) => $this->items = $items)->call(app('config'), $this->configuration);
     }
 
     /**
@@ -284,7 +520,15 @@ class TenantManager
 
         $connection = config('easy-multitenancy.database.connection', 'tenant');
 
-        $this->configuration = app('config')->all();
+        $this->configuration = [];
+
+        foreach ((array) config('easy-multitenancy.context.restored_config', ['mail']) as $key) {
+            if (is_string($key) && $key !== '') {
+                $this->configuration[$key] = config($key);
+            }
+        }
+
+        $this->configuredDisks = (array) config('filesystems.disks');
 
         $this->snapshot = [
             'database.default' => config('database.default'),
@@ -692,7 +936,43 @@ class TenantManager
             }
         }
 
+        $this->forgetWrappingDisks();
+
         $this->diskContext = $tenant;
+    }
+
+    /**
+     * Disks wrapping a disk with a tenant folder, directly or through another
+     * one (Laravel's "scoped" driver, read-only or not, and drivers built the
+     * same way, with a "disk" option): they are built from the configuration
+     * of the disk they wrap, so they must be built again in each context.
+     */
+    protected function forgetWrappingDisks(): void
+    {
+        $wrapped = $this->tenantDisks();
+        $wrapping = [];
+
+        do {
+            $found = false;
+
+            foreach ((array) ($this->configuredDisks ?? config('filesystems.disks')) as $name => $disk) {
+                if (is_string($name) && is_array($disk) && is_string($disk['disk'] ?? null)
+                    && ! in_array($name, $wrapped, true) && in_array($disk['disk'], $wrapped, true)) {
+                    $wrapped[] = $wrapping[] = $name;
+                    $found = true;
+                }
+            }
+        } while ($found);
+
+        $manager = Storage::getFacadeRoot();
+
+        foreach ($wrapping as $disk) {
+            $resolved = (fn () => $this->disks[$disk] ?? null)->call($manager);
+
+            if (! $resolved instanceof FilesystemAdapter || ! $this->isFakeDisk($disk, $resolved)) {
+                Storage::forgetDisk($disk);
+            }
+        }
     }
 
     /**
@@ -733,6 +1013,21 @@ class TenantManager
             }
         }
 
+        $fake = $this->contextFake($record, $context);
+
+        $this->fakeDisks[$disk] = $record;
+        $manager->set($disk, $fake);
+
+        return true;
+    }
+
+    /**
+     * The fake of a context of a faked disk, created the first time.
+     *
+     * @param  array{root: string, origin: string, config: array<string, mixed>, fakes: array<string, Filesystem>}  $record
+     */
+    protected function contextFake(array &$record, string $context): Filesystem
+    {
         if (! isset($record['fakes'][$context])) {
             // Next to the fake, not inside it: the context it was made in
             // must not see the files of the others.
@@ -760,10 +1055,7 @@ class TenantManager
             $record['fakes'][$context] = $fake;
         }
 
-        $this->fakeDisks[$disk] = $record;
-        $manager->set($disk, $record['fakes'][$context]);
-
-        return true;
+        return $record['fakes'][$context];
     }
 
     /**
@@ -1045,7 +1337,7 @@ class TenantManager
 
         if ($withFiles) {
             foreach ($this->scopedDisks() as $disk) {
-                Storage::disk($disk)->deleteDirectory($this->storageSegment($tenant));
+                $this->centralDisk($disk)->deleteDirectory($this->storageSegment($tenant));
             }
         }
     }
@@ -1083,7 +1375,7 @@ class TenantManager
         }
 
         foreach ($this->scopedDisks() as $disk) {
-            $storage = Storage::disk($disk);
+            $storage = $this->centralDisk($disk);
             $old = $this->storageSegment($from);
             $new = $this->storageSegment($to);
 
@@ -1115,7 +1407,33 @@ class TenantManager
             $this->forget();
         }
 
-        DB::purge(config('easy-multitenancy.database.connection', 'tenant'));
+        // The connection of another tenant still active stays open.
+        if ($this->currentTenant === null) {
+            DB::purge(config('easy-multitenancy.database.connection', 'tenant'));
+        }
+    }
+
+    /**
+     * A disk as configured outside tenants, where the tenant folders are,
+     * also while another tenant is active.
+     */
+    protected function centralDisk(string $disk): Filesystem
+    {
+        if ($this->currentTenant === null) {
+            return Storage::disk($disk);
+        }
+
+        if (isset($this->fakeDisks[$disk])) {
+            $record = $this->fakeDisks[$disk];
+            $fake = $this->contextFake($record, '');
+            $this->fakeDisks[$disk] = $record;
+
+            return $fake;
+        }
+
+        $key = "filesystems.disks.{$disk}";
+
+        return Storage::build((array) (array_key_exists($key, $this->snapshot) ? $this->snapshot[$key] : config($key)));
     }
 
     /**
@@ -1163,7 +1481,7 @@ class TenantManager
         }
 
         // As configured by the app, before any tenant folder.
-        $configured = $this->configuration['filesystems']['disks'] ?? config('filesystems.disks');
+        $configured = $this->configuredDisks ?? config('filesystems.disks');
 
         foreach ((array) $configured as $name => $disk) {
             if (is_string($name) && is_array($disk) && ! in_array($name, $disks, true) && $this->holdsAppFiles($disk)) {
@@ -1227,12 +1545,24 @@ class TenantManager
     {
         if ($this->currentTenant !== null) {
             $this->leaveContextState();
+
+            if (! $keepOpenTransaction) {
+                $this->departures++;
+            }
         }
 
         if (! empty($this->snapshot)) {
             $connection = config('easy-multitenancy.database.connection', 'tenant');
 
+            if ($this->currentTenant !== null) {
+                $this->rememberUsersOf($this->currentTenant);
+            }
+
             if ($restoreConfiguration) {
+                if ($this->currentTenant !== null) {
+                    $this->suspend($this->currentTenant);
+                }
+
                 $this->restoreConfiguration();
             }
 
@@ -1260,10 +1590,13 @@ class TenantManager
                 }
             }
 
+            $this->forgetWrappingDisks();
+
             $this->diskContext = '';
 
             $this->snapshot = [];
             $this->configuration = null;
+            $this->configuredDisks = null;
         }
 
         $this->currentTenant = null;

@@ -237,7 +237,9 @@ class QueueTenantInjector
         if ($previous === null) {
             $this->leaveTenant();
         } else {
-            Tenant::identify($previous);
+            // Back to the tenant of the request (or job) that ran this one
+            // synchronously, with what it configured.
+            Tenant::resume($previous, announce: true);
         }
     }
 

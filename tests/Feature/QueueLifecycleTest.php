@@ -135,6 +135,26 @@ it('keeps the request tenant after running sync jobs', function () {
         ->and(RecordGlobalJob::$seen)->toBe([null]);
 });
 
+// A job without tenant run synchronously leaves the tenant and comes back:
+// what the request configured (a middleware applying the settings of the
+// tenant) is still there for the rest of the request.
+it('keeps the configuration of the request after a global job run synchronously', function () {
+    config()->set('queue.default', 'sync');
+
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/sync-global', function () {
+        config()->set('app.name', 'Acme Inc.');
+        config()->set('mail.from.address', 'request@acme.example');
+
+        RecordGlobalJob::dispatchSync();
+
+        return 'name:'.config('app.name').' from:'.config('mail.from.address').' tenant:'.Tenant::current();
+    });
+
+    $this->get('/acme/sync-global')->assertOk()->assertSee('name:Acme Inc. from:request@acme.example tenant:acme');
+
+    expect(RecordGlobalJob::$seen)->toBe([null]);
+});
+
 it('rolls back a transaction a job left open, so later jobs of every tenant run and persist', function () {
     $this->createTenant('globex');
 
