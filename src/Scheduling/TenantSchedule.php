@@ -297,8 +297,9 @@ class TenantSchedule
             // Called from a tenant (schedule:run in a page of a tenant): it
             // is left for a while, and given back as it was.
             $giveBack = Tenant::leaveForAWhile();
+            $tenants = Tenant::all();
 
-            foreach (Tenant::all() as $tenant) {
+            foreach ($tenants as $tenant) {
                 $successful = false;
                 $entered = [];
 
@@ -327,10 +328,13 @@ class TenantSchedule
                     Tenant::forget();
                 }
 
-                // Entered the other tenants itself: a task looping over the
-                // tenants, written for 1.x. Marked to run in every tenant,
-                // it is run in every tenant all the same.
-                if ($entered !== [] && static::markOf($event) !== self::TENANTS) {
+                // Entered every other tenant itself: a task looping over the
+                // tenants, written for 1.x (one reading another tenant and
+                // coming back is not). Marked to run in every tenant, it is
+                // run in every tenant all the same.
+                $others = array_diff($tenants, [$tenant]);
+
+                if ($others !== [] && array_diff($others, $entered) === [] && static::markOf($event) !== self::TENANTS) {
                     Log::warning('A scheduled task entered the tenants itself: it was run once, instead of once in every tenant. Mark it with ->inCentral() to run it outside tenants.', [
                         'task' => $event->description ?? $event->getSummaryForDisplay(),
                     ]);

@@ -426,6 +426,46 @@ it('runs once a callback entering the other tenants without leaving its own', fu
     Log::shouldHaveReceived('warning')->once();
 });
 
+// Round 10 (H-1): a task reading something of one other tenant (the
+// catalogue of a "template" tenant) and coming back is not a loop over the
+// tenants: only entering every other tenant is.
+it('runs in every tenant a task reading one other tenant and coming back', function () {
+    $this->createTenant('initech');
+    Log::spy();
+
+    schedule()->call(function () {
+        $tenant = Tenant::current();
+
+        Tenant::identify('acme');
+        Tenant::identify($tenant);
+
+        $this->seen[] = $tenant;
+    })->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech']);
+    Log::shouldNotHaveReceived('warning');
+});
+
+it('runs once a callback of 1.x leaving its tenant and entering all of them', function () {
+    $this->createTenant('initech');
+
+    schedule()->call(function () {
+        Tenant::forget();
+
+        foreach (Tenant::all() as $tenant) {
+            Tenant::identify($tenant);
+            $this->seen[] = $tenant;
+            Tenant::forget();
+        }
+    })->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech']);
+});
+
 it('gives the scheduled callbacks the tenant they were run from back', function () {
     schedule()->call(fn () => $this->seen[] = Tenant::current())->everyMinute();
 
