@@ -796,7 +796,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
     {
         $autoPrefix = config('easy-multitenancy.routes.auto_prefix', true) && ! $this->tenantRoutesDeferred;
         $excludedRoutes = config('easy-multitenancy.routes.excluded_routes', []);
-        $excludedPatterns = config('easy-multitenancy.routes.excluded_patterns', []);
+        $excludedPatterns = $this->excludedPatterns();
 
         $router = $this->app->make(Router::class);
 
