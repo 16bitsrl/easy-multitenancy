@@ -315,7 +315,8 @@ back as it was.
 `tenant:run` and the scheduled callbacks serve the tenants from one process, as a queue worker does:
 each tenant gets its own command object, its own scoped services and its own instances of the app's
 singletons resolved in it (`$this->app->singleton(Settings::class, ...)` reading the settings from
-the database), as with Octane each request does. Singletons of the framework and of packages, and
+the database, a `StripeClient` the app builds with the tenant's key), as with Octane each request
+does. Singletons the framework and the packages bind, and
 those resolved before the first tenant, are shared. `tenant:run` called from a tenant (a job, a page)
 gives the caller its tenant back as it was.
 
