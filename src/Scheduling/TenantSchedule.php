@@ -4,13 +4,21 @@ namespace Bit16\EasyMultitenancy\Scheduling;
 
 use Bit16\EasyMultitenancy\Console\CommandLine;
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Closure;
+use Composer\Autoload\ClassLoader;
 use Illuminate\Console\Application;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Container\Container;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ProcessUtils;
 use Illuminate\Support\Str;
+use ReflectionClass;
+use ReflectionFunction;
+use ReflectionFunctionAbstract;
+use ReflectionMethod;
 use Throwable;
 use WeakMap;
 
@@ -67,6 +75,14 @@ class TenantSchedule
     }
 
     /**
+     * Where the event was marked to run (CENTRAL, TENANTS), if it was.
+     */
+    public static function markOf(Event $event): ?string
+    {
+        return static::$marks[$event] ?? null;
+    }
+
+    /**
      * Set up every event of the schedule to run in the tenants, once.
      */
     public function prepare(Schedule $schedule): void
@@ -111,10 +127,11 @@ class TenantSchedule
         }
 
         if ($event instanceof CallbackEvent) {
-            // Scheduled jobs are named after their class.
-            $job = $event->description;
+            // Scheduled jobs are named after their class, unless named
+            // otherwise (->name(), ->description()).
+            $job = $this->scheduledJob($event) ?? $event->description;
 
-            return ! (is_string($job) && class_exists($job) && $this->isGlobalJob($job));
+            return ! ((is_object($job) || (is_string($job) && class_exists($job))) && $this->isGlobalJob($job));
         }
 
         $artisan = $this->artisanCommand($event);
@@ -124,9 +141,130 @@ class TenantSchedule
             return false;
         }
 
+        $name = CommandLine::split($artisan)[0] ?? '';
+
+        // Sessions are shared by the tenants (central database, files),
+        // unless kept in the tenant databases.
+        if ($name === 'session:garbage-collect') {
+            return (bool) config('easy-multitenancy.session.use_tenant_db', false);
+        }
+
         $patterns = array_values(array_filter((array) config('easy-multitenancy.schedule.central_commands', []), 'is_string'));
 
-        return ! Str::is($patterns, CommandLine::split($artisan)[0] ?? '');
+        return ! Str::is($patterns, $name);
+    }
+
+    /**
+     * The job of an event of Schedule::job(): an instance or a class name.
+     */
+    protected function scheduledJob(CallbackEvent $event): object|string|null
+    {
+        $function = $this->callbackFunction($event);
+
+        if ($function instanceof ReflectionFunction && $function->getClosureScopeClass()?->getName() === Schedule::class) {
+            $job = $function->getStaticVariables()['job'] ?? null;
+
+            return is_object($job) || is_string($job) ? $job : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * The function an event calls, as the app scheduled it.
+     */
+    protected function callbackFunction(CallbackEvent $event): ?ReflectionFunctionAbstract
+    {
+        $callback = (fn () => $this->callback)->call($event);
+
+        try {
+            // Run in the tenants: the callback of the app is inside.
+            while ($callback instanceof Closure) {
+                $function = new ReflectionFunction($callback);
+
+                if ($function->getClosureScopeClass()?->getName() !== self::class) {
+                    break;
+                }
+
+                $callback = $function->getStaticVariables()['callback'] ?? null;
+            }
+
+            return match (true) {
+                $callback instanceof Closure => new ReflectionFunction($callback),
+                is_object($callback) && method_exists($callback, '__invoke') => new ReflectionMethod($callback, '__invoke'),
+                is_string($callback) && str_contains($callback, '@') => new ReflectionMethod(...explode('@', $callback, 2)),
+                is_string($callback) && method_exists($callback, '__invoke') => new ReflectionMethod($callback, '__invoke'),
+                is_array($callback) && count($callback) === 2 && (is_object($callback[0]) || is_string($callback[0])) && is_string($callback[1]) => new ReflectionMethod($callback[0], $callback[1]),
+                default => null,
+            };
+        } catch (\ReflectionException) {
+            return null;
+        }
+    }
+
+    /**
+     * The file defining what an event runs (its callback, its job, its
+     * Artisan command), to tell the tasks of the app from those of its
+     * libraries. Null when unknown (a command not registered).
+     */
+    public function definedIn(Event $event): ?string
+    {
+        try {
+            if ($event instanceof CallbackEvent) {
+                $job = $this->scheduledJob($event);
+
+                $file = $job !== null && (is_object($job) || class_exists($job))
+                    ? (new ReflectionClass($job))->getFileName()
+                    : $this->callbackFunction($event)?->getFileName();
+
+                return is_string($file) ? $file : null;
+            }
+
+            $name = CommandLine::split((string) $this->artisanCommand($event))[0] ?? '';
+            $command = Artisan::all()[$name] ?? null;
+
+            if ($command instanceof \Illuminate\Foundation\Console\ClosureCommand) {
+                $file = (new ReflectionFunction((fn () => $this->callback)->call($command)))->getFileName();
+            } else {
+                $file = $command === null ? false : (new ReflectionClass($command))->getFileName();
+            }
+
+            return is_string($file) ? $file : null;
+        } catch (\ReflectionException) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether an event's task is one of a library, installed with Composer.
+     */
+    public function isOfLibrary(Event $event): bool
+    {
+        $file = $this->definedIn($event);
+        $vendor = dirname((string) (new ReflectionClass(ClassLoader::class))->getFileName(), 2);
+
+        return $file !== null && str_starts_with($file, $vendor.DIRECTORY_SEPARATOR);
+    }
+
+    /**
+     * Whether the callback of an event enters the tenants itself, as tasks
+     * written before v1.2 did to run in every tenant.
+     */
+    public function entersTenants(Event $event): bool
+    {
+        if (! $event instanceof CallbackEvent || ! ($function = $this->callbackFunction($event))) {
+            return false;
+        }
+
+        $file = $function->getFileName();
+
+        if (! is_string($file) || ! is_file($file) || ($start = $function->getStartLine()) === false || ($end = $function->getEndLine()) === false) {
+            return false;
+        }
+
+        $source = implode('', array_slice(file($file) ?: [], $start - 1, $end - $start + 1));
+
+        return preg_match('/\bTenant::(all|identify|forget)\s*\(/', $source) === 1;
     }
 
     /**
@@ -150,18 +288,25 @@ class TenantSchedule
 
         [$callback, $parameters] = (fn () => [$this->callback, $this->parameters])->call($event);
 
-        $inTenants = function (Container $container) use ($callback, $parameters) {
+        $inTenants = function (Container $container) use ($callback, $parameters, $event) {
             $result = null;
             $errors = [];
+            $previous = Tenant::current();
 
             foreach (Tenant::all() as $tenant) {
-                Tenant::identify($tenant);
+                $successful = false;
+                $departures = null;
 
                 try {
+                    Tenant::identify($tenant);
+                    $departures = Tenant::departures();
+
                     // As CallbackEvent calls it.
                     $response = is_object($callback)
                         ? $container->call([$callback, '__invoke'], $parameters) // @phpstan-ignore argument.type
                         : $container->call($callback, $parameters);
+
+                    $successful = true;
 
                     if ($response === false) {
                         $result = false;
@@ -169,8 +314,25 @@ class TenantSchedule
                 } catch (Throwable $e) {
                     $errors[] = $e;
                 } finally {
+                    // Left or replaced by the callback itself: a task looping
+                    // over the tenants, written before v1.2.
+                    $entered = $departures !== null && (Tenant::departures() !== $departures || Tenant::current() !== $tenant);
+
+                    Tenant::endScope($successful);
                     Tenant::forget();
                 }
+
+                if ($entered) {
+                    Log::warning('A scheduled task entered the tenants itself: it was run once, instead of once in every tenant. Mark it with ->inCentral() to run it outside tenants.', [
+                        'task' => $event->description ?? $event->getSummaryForDisplay(),
+                    ]);
+
+                    break;
+                }
+            }
+
+            if ($previous !== null) {
+                Tenant::identify($previous);
             }
 
             // The others are reported here, the first by the scheduler.
@@ -191,18 +353,32 @@ class TenantSchedule
         })->call($event);
     }
 
-    protected function isGlobalJob(string $job): bool
+    /**
+     * Whether a job is kept out of tenants, as QueueTenantInjector decides.
+     */
+    protected function isGlobalJob(object|string $job): bool
     {
+        $class = is_object($job) ? $job::class : $job;
         $interface = config('easy-multitenancy.queue.exclusion_interface');
 
-        if (is_string($interface) && is_subclass_of($job, $interface)) {
+        if (is_string($interface) && is_a($job, $interface, true)) {
             return true;
         }
 
-        if (in_array($job, (array) config('easy-multitenancy.queue.excluded_jobs', []), true)) {
+        if (in_array($class, (array) config('easy-multitenancy.queue.excluded_jobs', []), true)) {
             return true;
         }
 
-        return Str::is(array_filter((array) config('easy-multitenancy.queue.excluded_patterns', []), 'is_string'), $job);
+        $tenantAware = match (true) {
+            is_object($job) => property_exists($job, 'tenantAware') ? $job->tenantAware : null,
+            class_exists($job) => (new ReflectionClass($job))->getDefaultProperties()['tenantAware'] ?? null,
+            default => null,
+        };
+
+        if ($tenantAware === false) {
+            return true;
+        }
+
+        return Str::is(array_filter((array) config('easy-multitenancy.queue.excluded_patterns', []), 'is_string'), $class);
     }
 }
