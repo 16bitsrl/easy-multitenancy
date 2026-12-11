@@ -18,6 +18,7 @@ use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use Illuminate\View\FileViewFinder;
 use ReflectionFunction;
 use ReflectionFunctionAbstract;
@@ -132,8 +133,11 @@ class UpgradeCheckCommand extends Command
             });
 
             $declaresTenant = in_array($parameter, array_map(fn ($argument) => $argument->getName(), $scalar), true);
+            // An optional argument is not the tenant, which a route of a
+            // tenant always has.
+            $required = array_filter($scalar, fn ($argument) => ! $argument->isOptional());
 
-            if ($declaresTenant || count($scalar) > count($names) - 1) {
+            if ($declaresTenant || count($required) > count($names) - 1) {
                 $this->findings['Route actions that still expect the tenant argument (remove it and use Tenant::current())'][] =
                     "{$route->uri()} → {$this->describeAction($route, $function)} declares \${$parameter}";
             }
@@ -180,12 +184,9 @@ class UpgradeCheckCommand extends Command
 
         $patterns = [
             "/route\\(\\s*['\"]{$parameter}['\"]\\s*\\)|->parameter\\(\\s*['\"]{$parameter}['\"]/" => 'reads the tenant from the route: use Tenant::current()',
-            "/getDefaultParameters\\(\\s*\\)\\s*\\[\\s*['\"]{$parameter}['\"]\\s*\\]/" => 'reads the tenant from the URL defaults, which no longer hold it: use Tenant::current()',
             "/disk\\(\\s*['\"]tenant['\"]\\s*\\)/" => 'uses the removed "tenant" disk: use the disks listed in storage.disks, they are tenant-scoped',
             '/\b(shouldRestoreTenant|restoreTenant|cleanupTenant)\s*\(/' => 'calls a removed QueueTenantInjector method: use beginJob() / endJob()',
         ];
-
-        $comparison = 'compares the request path, which in a tenant starts with the tenant ("acme/api/users"): add the pattern with the tenant segment ("api/*", "*/api/*"), or use routeIs()';
 
         foreach ($this->scanPaths() as $directory) {
             foreach (File::allFiles($directory) as $file) {
@@ -193,40 +194,83 @@ class UpgradeCheckCommand extends Command
                     continue;
                 }
 
-                foreach (file($file->getPathname()) ?: [] as $index => $line) {
+                $relative = $this->relativePath($file->getPathname());
+                $content = (string) file_get_contents($file->getPathname());
+
+                foreach (preg_split('/\R/', $content) ?: [] as $index => $line) {
                     foreach ($patterns as $pattern => $message) {
                         if (preg_match($pattern, $line)) {
-                            $this->findings['Code to update'][] = $this->relativePath($file->getPathname()).':'.($index + 1).' '.$message;
+                            $this->findings['Code to update'][] = $relative.':'.($index + 1).' '.$message;
                         }
                     }
-
-                    if ($this->comparesPathWithoutTenant($line)) {
-                        $this->findings['Code to update'][] = $this->relativePath($file->getPathname()).':'.($index + 1).' '.$comparison;
-                    }
                 }
+
+                $this->checkPathComparisons($relative, $content);
             }
         }
     }
 
     /**
-     * Whether a line compares the request path ($request->is()) with patterns
-     * none of which allows a segment before them, as the tenant one.
+     * The comparisons of the request path ($request->is(), on one line or
+     * several) with patterns none of which allows a segment before them, as
+     * the tenant one: in a tenant the path starts with the tenant
+     * ("acme/api/users"). To fix when a pattern is the path of a route of the
+     * tenants; only noted when it is the path of no route; left alone when it
+     * is the path of central routes only.
      */
-    protected function comparesPathWithoutTenant(string $line): bool
+    protected function checkPathComparisons(string $relative, string $content): void
     {
-        if (! preg_match_all('/(?:\brequest\(\)\s*->|\$request\s*->|\bRequest::)\s*is\(([^)]*)\)?/', $line, $calls)) {
-            return false;
+        if (! preg_match_all('/(?:\brequest\(\)\s*->|\$request\s*->|\bRequest::)\s*is\(((?:[^()]|\((?1)\))*)\)/', $content, $calls, PREG_OFFSET_CAPTURE)) {
+            return;
         }
 
-        foreach ($calls[1] as $arguments) {
+        foreach ($calls[1] as [$arguments, $offset]) {
             preg_match_all('/[\'"]([^\'"]*)[\'"]/', $arguments, $patterns);
 
-            if ($patterns[1] !== [] && array_filter($patterns[1], fn ($pattern) => str_starts_with($pattern, '*')) === []) {
-                return true;
+            if ($patterns[1] === [] || array_filter($patterns[1], fn ($pattern) => str_starts_with($pattern, '*')) !== []) {
+                continue;
+            }
+
+            $line = $relative.':'.(substr_count($content, "\n", 0, $offset) + 1);
+            $routes = $this->routesOfPatterns($patterns[1]);
+
+            if ($routes['tenant']) {
+                $this->findings['Code to update'][] = $line.' compares the request path, which in a tenant starts with the tenant ("acme/api/users"): add the pattern with the tenant segment ("api/*", "*/api/*"), or use routeIs()';
+            } elseif (! $routes['central']) {
+                $this->notes[] = $line.' compares the request path with patterns of no route: in a tenant the path starts with the tenant ("acme/api/users"). If this code runs in tenants, add the pattern with the tenant segment ("*/api/*"), or use routeIs()';
+            }
+        }
+    }
+
+    /**
+     * Whether the patterns match the paths of routes of the tenants (their
+     * path after the tenant segment) and of central routes.
+     *
+     * @param  array<int, string>  $patterns
+     * @return array{tenant: bool, central: bool}
+     */
+    protected function routesOfPatterns(array $patterns): array
+    {
+        $found = ['tenant' => false, 'central' => false];
+
+        foreach (app('router')->getRoutes()->getRoutes() as $route) {
+            $parameter = TenantParameter::of($route);
+            $uri = trim($route->uri(), '/');
+
+            if ($parameter !== null) {
+                $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/?#', '', $uri);
+            }
+
+            foreach ($patterns as $pattern) {
+                $pattern = trim($pattern, '/');
+
+                if (Str::is($pattern === '' ? '/' : $pattern, $uri === '' ? '/' : $uri)) {
+                    $found[$parameter !== null ? 'tenant' : 'central'] = true;
+                }
             }
         }
 
-        return false;
+        return $found;
     }
 
     /**
@@ -342,7 +386,14 @@ class UpgradeCheckCommand extends Command
      */
     protected function checkBroadcastChannels(): void
     {
-        if (! file_exists(base_path('routes/channels.php')) || ! config('easy-multitenancy.broadcasting.tenant_channels', true)) {
+        // The option sharing the channels of every tenant is gone: it opened
+        // the private channels of a tenant to the users of the others.
+        if (config('easy-multitenancy.broadcasting.tenant_channels') === false) {
+            $this->findings['Configuration that no longer applies'][] =
+                'broadcasting.tenant_channels (TENANT_BROADCASTING_CHANNELS) is set to false, which no longer shares the channels of every tenant: each tenant broadcasts on its own channels. Remove it from config/easy-multitenancy.php and .env; broadcast what every tenant shares from outside tenants (a job marked as global), on central channels.';
+        }
+
+        if (! file_exists(base_path('routes/channels.php'))) {
             return;
         }
 
@@ -357,7 +408,7 @@ class UpgradeCheckCommand extends Command
      */
     protected function checkEcho(): void
     {
-        if (! config('easy-multitenancy.broadcasting.tenant_channels', true) || ($packages = $this->echoPackages()) === []) {
+        if (($packages = $this->echoPackages()) === []) {
             return;
         }
 
@@ -461,7 +512,7 @@ class UpgradeCheckCommand extends Command
         }
 
         if ($tenant !== []) {
-            $this->notes[] = 'The routes of the app\'s API are now served in each tenant, at /{tenant}/api/... (before v1.2 "api/*" was excluded from tenants, and they read the central database): '.$this->listOf($tenant).'. API clients call them with the tenant in the URL and authenticate with the tokens of that tenant (Sanctum keeps them in the tenant database), or, from the pages of the app, with the session of the tenant. Cross-origin requests are answered there too: the package adds the variant with the tenant segment of each path of cors.paths ("*/api/*"). To keep an API central, register it with Tenant::centralRoutes() or add \'api/*\' to routes.excluded_patterns.';
+            $this->notes[] = 'The routes of the app\'s API are now served in each tenant, at /{tenant}/api/... (before v1.2 "api/*" was excluded from tenants, and they read the central database): '.$this->listOf($tenant).'. API clients call them with the tenant in the URL and authenticate with the tokens of that tenant (Sanctum keeps them in the tenant database), or, from the pages of the app, with the session of the tenant. Cross-origin requests are answered there too: each path of cors.paths also holds right after the segment of a tenant ("acme/api/*"), and so does each path left out of the CSRF check (validateCsrfTokens(except: [...])). To keep an API central, register it with Tenant::centralRoutes() or add \'api/*\' to routes.excluded_patterns.';
         }
 
         $patterns = (array) config('easy-multitenancy.routes.excluded_patterns', []);

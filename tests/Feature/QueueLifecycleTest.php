@@ -43,6 +43,8 @@ function work(int $maxJobs = 10): void
         '--max-jobs' => $maxJobs,
         '--sleep' => 0,
         '--backoff' => 0,
+        // The worker stops past 128 MB, which the test process reaches late in the suite.
+        '--memory' => 4096,
     ]);
 }
 
@@ -101,7 +103,7 @@ it('reports a real duration in the worker output for a job failed in strict mode
     $this->get('/acme/jobs/dispatch')->assertOk();
     unlink(Tenant::getDatabasePath('acme'));
 
-    Artisan::call('queue:work', ['connection' => 'database', '--sleep' => 0]
+    Artisan::call('queue:work', ['connection' => 'database', '--sleep' => 0, '--memory' => 4096]
         + ($once ? ['--once' => true] : ['--stop-when-empty' => true]));
 
     $output = Artisan::output();

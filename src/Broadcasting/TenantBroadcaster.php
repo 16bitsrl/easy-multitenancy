@@ -60,8 +60,7 @@ class TenantBroadcaster extends Broadcaster
         }
 
         $handler->renderable(function (NotFoundHttpException $e, Request $request) {
-            if (config('easy-multitenancy.broadcasting.tenant_channels', true)
-                && $request->isMethod('POST')
+            if ($request->isMethod('POST')
                 && in_array('/'.$request->path(), self::authorizationPaths(), true)) {
                 Log::warning('easy-multitenancy: a channel authorization was sent to /'.$request->path().', outside tenants, where the app authorizes no channel: channels are authorized in their tenant, at /{tenant}/'.$request->path().'. On tenant pages the script of the package sends the authorizations of Echo there (Pusher or Reverb connections); otherwise set the authEndpoint of Echo to the one of the tenant.', [
                     'channel' => $request->input('channel_name'),
@@ -181,9 +180,30 @@ class TenantBroadcaster extends Broadcaster
         }
     }
 
+    /**
+     * The member of a presence channel of a tenant gets the id of its tenant
+     * ("tenant@acme.1"), the one it is signed in with on the socket: the ids
+     * of users repeat from one tenant database to another, and Pusher
+     * expects the two ids to be the same. Its user_info stays the app's.
+     */
     public function validAuthenticationResponse($request, $result)
     {
-        return $this->inner->validAuthenticationResponse($request, $result);
+        $tenant = Tenant::current();
+        $user = $tenant !== null && str_starts_with((string) $request->channel_name, 'presence-') ? $request->user() : null;
+
+        if (! is_object($user)) {
+            return $this->inner->validAuthenticationResponse($request, $result);
+        }
+
+        $member = new TenantMember($user, self::prefix($tenant));
+        $resolver = $request->getUserResolver();
+        $request->setUserResolver(fn () => $member);
+
+        try {
+            return $this->inner->validAuthenticationResponse($request, $result);
+        } finally {
+            $request->setUserResolver($resolver);
+        }
     }
 
     /**

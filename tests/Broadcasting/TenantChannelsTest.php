@@ -56,7 +56,7 @@ it('broadcasts queued events on the channels of their tenant, from a worker', fu
 
     expect($this->broadcastChannels())->toBe([]);
 
-    Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0]);
+    Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0, '--memory' => 4096]);
 
     expect($this->broadcastChannels())->toBe(['private-tenant@acme.orders.1', 'private-tenant@globex.orders.2']);
 });
@@ -92,7 +92,7 @@ it('authorizes the private and presence channels of the tenant, signed under the
 
     $presence = authorizeChannel($this, '/acme/broadcasting/auth', 'presence-tenant@acme.room.1')->assertOk();
 
-    expect(json_decode($presence->json('channel_data'), true))->toMatchArray(['user_id' => 1, 'user_info' => ['id' => 1]]);
+    expect(json_decode($presence->json('channel_data'), true))->toMatchArray(['user_id' => 'tenant@acme.1', 'user_info' => ['id' => 1]]);
 });
 
 it('refuses the channels of another tenant, channels without a tenant and the checks of the app', function (string $channel) {
@@ -138,7 +138,7 @@ it('authorizes presence channels checked on a guard other than the default one',
     $response = $this->post('/acme/broadcasting/auth', ['channel_name' => 'presence-tenant@acme.adminroom.1', 'socket_id' => '1234.5678'])
         ->assertOk();
 
-    expect(json_decode($response->json('channel_data'), true))->toMatchArray(['user_id' => 7, 'user_info' => ['id' => 7]])
+    expect(json_decode($response->json('channel_data'), true))->toMatchArray(['user_id' => 'tenant@acme.7', 'user_info' => ['id' => 7]])
         ->and($response->json('auth'))->toBe('pusher-key:'.hash_hmac('sha256', '1234.5678:presence-tenant@acme.adminroom.1:'.$response->json('channel_data'), BroadcastingTestCase::SECRET));
 
     // Not the user of the default guard.

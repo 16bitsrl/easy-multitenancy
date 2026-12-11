@@ -17,8 +17,8 @@ it('lets Echo keep the channel names of the app without tenants, on the connecti
             'presence-tenant@acme.room.1',
             'tenant@acme.stats',
             'private-encrypted-tenant@acme.secret.1',
-            // Already with the tenant of the page.
-            'private-tenant@acme.orders.1',
+            // Already with the tenant of the page: the channel subscribed to
+            // first, not again.
             // Never another tenant: its authorization fails.
             'private-tenant@acme.tenant@globex.orders.1',
             'tenant@acme.stats',
@@ -93,9 +93,18 @@ it('adds the script to tenant pages of apps broadcasting with Pusher or Reverb o
     config()->set('easy-multitenancy.broadcasting.echo_script', false);
     $this->get('/acme/page')->assertDontSee('<script', false);
 
-    config()->set('easy-multitenancy.broadcasting.echo_script', true);
+});
+
+// Neon P1-5: the option sharing the channels of every tenant is gone (it
+// opened the private channels of a tenant to the users of the others).
+it('keeps the channels of each tenant and their script with the removed option turned off', function () {
     config()->set('easy-multitenancy.broadcasting.tenant_channels', false);
-    $this->get('/acme/page')->assertDontSee('<script', false);
+    app()->forgetInstance(Illuminate\Broadcasting\BroadcastManager::class);
+    app()->forgetInstance(Illuminate\Contracts\Broadcasting\Factory::class);
+
+    expect(app(Illuminate\Broadcasting\BroadcastManager::class))->toBeInstanceOf(Bit16\EasyMultitenancy\Broadcasting\TenantBroadcastManager::class);
+
+    $this->get('/acme/page')->assertSee('data-easy-multitenancy="echo-channels"', false);
 });
 
 it('carries the CSP nonce of the app', function () {

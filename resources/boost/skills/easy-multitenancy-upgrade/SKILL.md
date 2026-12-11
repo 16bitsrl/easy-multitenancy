@@ -97,9 +97,9 @@ otherwise port the customisations onto the current package view.
   `tenant@{tenant}.` prefix. Echo in the browser with Pusher or Reverb needs no change (a script of the
   package renames its channels on tenant pages). Other clients (another connection, an authorizer on
   a central path, mobile or server clients) must subscribe to `Tenant::channel(...)` names and authorize at
-  `/{tenant}/broadcasting/auth`; the check fails when Echo is used and nothing covers it (a `log` or `null` connection only gets a note). Setting
-  `TENANT_BROADCASTING_CHANNELS=false` keeps shared channels: ask the user, it shares events across
-  tenants.
+  `/{tenant}/broadcasting/auth`; the check fails when Echo is used and nothing covers it (a `log` or `null` connection only gets a note). There is no
+  setting to share channels between tenants; a published config with `broadcasting.tenant_channels`
+  set to `false` is flagged: remove the key.
 - Failed seeders are reported with a failure exit code instead of an exception; streamed responses run
   in the tenant; the tenant middleware is a Livewire persistent middleware.
 - `api/*` is a tenant route now (`/{tenant}/api/...`). Clients calling `/api/...` must add the tenant;

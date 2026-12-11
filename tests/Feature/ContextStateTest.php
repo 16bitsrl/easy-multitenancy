@@ -183,7 +183,7 @@ describe('mail configured by the app for each tenant', function () {
         }
         Tenant::forget();
 
-        Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0]);
+        Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0, '--memory' => 4096]);
 
         expect($this->sent)->toBe([
             'mail-acme@example.com' => 'status@acme.example',

@@ -11,9 +11,27 @@ trait ChecksRouteExclusions
     protected function shouldExcludeRoute(?Route $route, ?string $name, ?string $uri): bool
     {
         $excludedRoutes = config('easy-multitenancy.routes.excluded_routes', []);
-        $excludedPatterns = config('easy-multitenancy.routes.excluded_patterns', []);
 
-        return $this->isRouteExcluded($route, $name, $uri, $excludedRoutes, $excludedPatterns);
+        return $this->isRouteExcluded($route, $name, $uri, $excludedRoutes, $this->excludedPatterns());
+    }
+
+    /**
+     * The patterns of routes.excluded_patterns, and the path of Laravel
+     * Pulse's dashboard when it is not the default one (PULSE_PATH).
+     *
+     * @return array<int, string>
+     */
+    protected function excludedPatterns(): array
+    {
+        $patterns = array_values(array_filter((array) config('easy-multitenancy.routes.excluded_patterns', []), 'is_string'));
+        $pulse = config('pulse.path');
+
+        if (is_string($pulse) && ($pulse = trim($pulse, '/')) !== '' && ! in_array($pulse, $patterns, true)) {
+            $patterns[] = $pulse;
+            $patterns[] = $pulse.'/*';
+        }
+
+        return $patterns;
     }
 
     /**

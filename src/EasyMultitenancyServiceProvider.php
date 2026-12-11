@@ -16,12 +16,15 @@ use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
+use Bit16\EasyMultitenancy\Http\Middleware\HandleTenantCors;
 use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
+use Bit16\EasyMultitenancy\Http\TenantPaths;
 use Bit16\EasyMultitenancy\Inertia\TenantResponseFactory;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGatewayWithOptions;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
+use Bit16\EasyMultitenancy\Middleware\IdentifyTenantOfStripeEvent;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
 use Bit16\EasyMultitenancy\Routing\RouteUri;
@@ -40,6 +43,8 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
@@ -119,9 +124,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         // Each tenant broadcasts on its own channels (see TenantBroadcaster).
         $this->app->extend(BroadcastManager::class, fn (BroadcastManager $manager, $app) => $manager instanceof TenantBroadcastManager
-            || ! config('easy-multitenancy.broadcasting.tenant_channels', true)
-                ? $manager
-                : new TenantBroadcastManager($app));
+            ? $manager
+            : new TenantBroadcastManager($app));
         $this->app->afterResolving(ExceptionHandler::class, fn (ExceptionHandler $handler) => TenantBroadcaster::explainMisdirectedAuthorizations($handler));
 
         $this->app->singleton('url', function ($app) {
@@ -212,6 +216,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->registerCentralLivewireUpdateRoute();
 
+        $this->registerCentralStripeWebhook();
+
         $this->reindexRoutesAfterRewrite();
 
         if (config('easy-multitenancy.queue.tenant_aware', true)) {
@@ -224,42 +230,30 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->registerTenantPathRecovery();
 
-        $this->registerTenantCorsPaths();
+        $this->registerTenantPaths();
     }
 
     /**
-     * Laravel answers cross-origin requests on the paths of config/cors.php
-     * ("api/*", "sanctum/csrf-cookie"), compared with the path of the request
-     * before any route is known: the API of a tenant is at "acme/api/...".
-     * Each path also matches under a tenant segment: "api/*" gets a variant
-     * starting with a wildcard segment.
+     * The paths an app compares with the path of the request, written for
+     * the app without tenants, also hold under the segment of a tenant (see
+     * TenantPaths): the paths of config/cors.php ("api/*", compared by
+     * Laravel's CORS middleware before any route is known) and the
+     * exceptions of the CSRF check ($middleware->validateCsrfTokens(except:
+     * ['webhooks/*']), or the $except of the app's own middleware).
      */
-    protected function registerTenantCorsPaths(): void
+    protected function registerTenantPaths(): void
     {
-        $this->app->booted(function () {
-            if (! config('easy-multitenancy.routes.auto_prefix', true) || ! is_array($paths = config('cors.paths'))) {
-                return;
+        $this->app->extend(HandleCors::class, fn (HandleCors $cors, $app) => $cors::class === HandleCors::class
+            ? $app->make(HandleTenantCors::class)
+            : $cors);
+
+        // Built for each request, by the container.
+        $this->app->afterResolving(PreventRequestForgery::class, function (PreventRequestForgery $middleware, $app) {
+            $paths = TenantPaths::under($app->make('request'), $middleware->getExcludedPaths());
+
+            if ($paths !== []) {
+                (fn () => $this->except = [...(array) $this->except, ...$paths])->call($middleware);
             }
-
-            $withTenants = function (array $paths): array {
-                foreach ($paths as $path) {
-                    if (is_string($path) && ($trimmed = trim($path, '/')) !== '' && ! str_starts_with($trimmed, '*')
-                        && ! str_contains($trimmed, '://') && ! in_array('*/'.$trimmed, $paths, true)) {
-                        $paths[] = '*/'.$trimmed;
-                    }
-                }
-
-                return $paths;
-            };
-
-            // Paths may be listed for each host.
-            $hosts = array_filter($paths, fn ($value, $key) => is_string($key) && is_array($value), ARRAY_FILTER_USE_BOTH);
-
-            foreach ($hosts as $host => $list) {
-                $paths[$host] = $withTenants($list);
-            }
-
-            config(['cors.paths' => [...$withTenants(array_diff_key($paths, $hosts)), ...array_intersect_key($paths, $hosts)]]);
         });
     }
 
@@ -386,6 +380,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->rewriteRouteCollection($this->app->make(Router::class)->getRoutes());
         $this->addDefaultCentralHome();
         $this->addCentralLivewireUpdateRoute();
+        $this->addCentralStripeWebhook();
         $this->reindexRoutes();
     }
 
@@ -619,7 +614,54 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
     }
 
     /**
-     * A central copy of an endpoint of Livewire, outside tenants.
+     * Keep the webhook of Laravel Cashier at /stripe/webhook, the URL Stripe
+     * calls (cashier:webhook registers it): an account has at most 16 webhook
+     * endpoints, not one per tenant. It handles each event in the tenant of
+     * its customer (see IdentifyTenantOfStripeEvent). The webhook of each
+     * tenant stays, named cashier.webhook.tenant, for an account per tenant.
+     * Baked into the route cache.
+     */
+    protected function registerCentralStripeWebhook(): void
+    {
+        if ($this->app->routesAreCached()) {
+            return;
+        }
+
+        $this->app->booted(function () {
+            if (! $this->tenantRoutesDeferred) {
+                $this->addCentralStripeWebhook();
+            }
+        });
+    }
+
+    protected function addCentralStripeWebhook(): void
+    {
+        $router = $this->app->make(Router::class);
+        $routes = $router->getRoutes();
+        $webhook = $routes->getByName('cashier.webhook');
+
+        if ($webhook === null || TenantParameter::of($webhook) === null) {
+            return;
+        }
+
+        $webhook->setAction(['as' => 'cashier.webhook.tenant'] + $webhook->getAction());
+
+        $central = null;
+
+        $this->app->make('tenant')->centralRoutes(function () use ($router, $webhook, &$central) {
+            $central = $this->centralCopyOf($router, $webhook, 'cashier.webhook');
+        });
+
+        /** @var Route $central */
+        $central->middleware([IdentifyTenantOfStripeEvent::class, IdentifyTenant::class]);
+        $this->processCentralRoute($central);
+
+        $routes->refreshNameLookups();
+        $routes->refreshActionLookups();
+    }
+
+    /**
+     * A central copy of a tenant route, outside tenants.
      */
     protected function centralCopyOf(Router $router, Route $route, string $name, ?string $controller = null): Route
     {
@@ -810,7 +852,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
     {
         $autoPrefix = config('easy-multitenancy.routes.auto_prefix', true) && ! $this->tenantRoutesDeferred;
         $excludedRoutes = config('easy-multitenancy.routes.excluded_routes', []);
-        $excludedPatterns = config('easy-multitenancy.routes.excluded_patterns', []);
+        $excludedPatterns = $this->excludedPatterns();
 
         $router = $this->app->make(Router::class);
 

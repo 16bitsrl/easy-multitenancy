@@ -132,7 +132,6 @@ return [
     ],
 
     'broadcasting' => [
-        'tenant_channels' => env('TENANT_BROADCASTING_CHANNELS', true),
         'channel_prefix' => env('TENANT_BROADCASTING_CHANNEL_PREFIX', 'tenant@'),
         'echo_script' => env('TENANT_BROADCASTING_ECHO_SCRIPT', true),
     ],
@@ -429,8 +428,9 @@ names per minute from one client (`central.picker_attempts`, `0` for no limit).
 
 Links written as fixed paths (`<a href="/dashboard">` in a tenant page) are recovered: a GET to a
 tenant page without the tenant, coming from a tenant page, is redirected to that tenant's page, other
-GET requests to the tenant picker. Files of `public/` requested under a tenant (`/acme/sw.js`) are
-served. Forms posted to a fixed path cannot be recovered: build their URL with `url()` or `route()`.
+GET requests to the tenant picker. Static files of `public/` requested under a tenant
+(`/acme/sw.js`, `/acme/docs/guide.pdf`) are served; source maps, hidden files and files of an unknown
+type are not. Forms posted to a fixed path cannot be recovered: build their URL with `url()` or `route()`.
 
 Livewire components work on central pages too: their updates go to a central endpoint.
 
@@ -441,8 +441,9 @@ database, as the pages calling it do. A frontend building its API URL from the p
 calls its own tenant. Sanctum's personal access tokens are stored in the tenant database, so a token
 issued in acme only works under `/acme/api/...`. SPAs on the session (`$middleware->statefulApi()`)
 use the session of the tenant: a page of acme logs in and calls `/acme/api/...` with its cookies.
-Cross-origin requests are answered with `config/cors.php`, whose paths (`api/*`) also match under
-a tenant.
+Cross-origin requests are answered with `config/cors.php`, whose paths (`api/*`) also hold right
+after the segment of a tenant (`/acme/api/...`); so do the paths left out of the CSRF check
+(`validateCsrfTokens(except: ['webhooks/*'])` covers `/acme/webhooks/...`).
 
 To keep an API central (a landlord API, webhooks of a payment provider), declare it with
 `Tenant::centralRoutes()`, or add `'api/*'` to `routes.excluded_patterns`.
@@ -633,12 +634,12 @@ refused.
 - **Public channels are public.** They get the tenant prefix too, but anyone who knows the name can
   listen: never send tenant data on them.
 - **Users signed in on the socket** (Pusher's user authentication) get the tenant in their id
-  (`tenant@acme.1`): send to `Tenant::channel((string) $user->id)`.
+  (`tenant@acme.1`), and so do the members of presence channels: send to
+  `Tenant::channel((string) $user->id)`.
 - Authorizations refused for a name without the tenant, or sent to an authorization endpoint outside
   tenants, are logged as warnings.
 - `TENANT_BROADCASTING_CHANNEL_PREFIX` changes the start of the names (`tenant@`); outside tenants,
-  channels starting with it are refused. `TENANT_BROADCASTING_CHANNELS=false` keeps the channels
-  shared by every tenant, as before.
+  channels starting with it are refused.
 
 ### AI assistants (Laravel Boost)
 
@@ -686,7 +687,9 @@ The package works with Filament panels, also with Filament's own tenancy (teams 
 and with `php artisan optimize`. Horizon, Telescope and Pulse stay central (their dashboards, and
 Pulse's entries on the central connection, with users keyed by tenant, `acme:1`);
 `tenant:migrate` and `tenant:run migrate` leave out their migrations, also with `--path` and
-`--database`. Cashier's webhook is per tenant (`/acme/stripe/webhook`).
+`--database`. Cashier's webhook stays at `/stripe/webhook` and handles each event in the tenant of
+its Stripe customer (or of `metadata.tenant`); `/acme/stripe/webhook` serves apps with a Stripe
+account per tenant.
 
 ## Testing Your Application
 

@@ -85,3 +85,12 @@ it('leaves the configuration alone when Pulse is not installed', function () {
 
     Tenant::forget();
 });
+
+// Neon S5: Pulse's dashboard at the path of PULSE_PATH.
+it('keeps the dashboard of Pulse central at the path Pulse is given', function () {
+    config()->set('pulse.path', 'admin/pulse');
+
+    expect(excludedByDefault('admin/pulse'))->toBeTrue()
+        ->and(excludedByDefault('admin/pulse/servers'))->toBeTrue()
+        ->and(excludedByDefault('admin/users'))->toBeFalse();
+});

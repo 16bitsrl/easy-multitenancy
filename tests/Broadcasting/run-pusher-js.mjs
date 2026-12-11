@@ -61,7 +61,11 @@ class FakeSocket extends EventTarget {
 
     _server(message) { this._emit('message', new MessageEvent('message', { data: JSON.stringify(message) })); }
 
-    _emit(type, event) { this.dispatchEvent(event); this._on[type]?.call(this, event); }
+    _emit(type, event) { this.dispatchEvent(event); }
+
+    // As in browsers, the handler of an on... property runs for any event
+    // dispatched, also by the page.
+    dispatchEvent(event) { const result = super.dispatchEvent(event); this._on[event.type]?.call(this, event); return result; }
 
     get onopen() { return this._on.open; } set onopen(h) { this._on.open = h; }
     get onmessage() { return this._on.message; } set onmessage(h) { this._on.message = h; }
@@ -115,8 +119,17 @@ for (const step of options.steps) {
     if (step.subscribe) {
         const record = channels[step.subscribe] ??= { subscribed: false, events: [] };
         const channel = pusher.subscribe(step.subscribe);
+        // The next step comes once the server answered, whatever the load
+        // of the machine: pusher-js sends nothing to leave a channel whose
+        // subscription is still pending.
+        const answered = channel.subscribed ? null : new Promise((resolve) => {
+            channel.bind('pusher:subscription_succeeded', resolve);
+            channel.bind('pusher:subscription_error', resolve);
+            setTimeout(resolve, 1000);
+        });
         channel.bind('pusher:subscription_succeeded', () => { record.subscribed = true; });
         channel.bind('OrderShipped', (data) => record.events.push(data.on));
+        await answered;
     } else if (step.unsubscribe) {
         pusher.unsubscribe(step.unsubscribe);
     } else if (step.navigate) {

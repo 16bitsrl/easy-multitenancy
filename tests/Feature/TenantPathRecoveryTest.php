@@ -109,3 +109,26 @@ it('recognizes the tenant pages of a domain', function () {
     $this->get('http://app.example.test/reports', ['Referer' => 'http://app.example.test/acme/links'])
         ->assertRedirect('http://app.example.test/acme/reports');
 });
+
+// Neon V1: an app served from a folder (/myapp/index.php).
+it('recovers the pages of an app served from a folder', function (?string $referer, string $location) {
+    $this->call('GET', '/myapp/dashboard', server: [
+        'SCRIPT_FILENAME' => '/var/www/myapp/index.php',
+        'SCRIPT_NAME' => '/myapp/index.php',
+        'PHP_SELF' => '/myapp/index.php',
+        ...($referer !== null ? ['HTTP_REFERER' => $referer] : []),
+    ])->assertRedirect($location);
+})->with([
+    'linked from a page of a tenant' => ['http://localhost/myapp/acme/links', 'http://localhost/myapp/acme/dashboard'],
+    'opened in the browser' => [null, 'http://localhost/myapp?to=%2Fdashboard'],
+]);
+
+// Neon V8: an API client of a tenant page (fetch('/api/items') with the
+// Referer of the page) follows the redirect to the endpoint of the tenant.
+it('sends a json request without the tenant, made from a page of a tenant, to that tenant', function () {
+    app('router')->middleware(['api', 'tenant'])->get('{tenant}/api/items', fn () => ['items' => []]);
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->getJson('/api/items', ['Referer' => 'http://localhost/acme/links'])->assertRedirect('http://localhost/acme/api/items');
+    $this->getJson('/api/items')->assertNotFound();
+});

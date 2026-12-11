@@ -77,11 +77,10 @@ back.
 
 The package no longer keeps the tenant of a request in the URL default of the `tenant` parameter.
 `route()` fills the tenant as before, also after the tenant middleware has left the tenant (Livewire's
-update URL), but `URL::getDefaultParameters()['tenant']` no longer gives the tenant inside a tenant
-request: read it with `Tenant::current()`. A URL default the app sets itself for `tenant` belongs to
-the app: on routes with their own `{tenant}` parameter it fills that parameter, and it is no longer
-replaced or cleared at the end of each request or on Octane events. `tenant:upgrade-check` lists code
-reading the URL defaults.
+update URL), and `URL::getDefaultParameters()['tenant']` still gives the tenant inside a tenant
+(prefer `Tenant::current()`). A URL default the app sets itself for `tenant` belongs to the app: it
+is what `getDefaultParameters()` gives, on routes with their own `{tenant}` parameter it fills that
+parameter, and it is no longer replaced or cleared at the end of each request or on Octane events.
 
 ### Work after the response
 
@@ -107,8 +106,8 @@ A disk faked with `Storage::fake()` stays a fake in tenants, with a folder per t
 fake's own: what a tenant request stores is in the fake, not in the app's storage, and the context
 where the disk was faked sees only its own files.
 
-`actingAsTenant()` no longer sets the `tenant` URL default (see above); `route()` includes the tenant
-the test acts as, as before.
+`route()` and `URL::getDefaultParameters()` include the tenant the test acts as
+(`actingAsTenant()`), as before.
 
 ### Routes with their own `tenant` parameter
 
@@ -228,7 +227,8 @@ those guards.
 - **Users signed in on the socket** (Pusher's user authentication, `/broadcasting/user-auth`): in a
   tenant their id gets the tenant (`tenant@acme.1`), so user 1 of two tenants are two users for
   Pusher. Server code sending to a user (`$pusher->sendToUser()`) passes
-  `Tenant::channel((string) $user->id)`.
+  `Tenant::channel((string) $user->id)`. The members of presence channels get the same id (the
+  `user_id` of Pusher's members); the user data of `here()` and `joining()` does not change.
 
 What goes wrong is logged as a warning: an authorization in a tenant for a name without the tenant
 (refused with 403), and an authorization sent without the tenant to `/broadcasting/auth`, or to the
@@ -238,9 +238,8 @@ app's own authorization endpoint of tenants (404).
 gives the tenant to Echo's channels, unless the app broadcasts nothing (`log` or `null` connection).
 
 The start of the names is `broadcasting.channel_prefix` (`TENANT_BROADCASTING_CHANNEL_PREFIX`,
-`tenant@`): outside tenants, channels starting with it are refused. To keep the previous behaviour,
-where every tenant shares the same channels, set `TENANT_BROADCASTING_CHANNELS=false`
-(`broadcasting.tenant_channels`).
+`tenant@`): outside tenants, channels starting with it are refused. No setting keeps the channels
+shared by every tenant.
 
 ### Ziggy
 
@@ -264,13 +263,15 @@ from the page (`url('/api')`, a base URL read from the page) needs no change. Cl
 - **Request path checks.** In a tenant the request path starts with the tenant: `$request->is('api/*')`
   (used to render JSON errors, for example) no longer matches `acme/api/users`. Use
   `$request->is('*/api/*', 'api/*')`, `$request->expectsJson()` or the route name.
-  `tenant:upgrade-check` flags these comparisons, and notes the API routes that moved.
+  `tenant:upgrade-check` flags the comparisons with the paths of tenant routes, notes those with
+  patterns of no route, and notes the API routes that moved.
 - `api` stays a reserved tenant name when the app has API routes (the first segment of an app route).
 - **SPAs on the session** (`$middleware->statefulApi()`): the API of a tenant uses the session of the
   tenant, so a page of `acme` calls `/acme/api/...` (and `/acme/sanctum/csrf-cookie`). Nothing to
   change when the URLs come from the page.
-- **CORS.** The paths of `config/cors.php` also match under a tenant (`api/*` covers `acme/api/...`):
-  nothing to change.
+- **CORS and CSRF.** The paths of `config/cors.php` and the paths left out of the CSRF check
+  (`validateCsrfTokens(except: [...])`) also hold right after the segment of a tenant (`api/*` covers
+  `acme/api/...`, not `anything/api/...`): nothing to change.
 
 ### Scheduled tasks (breaking)
 
@@ -392,14 +393,15 @@ A GET request to a tenant page without the tenant (`/dashboard`) coming from a t
 redirected to that tenant's page; other GET requests go to the tenant picker (an Inertia visit loads
 it in full). API paths (`/api/...`) are not sent to the picker: they answer 404 unless a tenant page
 sent them. Files of `public/` requested under a tenant (`/acme/sw.js`) are served when they are
-static files of a known type (scripts, styles, source maps, JSON, manifests, images, fonts,
-WebAssembly, text); other files, hidden ones and folders with their own `.htaccess` are not. Nothing
+static files of a known type (scripts, styles, JSON, manifests, images, fonts, audio, video,
+subtitles, PDF, WebAssembly, text); other files (source maps too), hidden ones and folders with their
+own `.htaccess` are not. Nothing
 to change, but forms posted to a fixed path still need `url()` or `route()`.
 
 ### Laravel Pulse and other tools
 
 Pulse stays central: its dashboard is at `/pulse` (`pulse` and `pulse/*` are now in
-`routes.excluded_patterns`), and its entries go to the central connection when
+`routes.excluded_patterns`; a dashboard moved with `PULSE_PATH` stays central at its path), and its entries go to the central connection when
 `pulse.storage.database.connection` is not set. A config published before 1.2 serves the dashboard
 in each tenant: add the two patterns (`tenant:upgrade-check` flags it). The users of the tenants get
 their tenant in Pulse (`acme:1`), since their ids repeat from one tenant to another: the entries
@@ -407,9 +409,12 @@ recorded before show the users of all tenants under the bare id. `tenant:migrate
 `tenant:run migrate` (also with `--path` or `--database`) leave out the migrations of Pulse and
 Telescope, which name the central connection; run them with `php artisan migrate`.
 
-Horizon and Telescope stay central as before. Cashier's webhook is a tenant route
-(`/acme/stripe/webhook`), where the tenant's customers are: register one endpoint per tenant in
-Stripe. Nova was not tested: its frontend calls `/nova-api/...` from a fixed path, which misses the
+Horizon and Telescope stay central as before. Cashier's webhook stays at `/stripe/webhook` (nothing
+to change in Stripe): each event is handled in the tenant of its customer, found in the tenant
+databases, or in the tenant named by the object's metadata (`'tenant' => 'acme'`); the others outside
+tenants. Finding the tenant of a new customer opens the tenant databases in turn: with many tenants,
+put the tenant in the metadata of what the app creates in Stripe. With a Stripe account per tenant,
+register `/acme/stripe/webhook` (`route('cashier.webhook.tenant')`) for each. Nova was not tested: its frontend calls `/nova-api/...` from a fixed path, which misses the
 tenant. Keep it central (add `'nova*'` to `routes.excluded_patterns`).
 
 ## From 0.x to 1.0
