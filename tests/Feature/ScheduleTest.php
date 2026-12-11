@@ -448,6 +448,73 @@ it('runs in every tenant a task reading one other tenant and coming back', funct
     Log::shouldNotHaveReceived('warning');
 });
 
+// Round 11 (H-2): a loop of 1.x over the tenants but one (a demo tenant, the
+// suspended ones) does not enter every other tenant, but does not come back
+// to the tenant it was run in either: written for 2.0, a task does.
+it('runs once a callback of 1.x looping over the tenants but one', function () {
+    $this->createTenant('demo');
+    $this->createTenant('initech');
+    Log::spy();
+
+    schedule()->call(function () {
+        foreach (Tenant::all() as $tenant) {
+            if ($tenant === 'demo') {
+                continue;
+            }
+
+            Tenant::identify($tenant);
+            $this->seen[] = $tenant;
+        }
+
+        Tenant::forget();
+    })->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech']);
+    Log::shouldHaveReceived('warning')->once();
+});
+
+// Round 11 (H-3): the loop over every tenant, failing in one of them.
+it('runs once a callback of 1.x looping over the tenants and failing in one', function () {
+    $this->createTenant('demo');
+    $this->createTenant('initech');
+
+    schedule()->call(function () {
+        foreach (Tenant::all() as $tenant) {
+            Tenant::identify($tenant);
+
+            if ($tenant === 'globex') {
+                throw new RuntimeException('The database of globex is locked.');
+            }
+
+            $this->seen[] = $tenant;
+        }
+    })->everyMinute();
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme', 'demo']);
+});
+
+// Marked to run in every tenant, a task entering another tenant and not
+// coming back (what a loop of 1.x looks like) runs in every tenant.
+it('runs in every tenant a task marked everyTenant() that enters another tenant and stays there', function () {
+    $this->createTenant('initech');
+    Log::spy();
+
+    schedule()->call(function () {
+        $this->seen[] = Tenant::current();
+
+        Tenant::identify('acme');
+    })->everyMinute()->everyTenant();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech']);
+    Log::shouldNotHaveReceived('warning');
+});
+
 it('runs once a callback of 1.x leaving its tenant and entering all of them', function () {
     $this->createTenant('initech');
 

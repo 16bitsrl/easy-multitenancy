@@ -297,53 +297,60 @@ class TenantSchedule
             // Called from a tenant (schedule:run in a page of a tenant): it
             // is left for a while, and given back as it was.
             $giveBack = Tenant::leaveForAWhile();
-            $tenants = Tenant::all();
 
-            foreach ($tenants as $tenant) {
-                $successful = false;
-                $entered = [];
+            try {
+                $tenants = Tenant::all();
 
-                Container::getInstance()->make(ContainerScopes::class)->begin();
+                foreach ($tenants as $tenant) {
+                    $successful = false;
+                    $entered = [];
+                    $cameBack = true;
 
-                try {
-                    Tenant::identify($tenant);
-                    Tenant::watchEntries();
+                    Container::getInstance()->make(ContainerScopes::class)->begin();
 
-                    // As CallbackEvent calls it.
-                    $response = is_object($callback)
-                        ? $container->call([$callback, '__invoke'], $parameters) // @phpstan-ignore argument.type
-                        : $container->call($callback, $parameters);
+                    try {
+                        Tenant::identify($tenant);
+                        Tenant::watchEntries();
 
-                    $successful = true;
+                        // As CallbackEvent calls it.
+                        $response = is_object($callback)
+                            ? $container->call([$callback, '__invoke'], $parameters) // @phpstan-ignore argument.type
+                            : $container->call($callback, $parameters);
 
-                    if ($response === false) {
-                        $result = false;
+                        $successful = true;
+
+                        if ($response === false) {
+                            $result = false;
+                        }
+                    } catch (Throwable $e) {
+                        $errors[] = $e;
+                    } finally {
+                        $entered = array_diff(Tenant::enteredTenants(), [$tenant]);
+                        $cameBack = Tenant::current() === $tenant;
+
+                        Container::getInstance()->make(ContainerScopes::class)->end($successful);
+                        Tenant::forget();
                     }
-                } catch (Throwable $e) {
-                    $errors[] = $e;
-                } finally {
-                    $entered = array_diff(Tenant::enteredTenants(), [$tenant]);
 
-                    Container::getInstance()->make(ContainerScopes::class)->end($successful);
-                    Tenant::forget();
+                    // Entered other tenants itself and not back in its own
+                    // (or entered all of them): a task looping over the
+                    // tenants, written for 1.x, maybe over some of them or
+                    // failing in one. Written for 2.0, a task reading another
+                    // tenant comes back. Marked to run in every tenant, it is
+                    // run in every tenant all the same.
+                    $others = array_diff($tenants, [$tenant]);
+
+                    if ($entered !== [] && (! $cameBack || array_diff($others, $entered) === []) && static::markOf($event) !== self::TENANTS) {
+                        Log::warning('A scheduled task entered the tenants itself: it was run once, instead of once in every tenant. Mark it with ->inCentral() to run it outside tenants.', [
+                            'task' => $event->description ?? $event->getSummaryForDisplay(),
+                        ]);
+
+                        break;
+                    }
                 }
-
-                // Entered every other tenant itself: a task looping over the
-                // tenants, written for 1.x (one reading another tenant and
-                // coming back is not). Marked to run in every tenant, it is
-                // run in every tenant all the same.
-                $others = array_diff($tenants, [$tenant]);
-
-                if ($others !== [] && array_diff($others, $entered) === [] && static::markOf($event) !== self::TENANTS) {
-                    Log::warning('A scheduled task entered the tenants itself: it was run once, instead of once in every tenant. Mark it with ->inCentral() to run it outside tenants.', [
-                        'task' => $event->description ?? $event->getSummaryForDisplay(),
-                    ]);
-
-                    break;
-                }
+            } finally {
+                $giveBack();
             }
-
-            $giveBack();
 
             // The others are reported here, the first by the scheduler.
             foreach (array_slice($errors, 1) as $error) {
