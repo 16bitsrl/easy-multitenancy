@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Queue;
 
+use Bit16\EasyMultitenancy\Managers\ContainerScopes;
 use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Broadcasting\BroadcastEvent;
@@ -35,7 +36,7 @@ class QueueTenantInjector
 
     /**
      * The instances the container had before a job entered its tenant, by
-     * job (see TenantManager::forgetInstancesOfTheApp()).
+     * job (see ContainerScopes::forgetInstancesOfTheApp()).
      *
      * @var array<int, array<string, true>>
      */
@@ -189,7 +190,7 @@ class QueueTenantInjector
         if (Tenant::current() !== $tenantId) {
             // The app's singletons the job resolves in its tenant are its
             // tenant's: dropped once it ends (see endJob()).
-            $this->instancesBefore[spl_object_id($job)] = Tenant::containerInstances();
+            $this->instancesBefore[spl_object_id($job)] = app(ContainerScopes::class)->instances();
 
             Tenant::identify($tenantId);
         }
@@ -238,7 +239,7 @@ class QueueTenantInjector
         unset($this->missingTenants[$key]);
 
         if (isset($this->instancesBefore[$key])) {
-            Tenant::forgetInstancesOfTheApp($this->instancesBefore[$key]);
+            app(ContainerScopes::class)->forgetInstancesOfTheApp($this->instancesBefore[$key]);
             unset($this->instancesBefore[$key]);
         }
 

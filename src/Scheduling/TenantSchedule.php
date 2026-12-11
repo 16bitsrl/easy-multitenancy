@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Scheduling;
 
+use Bit16\EasyMultitenancy\Managers\ContainerScopes;
 use Bit16\EasyMultitenancy\Console\CommandLine;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
@@ -301,7 +302,7 @@ class TenantSchedule
                 $successful = false;
                 $entered = [];
 
-                Tenant::beginScope();
+                Container::getInstance()->make(ContainerScopes::class)->begin();
 
                 try {
                     Tenant::identify($tenant);
@@ -322,7 +323,7 @@ class TenantSchedule
                 } finally {
                     $entered = array_diff(Tenant::enteredTenants(), [$tenant]);
 
-                    Tenant::endScope($successful);
+                    Container::getInstance()->make(ContainerScopes::class)->end($successful);
                     Tenant::forget();
                 }
 

@@ -20,19 +20,14 @@ use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\Filesystem as Files;
 use Illuminate\Filesystem\FilesystemAdapter;
-use Illuminate\Mail\Mailer;
 use Illuminate\Mail\MailManager;
-use Illuminate\Mail\Markdown;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Once;
-use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Testing\Fakes\Fake;
-use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Str;
 use WeakMap;
 use Closure;
@@ -84,32 +79,11 @@ class TenantManager
     protected array $suspended = [];
 
     /**
-     * The custom transports registered outside tenants (Mail::extend()),
-     * given to the mail manager built again for each context.
-     *
-     * @var array<string, Closure>
-     */
-    protected array $mailTransports = [];
-
-    /**
-     * The container extender giving them to the mail managers.
-     */
-    protected ?Closure $mailExtender = null;
-
-    /**
      * The tenants entered while watched (watchEntries()), or null.
      *
      * @var array<string, true>|null
      */
     protected ?array $entries = null;
-
-    /**
-     * The scopes begun (beginScope()): the instances the container had, and
-     * the scoped instances set aside.
-     *
-     * @var array<int, array{instances: array<string, true>, scoped: array<string, mixed>}>
-     */
-    protected array $scopes = [];
 
     /**
      * The users the guards had when a tenant was left, with that tenant.
@@ -119,12 +93,14 @@ class TenantManager
     protected ?WeakMap $usersOfTenants = null;
 
     /**
-     * Disks replaced with Storage::fake(), by name: the folder of the fake, the
-     * context it was created in, and the fake of each context ("" central).
-     *
-     * @var array<string, array{root: string, origin: string, config: array<string, mixed>, fakes: array<string, Filesystem>}>
+     * The disks replaced with Storage::fake(), in tests.
      */
-    protected array $fakeDisks = [];
+    protected FakeDisks $fakeDisks;
+
+    /**
+     * The mailers, built again in each context.
+     */
+    protected TenantMailers $mailers;
 
     /**
      * The context the resolved disks belong to: a tenant, or "" central.
@@ -151,6 +127,12 @@ class TenantManager
      * Whether identifying a tenant dispatches its events.
      */
     protected bool $announce = true;
+
+    public function __construct()
+    {
+        $this->fakeDisks = new FakeDisks();
+        $this->mailers = new TenantMailers();
+    }
 
     /**
      * Run a callback each time a tenant is identified, before the
@@ -382,12 +364,8 @@ class TenantManager
 
         $this->applyConfiguration($suspended['config']);
 
-        if ($suspended['mail'] !== null && ! $this->resolvedInstance('mail.manager') instanceof Fake) {
-            [$manager, $mailers] = $suspended['mail'];
-
-            (fn () => $this->mailers = $mailers)->call($manager);
-            app()->instance('mail.manager', $manager);
-            Facade::clearResolvedInstance('mail.manager');
+        if ($suspended['mail'] !== null) {
+            $this->mailers->giveBack($suspended['mail']);
         }
     }
 
@@ -434,14 +412,12 @@ class TenantManager
 
         unset($this->suspended[$tenant]);
 
-        $manager = $this->resolvedInstance('mail.manager');
-
         $this->suspended[$tenant] = [
             'config' => array_combine(
                 array_keys($this->configuration),
                 array_map(fn (string $key) => config($key), array_keys($this->configuration)),
             ),
-            'mail' => $manager instanceof MailManager ? [$manager, (fn () => $this->mailers)->call($manager)] : null,
+            'mail' => $this->mailers->current(),
         ];
 
         // Work comes back to the tenants left last: keep a few.
@@ -476,123 +452,6 @@ class TenantManager
     }
 
     /**
-     * Begin the work a process serving many tenants in turn (tenant:run,
-     * scheduled callbacks) does in one of them, as Octane begins a request:
-     * the scoped instances of the caller (a request calling schedule:run,
-     * their defer() callbacks) are set aside for endScope() to put back.
-     *
-     * @internal
-     */
-    public function beginScope(): void
-    {
-        $app = app();
-        $instances = (fn () => $this->instances)->call($app);
-
-        $app->forgetScopedInstances();
-
-        $kept = (fn () => $this->instances)->call($app);
-
-        $this->scopes[] = [
-            'instances' => array_fill_keys(array_map('strval', array_keys($kept)), true),
-            'scoped' => array_diff_key($instances, $kept),
-        ];
-
-        Facade::clearResolvedInstances();
-    }
-
-    /**
-     * End the work begun with beginScope(), as a queue worker ends a job and
-     * Octane a request: run what it deferred with defer(), then drop the
-     * scoped instances it resolved and the instances of the app's own
-     * singletons it resolved first (settings read from the database of the
-     * tenant), and put back the scoped instances of the caller.
-     *
-     * @internal
-     */
-    public function endScope(bool $successful = true): void
-    {
-        $app = app();
-
-        if ($this->resolvedInstance(DeferredCallbackCollection::class) instanceof DeferredCallbackCollection) {
-            $app->make(DeferredCallbackCollection::class)->invokeWhen(fn ($callback) => $successful || $callback->always);
-        }
-
-        $app->forgetScopedInstances();
-
-        $scope = array_pop($this->scopes);
-
-        if ($scope !== null) {
-            $this->forgetInstancesOfTheApp($scope['instances']);
-
-            (function () use ($scope) {
-                $this->instances = array_merge($this->instances, $scope['scoped']);
-            })->call($app);
-        }
-
-        Facade::clearResolvedInstances();
-    }
-
-    /**
-     * The abstracts the container holds an instance of, for
-     * forgetInstancesOfTheApp().
-     *
-     * @internal
-     *
-     * @return array<string, true>
-     */
-    public function containerInstances(): array
-    {
-        return array_fill_keys(array_map('strval', array_keys((fn () => $this->instances)->call(app()))), true);
-    }
-
-    /**
-     * Drop the instances of the app's own singletons resolved since
-     * containerInstances() gave $kept: built in a tenant (a Stripe client
-     * with the tenant's key, settings read from its database), they would
-     * serve the next tenant of a process serving many (tenant:run, the
-     * scheduler, queue workers).
-     *
-     * @internal
-     *
-     * @param  array<string, true>  $kept
-     */
-    public function forgetInstancesOfTheApp(array $kept): void
-    {
-        $app = app();
-
-        foreach ((fn () => $this->instances)->call($app) as $abstract => $instance) {
-            if (! isset($kept[$abstract]) && $this->isOfTheApp((string) $abstract, $instance)) {
-                $app->forgetInstance((string) $abstract);
-                Facade::clearResolvedInstance((string) $abstract);
-            }
-        }
-    }
-
-    /**
-     * Whether an instance is one of the app's own: the closure binding it is
-     * not in vendor/ (a client of a library the app builds from the settings
-     * of the tenant), or, bound by class name, its class is not: those of the
-     * framework and of the packages are left.
-     */
-    protected function isOfTheApp(string $abstract, mixed $instance): bool
-    {
-        if (! is_object($instance) || str_starts_with($instance::class, 'Bit16\\EasyMultitenancy\\')) {
-            return false;
-        }
-
-        $vendor = dirname((string) (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName(), 2).DIRECTORY_SEPARATOR;
-        $concrete = (fn () => $this->bindings[$abstract]['concrete'] ?? null)->call(app());
-        // A class bound by name is built by a closure of the container.
-        $file = $concrete instanceof Closure ? (new \ReflectionFunction($concrete))->getFileName() : false;
-
-        if ($file === false || $file === (new \ReflectionClass(Container::class))->getFileName()) {
-            $file = (new \ReflectionClass($instance))->getFileName();
-        }
-
-        return is_string($file) && ! str_starts_with($file, $vendor);
-    }
-
-    /**
      * Drop what the app memoized in the context being left: values of once()
      * computed there would be served to the next tenant by a process serving
      * many (queue workers, Octane, tenant:run).
@@ -601,106 +460,7 @@ class TenantManager
     {
         Once::flush();
 
-        $this->forgetMailers($fromCentral);
-    }
-
-    /**
-     * Mailers are built from the configuration of the context that first used
-     * them (sender, transport credentials), and kept: an app reading them from
-     * the settings of a tenant would send the mail of the next tenants with
-     * them. Let the next context build its own, with a mail manager resolved
-     * again, as the app sets its mail up once the manager is resolved
-     * (Cachet). What the app registered on the manager is kept: its
-     * transports (Mail::extend()) and the addresses it set on the mailers
-     * outside tenants (Mail::alwaysTo()), which become the configuration of
-     * those mailers. Fakes from tests are kept.
-     */
-    protected function forgetMailers(bool $fromCentral): void
-    {
-        $app = app();
-        $manager = $this->resolvedInstance('mail.manager');
-
-        if ($manager instanceof MailManager) {
-            // A transport registered in a tenant (with its own key) is its own.
-            if ($fromCentral) {
-                $this->keepGlobalAddresses($manager);
-                $this->mailTransports = array_merge($this->mailTransports, (fn () => $this->customCreators)->call($manager));
-            }
-
-            $this->extendMailManager();
-
-            // Code holding this manager builds its mailers again too.
-            $manager->forgetMailers();
-            $app->forgetInstance('mail.manager');
-            Facade::clearResolvedInstance('mail.manager');
-        }
-
-        // Built with the theme and paths of the configuration (mail.markdown).
-        $app->forgetInstance(Markdown::class);
-
-        // Notification channels hold the mail manager they were built with.
-        if ($app->resolved(ChannelManager::class) && ! ($channels = $app->make(ChannelManager::class)) instanceof Fake) {
-            $channels->forgetDrivers();
-        }
-    }
-
-    /**
-     * Give the transports registered outside tenants to the manager built for
-     * the new context, before the app's own callbacks run. Once for each
-     * container: Octane serves each request with a copy of the application.
-     */
-    protected function extendMailManager(): void
-    {
-        $extender = $this->mailExtender ??= function ($manager) {
-            if ($manager instanceof MailManager) {
-                foreach ($this->mailTransports as $driver => $creator) {
-                    $manager->extend($driver, $creator);
-                }
-            }
-
-            return $manager;
-        };
-
-        // Kept for the managers resolved from now on: Container::extend()
-        // would apply it to the manager being dropped only, or resolve a
-        // new one right away (before the context it is for).
-        (function () use ($extender) {
-            if (! in_array($extender, $this->extenders['mail.manager'] ?? [], true)) {
-                $this->extenders['mail.manager'][] = $extender;
-            }
-        })->call(app());
-    }
-
-    /**
-     * Addresses the app set on mailers outside tenants (Mail::alwaysTo(),
-     * alwaysFrom(), alwaysReplyTo(), alwaysReturnPath(): a staging inbox) go
-     * to the configuration of those mailers, where Laravel reads the same
-     * addresses when it builds a mailer.
-     */
-    protected function keepGlobalAddresses(MailManager $manager): void
-    {
-        $legacy = (bool) config('mail.driver');
-
-        foreach ((fn () => $this->mailers)->call($manager) as $name => $mailer) {
-            if (! $mailer instanceof Mailer) {
-                continue;
-            }
-
-            $config = $legacy ? (array) config('mail') : (array) config("mail.mailers.{$name}");
-
-            foreach (['from' => 'from', 'reply_to' => 'replyTo', 'to' => 'to', 'return_path' => 'returnPath'] as $type => $property) {
-                // Unset unless an address was set (despite the PHPDoc).
-                $address = (new \ReflectionProperty($mailer, $property))->getValue($mailer);
-                $configured = Arr::get($config, $type, config("mail.{$type}"));
-                $expected = is_array($configured) && isset($configured['address'])
-                    ? ($type === 'return_path' ? ['address' => $configured['address']] : ['address' => $configured['address'], 'name' => $configured['name'] ?? null])
-                    : null;
-
-                if (is_array($address) && $address !== $expected) {
-                    Config::set($legacy ? "mail.{$type}" : "mail.mailers.{$name}.{$type}", $address);
-                }
-            }
-        }
+        $this->mailers->forget($fromCentral);
     }
 
     /**
@@ -1234,7 +994,7 @@ class TenantManager
 
             Config::set($key, $config);
 
-            if (! $this->switchFakeDisk($disk, $tenant)) {
+            if (! $this->fakeDisks->switch($disk, $this->diskContext, $tenant, $segment)) {
                 Storage::forgetDisk($disk);
             }
         }
@@ -1272,112 +1032,10 @@ class TenantManager
         foreach ($wrapping as $disk) {
             $resolved = (fn () => $this->disks[$disk] ?? null)->call($manager);
 
-            if (! $resolved instanceof FilesystemAdapter || ! $this->isFakeDisk($disk, $resolved)) {
+            if (! $resolved instanceof FilesystemAdapter || ! $this->fakeDisks->isFake($disk, $resolved)) {
                 Storage::forgetDisk($disk);
             }
         }
-    }
-
-    /**
-     * A disk replaced with Storage::fake() (in tests) stays a fake when the
-     * context changes, instead of becoming the real disk again: each context
-     * gets its own folder in the fake, the context it was created in the fake
-     * itself. Returns whether the disk is a fake.
-     */
-    protected function switchFakeDisk(string $disk, string $context): bool
-    {
-        $manager = Storage::getFacadeRoot();
-        $resolved = (fn () => $this->disks[$disk] ?? null)->call($manager);
-        $record = $this->fakeDisks[$disk] ?? null;
-
-        // Faked again, or forgotten, since the last change.
-        if ($record !== null && ($record['fakes'][$this->diskContext] ?? null) !== $resolved) {
-            $record = null;
-        }
-
-        if ($record === null) {
-            unset($this->fakeDisks[$disk]);
-
-            if (! $resolved instanceof FilesystemAdapter || ! $this->isFakeDisk($disk, $resolved)) {
-                return false;
-            }
-
-            $record = [
-                'root' => (string) $resolved->getConfig()['root'],
-                'origin' => $this->diskContext,
-                'config' => $resolved->getConfig(),
-                'fakes' => [$this->diskContext => $resolved],
-            ];
-
-            // Storage::fake() starts empty, persistentFake() keeps its files;
-            // only the former builds temporary URLs.
-            if ((fn () => $this->temporaryUrlCallback)->call($resolved) !== null) {
-                (new Files())->deleteDirectory($this->fakeContextsRoot($record['root']));
-            }
-        }
-
-        $fake = $this->contextFake($record, $context);
-
-        $this->fakeDisks[$disk] = $record;
-        $manager->set($disk, $fake);
-
-        return true;
-    }
-
-    /**
-     * The fake of a context of a faked disk, created the first time.
-     *
-     * @param  array{root: string, origin: string, config: array<string, mixed>, fakes: array<string, Filesystem>}  $record
-     */
-    protected function contextFake(array &$record, string $context): Filesystem
-    {
-        if (! isset($record['fakes'][$context])) {
-            // Next to the fake, not inside it: the context it was made in
-            // must not see the files of the others.
-            $segment = $context === '' ? 'central' : $this->storageSegment($context);
-
-            $fake = Storage::createLocalDriver(array_merge($record['config'], [
-                'root' => $this->fakeContextsRoot($record['root']).'/'.$segment,
-            ]));
-
-            $origin = $record['fakes'][$record['origin']];
-            [$urls, $uploadUrls] = $origin instanceof FilesystemAdapter
-                ? (fn () => [$this->temporaryUrlCallback, $this->temporaryUploadUrlCallback])->call($origin)
-                : [null, null];
-
-            if ($fake instanceof FilesystemAdapter) {
-                if ($urls instanceof Closure) {
-                    $fake->buildTemporaryUrlsUsing($urls);
-                }
-
-                if ($uploadUrls instanceof Closure) {
-                    $fake->buildTemporaryUploadUrlsUsing($uploadUrls);
-                }
-            }
-
-            $record['fakes'][$context] = $fake;
-        }
-
-        return $record['fakes'][$context];
-    }
-
-    /**
-     * The folder of the fakes of the other contexts of a faked disk.
-     */
-    protected function fakeContextsRoot(string $root): string
-    {
-        return $root.'__contexts';
-    }
-
-    /**
-     * Whether the disk is a fake made by Storage::fake() or persistentFake().
-     */
-    protected function isFakeDisk(string $disk, FilesystemAdapter $resolved): bool
-    {
-        $root = $resolved->getConfig()['root'] ?? null;
-        $fakeRoot = storage_path('framework/testing/disks/'.$disk);
-
-        return is_string($root) && ($root === $fakeRoot || preg_match('#^'.preg_quote($fakeRoot, '#').'_test_\w+$#', $root) === 1);
     }
 
     /**
@@ -1726,11 +1384,7 @@ class TenantManager
             return Storage::disk($disk);
         }
 
-        if (isset($this->fakeDisks[$disk])) {
-            $record = $this->fakeDisks[$disk];
-            $fake = $this->contextFake($record, '');
-            $this->fakeDisks[$disk] = $record;
-
+        if (($fake = $this->fakeDisks->central($disk)) !== null) {
             return $fake;
         }
 
@@ -1883,7 +1537,7 @@ class TenantManager
                 if (str_starts_with($key, 'filesystems.disks.')) {
                     $disk = substr($key, strlen('filesystems.disks.'));
 
-                    if (! $this->switchFakeDisk($disk, '')) {
+                    if (! $this->fakeDisks->switch($disk, $this->diskContext, '', 'central')) {
                         Storage::forgetDisk($disk);
                     }
                 }

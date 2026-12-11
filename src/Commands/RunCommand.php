@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Commands;
 
+use Bit16\EasyMultitenancy\Managers\ContainerScopes;
 use Bit16\EasyMultitenancy\Commands\Concerns\SkipsMigrationsOfOtherDatabases;
 use Bit16\EasyMultitenancy\Console\CommandLine;
 use Bit16\EasyMultitenancy\Facades\Tenant;
@@ -76,7 +77,7 @@ class RunCommand extends Command
 
                 // What the command resolves in the tenant (scoped services,
                 // the app's singletons) is the tenant's own.
-                Tenant::beginScope();
+                app(ContainerScopes::class)->begin();
 
                 try {
                     Tenant::identify($tenant);
@@ -87,7 +88,7 @@ class RunCommand extends Command
                 } catch (\Throwable $e) {
                     $this->error($e->getMessage());
                 } finally {
-                    Tenant::endScope($exitCode === self::SUCCESS);
+                    app(ContainerScopes::class)->end($exitCode === self::SUCCESS);
                     Tenant::forget();
                 }
 

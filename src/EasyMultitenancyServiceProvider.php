@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy;
 
+use Bit16\EasyMultitenancy\Managers\ContainerScopes;
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcastManager;
 use Bit16\EasyMultitenancy\Commands\CreateTenantCommand;
@@ -108,6 +109,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->alias('tenant', TenantManager::class);
 
         $this->app->singleton(QueueTenantInjector::class);
+        $this->app->singleton(ContainerScopes::class);
 
         // Middleware are built by the container: throttleWithRedis() gets the
         // tenant in its keys.
