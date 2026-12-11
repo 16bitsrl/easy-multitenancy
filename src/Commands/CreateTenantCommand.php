@@ -3,6 +3,7 @@
 namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\Eloquent\Model;
@@ -122,8 +123,8 @@ class CreateTenantCommand extends Command
                     $this->components->info('Tenant created successfully!');
                     $this->newLine();
                     $this->components->twoColumnDetail('Tenant', $name);
-                    if (Route::has('login')) {
-                        $this->components->twoColumnDetail('Login URL', route('login', [config('easy-multitenancy.routes.parameter', 'tenant') => $name]));
+                    if (($login = $this->loginUrl($name)) !== null) {
+                        $this->components->twoColumnDetail('Login URL', $login);
                     }
                     $this->components->twoColumnDetail('Email', $credentials['email']);
                     $this->components->twoColumnDetail('Password', $credentials['password']);
@@ -151,6 +152,26 @@ class CreateTenantCommand extends Command
             Tenant::forget();
 
             return self::FAILURE;
+        }
+    }
+
+    /**
+     * The login page of the new tenant, when the app has one route() can
+     * build from the tenant alone (a login route may have parameters of its
+     * own). Only shown: the tenant is there either way.
+     */
+    protected function loginUrl(string $tenant): ?string
+    {
+        $route = Route::getRoutes()->getByName('login');
+
+        if ($route === null) {
+            return null;
+        }
+
+        try {
+            return route('login', [TenantParameter::of($route) ?? TenantParameter::name() => $tenant]);
+        } catch (\Throwable) {
+            return null;
         }
     }
 
