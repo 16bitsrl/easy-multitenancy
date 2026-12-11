@@ -119,8 +119,17 @@ for (const step of options.steps) {
     if (step.subscribe) {
         const record = channels[step.subscribe] ??= { subscribed: false, events: [] };
         const channel = pusher.subscribe(step.subscribe);
+        // The next step comes once the server answered, whatever the load
+        // of the machine: pusher-js sends nothing to leave a channel whose
+        // subscription is still pending.
+        const answered = channel.subscribed ? null : new Promise((resolve) => {
+            channel.bind('pusher:subscription_succeeded', resolve);
+            channel.bind('pusher:subscription_error', resolve);
+            setTimeout(resolve, 1000);
+        });
         channel.bind('pusher:subscription_succeeded', () => { record.subscribed = true; });
         channel.bind('OrderShipped', (data) => record.events.push(data.on));
+        await answered;
     } else if (step.unsubscribe) {
         pusher.unsubscribe(step.unsubscribe);
     } else if (step.navigate) {
