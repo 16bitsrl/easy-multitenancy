@@ -13,6 +13,8 @@ composer format    # Pint
 
 Run all three before committing. Redis tests are skipped unless a dedicated server is given:
 `EASY_MULTITENANCY_TEST_REDIS=127.0.0.1:6379 composer test`. Never point it at a Redis holding real data.
+The Echo script is also run against the real pusher-js (Node) when its worker build is given:
+`EASY_MULTITENANCY_TEST_PUSHER_JS=/path/to/node_modules/pusher-js/dist/worker/pusher.worker.js`.
 
 ## Layout
 

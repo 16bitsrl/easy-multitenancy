@@ -17,7 +17,12 @@ compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
   `routes.excluded_routes` / `routes.excluded_patterns` (`up`, `.well-known/*`, assets...). The API
   (`api/*`) is a tenant route: `/{tenant}/api/...`, Sanctum tokens stored in the tenant database.
 - In a tenant the request path includes the tenant (`acme/api/users`): `$request->is('api/*')` does not
-  match; use `expectsJson()`, route names or `is('*/api/*')`.
+  match; use `expectsJson()`, route names or `is('*/api/*')`. SPAs on the session
+  (`statefulApi()`) use the tenant's session at `/{tenant}/api/...`; `config/cors.php` paths also
+  match under a tenant.
+- Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`); Pulse writes on the central
+  connection and `tenant:migrate` skips migrations naming another connection than the tenant one.
+  Cashier's webhook is per tenant (`/{tenant}/stripe/webhook`).
   `/` serves the package's tenant picker unless the app declares a central `/`.
 - The `tenant` middleware runs before the session starts. It switches the default database connection to
   the tenant's SQLite file, scopes cache keys, the session, `XSRF-TOKEN` and remember-me cookies (tenant
@@ -82,7 +87,9 @@ A route that already has its own `{tenant}` parameter, such as a Filament panel 
 - Echo in the browser with Pusher or Reverb: keep the unprefixed names (`Echo.private('orders.1')`,
   `useEcho('orders.1')`) and the default `authEndpoint` (or the app's API one, a tenant route); a script of the package on tenant pages adds
   the tenant on the app's WebSocket and sends authorizations to the tenant. Do not add the tenant
-  yourself (names already with the tenant are left as they are, so it is harmless).
+  yourself (names already with the tenant are sent as they are, so it is harmless).
+- Pusher's user authentication: in a tenant the user id on the socket is `tenant@acme.1`; send to
+  `Tenant::channel((string) $user->id)`.
 - Other clients (another connection, an authorizer on a central path, mobile or server clients) subscribe
   to `Tenant::channel('orders.1')` (pass it from the server) and authorize at
   `/{tenant}/broadcasting/auth`. Central channels must be listened to from central pages.

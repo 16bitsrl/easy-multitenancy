@@ -128,6 +128,7 @@ return [
 
         // The start of the channel names of every tenant, before the tenant
         // and a dot. Outside tenants, channels starting with it are refused.
+        // An empty value falls back to 'tenant@'.
         'channel_prefix' => env('TENANT_BROADCASTING_CHANNEL_PREFIX', 'tenant@'),
 
         // With a Pusher or Reverb connection, a small script on tenant pages

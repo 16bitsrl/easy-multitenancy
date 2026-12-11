@@ -431,7 +431,10 @@ Livewire components work on central pages too: their updates go to a central end
 The app's API routes (`routes/api.php`) are tenant routes: `/acme/api/users` works on acme's
 database, as the pages calling it do. A frontend building its API URL from the page (`url('/api')`)
 calls its own tenant. Sanctum's personal access tokens are stored in the tenant database, so a token
-issued in acme only works under `/acme/api/...`.
+issued in acme only works under `/acme/api/...`. SPAs on the session (`$middleware->statefulApi()`)
+use the session of the tenant: a page of acme logs in and calls `/acme/api/...` with its cookies.
+Cross-origin requests are answered with `config/cors.php`, whose paths (`api/*`) also match under
+a tenant.
 
 To keep an API central (a landlord API, webhooks of a payment provider), declare it with
 `Tenant::centralRoutes()`, or add `'api/*'` to `routes.excluded_patterns`.
@@ -621,6 +624,8 @@ refused.
   from central pages, or turn the script off and name the channels yourself.
 - **Public channels are public.** They get the tenant prefix too, but anyone who knows the name can
   listen: never send tenant data on them.
+- **Users signed in on the socket** (Pusher's user authentication) get the tenant in their id
+  (`tenant@acme.1`): send to `Tenant::channel((string) $user->id)`.
 - Authorizations refused for a name without the tenant, or sent to an authorization endpoint outside
   tenants, are logged as warnings.
 - `TENANT_BROADCASTING_CHANNEL_PREFIX` changes the start of the names (`tenant@`); outside tenants,
@@ -647,7 +652,8 @@ php artisan vendor:publish --tag="easy-multitenancy-translations"
 The tenant context, the session, the logged-in user and the tenant of the URL generator are reset
 between requests, tasks and ticks, so the package works under Octane. Livewire update requests go
 through the tenant URL (`/{tenant}/livewire-…/update`) and run in the tenant; the tenant middleware
-is one of Livewire's persistent middleware, so a page of another tenant is never updated there. With Redis as cache or
+is one of Livewire's persistent middleware, so a page of another tenant is never updated there.
+Livewire on central pages has central update, upload and preview endpoints. With Redis as cache or
 session store, keys are prefixed per tenant, and so are the counters of `throttleWithRedis()`.
 `Redis::throttle()` and `Redis::funnel()` use the keys the app gives them: add the tenant
 (`Tenant::current()`) to keys that must be per tenant.
@@ -663,7 +669,9 @@ forgotten, and mailers and notification channels are built again: a queue worker
 never gives one tenant the settings of the previous one.
 
 The package works with Filament panels, also with Filament's own tenancy (teams inside each tenant),
-and with `php artisan optimize`.
+and with `php artisan optimize`. Horizon, Telescope and Pulse stay central (their dashboards, and
+Pulse's entries on the central connection); `tenant:migrate` leaves out their migrations. Cashier's
+webhook is per tenant (`/acme/stripe/webhook`).
 
 ## Testing Your Application
 
