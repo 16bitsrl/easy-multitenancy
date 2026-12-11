@@ -238,15 +238,13 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
      * events are set up when a schedule:* command starts: by then the app and
      * its libraries have added theirs, and every command reading them
      * (schedule:run, schedule:finish of a task run in the background,
-     * schedule:list) sees the same commands and mutexes.
+     * schedule:list) sees the same commands and mutexes. Also when called
+     * from a web request (Artisan::call('schedule:run') on hosting without
+     * cron).
      */
     protected function registerTenantSchedule(): void
     {
         TenantSchedule::registerMacros();
-
-        if (! $this->app->runningInConsole()) {
-            return;
-        }
 
         Event::listen(CommandStarting::class, function (CommandStarting $event) {
             if (str_starts_with($event->command, 'schedule:')
