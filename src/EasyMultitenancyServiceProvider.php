@@ -217,6 +217,44 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->registerTenantSchedule();
 
         $this->registerTenantPathRecovery();
+
+        $this->registerTenantCorsPaths();
+    }
+
+    /**
+     * Laravel answers cross-origin requests on the paths of config/cors.php
+     * ("api/*", "sanctum/csrf-cookie"), compared with the path of the request
+     * before any route is known: the API of a tenant is at "acme/api/...".
+     * Each path also matches under a tenant segment: "api/*" gets a variant
+     * starting with a wildcard segment.
+     */
+    protected function registerTenantCorsPaths(): void
+    {
+        $this->app->booted(function () {
+            if (! config('easy-multitenancy.routes.auto_prefix', true) || ! is_array($paths = config('cors.paths'))) {
+                return;
+            }
+
+            $withTenants = function (array $paths): array {
+                foreach ($paths as $path) {
+                    if (is_string($path) && ($trimmed = trim($path, '/')) !== '' && ! str_starts_with($trimmed, '*')
+                        && ! str_contains($trimmed, '://') && ! in_array('*/'.$trimmed, $paths, true)) {
+                        $paths[] = '*/'.$trimmed;
+                    }
+                }
+
+                return $paths;
+            };
+
+            // Paths may be listed for each host.
+            $hosts = array_filter($paths, fn ($value, $key) => is_string($key) && is_array($value), ARRAY_FILTER_USE_BOTH);
+
+            foreach ($hosts as $host => $list) {
+                $paths[$host] = $withTenants($list);
+            }
+
+            config(['cors.paths' => [...$withTenants(array_diff_key($paths, $hosts)), ...array_intersect_key($paths, $hosts)]]);
+        });
     }
 
     /**
