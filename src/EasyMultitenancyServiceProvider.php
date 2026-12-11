@@ -117,9 +117,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         // Each tenant broadcasts on its own channels (see TenantBroadcaster).
         $this->app->extend(BroadcastManager::class, fn (BroadcastManager $manager, $app) => $manager instanceof TenantBroadcastManager
-            || ! config('easy-multitenancy.broadcasting.tenant_channels', true)
-                ? $manager
-                : new TenantBroadcastManager($app));
+            ? $manager
+            : new TenantBroadcastManager($app));
         $this->app->afterResolving(ExceptionHandler::class, fn (ExceptionHandler $handler) => TenantBroadcaster::explainMisdirectedAuthorizations($handler));
 
         $this->app->singleton('url', function ($app) {

@@ -132,11 +132,10 @@ return [
     ],
 
     'broadcasting' => [
-        // Broadcast the events of each tenant on its own channels
-        // ("private-tenant@acme.orders.1") and authorize, in a tenant, only
-        // the channels of that tenant. Public channels stay public.
-        'tenant_channels' => env('TENANT_BROADCASTING_CHANNELS', true),
-
+        // The events of each tenant are broadcast on its own channels
+        // ("private-tenant@acme.orders.1"); in a tenant, only the channels of
+        // that tenant are authorized. Public channels stay public.
+        //
         // The start of the channel names of every tenant, before the tenant
         // and a dot. Outside tenants, channels starting with it are refused.
         // An empty value falls back to 'tenant@'.

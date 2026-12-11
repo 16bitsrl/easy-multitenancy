@@ -134,7 +134,7 @@ class TenantPage
      */
     protected function broadcastingKey(): ?string
     {
-        if (! config('easy-multitenancy.broadcasting.tenant_channels', true) || ! config('easy-multitenancy.broadcasting.echo_script', true)) {
+        if (! config('easy-multitenancy.broadcasting.echo_script', true)) {
             return null;
         }
 

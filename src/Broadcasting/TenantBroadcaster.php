@@ -60,8 +60,7 @@ class TenantBroadcaster extends Broadcaster
         }
 
         $handler->renderable(function (NotFoundHttpException $e, Request $request) {
-            if (config('easy-multitenancy.broadcasting.tenant_channels', true)
-                && $request->isMethod('POST')
+            if ($request->isMethod('POST')
                 && in_array('/'.$request->path(), self::authorizationPaths(), true)) {
                 Log::warning('easy-multitenancy: a channel authorization was sent to /'.$request->path().', outside tenants, where the app authorizes no channel: channels are authorized in their tenant, at /{tenant}/'.$request->path().'. On tenant pages the script of the package sends the authorizations of Echo there (Pusher or Reverb connections); otherwise set the authEndpoint of Echo to the one of the tenant.', [
                     'channel' => $request->input('channel_name'),
