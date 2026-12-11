@@ -79,6 +79,24 @@ class TenantManager
     protected array $suspended = [];
 
     /**
+     * The tenant left for a while with its transaction open
+     * (leaveForAWhile()): the work done meanwhile (tenant:run, the scheduler)
+     * may enter it and leave it again, the transaction stays open.
+     */
+    protected ?string $heldTransaction = null;
+
+    /**
+     * The singletons of libraries keeping what they read from "the"
+     * database, with the method dropping it: what a tenant read is not
+     * served to the next one by a process serving many (queue workers,
+     * tenant:run, the scheduler, Octane).
+     */
+    protected const LIBRARY_STATE = [
+        // spatie/laravel-permission: the permissions and their roles.
+        'Spatie\\Permission\\PermissionRegistrar' => 'clearPermissionsCollection',
+    ];
+
+    /**
      * The tenants entered while watched (watchEntries()), or null.
      *
      * @var array<string, true>|null
@@ -269,18 +287,26 @@ class TenantManager
     /**
      * Announce the tenant entered, remembering the configuration its listeners
      * change: put back when the tenant is left. A key of the first level
-     * appearing meanwhile is left: the configuration of a provider loaded for
-     * the first time, merged once for the process.
+     * appearing while a service provider is loaded is left: the configuration
+     * of that provider, merged once for the process.
      */
     protected function announcing(Closure $announce): void
     {
         $before = Config::all();
+        $providers = count(app()->getLoadedProviders());
 
         try {
             $announce();
         } finally {
             if ($this->configuration !== null) {
-                foreach ($this->changedKeys($before, Config::all()) as $key) {
+                $after = Config::all();
+                $keys = $this->changedKeys($before, $after);
+
+                if (count(app()->getLoadedProviders()) === $providers) {
+                    array_push($keys, ...array_map('strval', array_keys(array_diff_key($after, $before))));
+                }
+
+                foreach ($keys as $key) {
                     if (! array_key_exists($key, $this->configuration)) {
                         $this->configuration[$key] = Arr::get($before, $key);
                     }
@@ -291,7 +317,8 @@ class TenantManager
 
     /**
      * The keys of the configuration changed, in dot notation: the key changed,
-     * or the one holding a key added or removed.
+     * or the one holding a key added or removed. Keys added at the first
+     * level are left to announcing().
      *
      * @param  array<array-key, mixed>  $before
      * @param  array<array-key, mixed>  $after
@@ -386,17 +413,27 @@ class TenantManager
             };
         }
 
+        $held = $this->heldTransaction;
+
+        if ($this->inTransaction(config('easy-multitenancy.database.connection', 'tenant'))) {
+            $this->heldTransaction = $tenant;
+        }
+
         $this->forget(keepOpenTransaction: true);
 
         $suspended = $this->suspended[$tenant] ?? null;
         unset($this->suspended[$tenant]);
 
-        return function () use ($tenant, $suspended) {
+        return function () use ($tenant, $suspended, $held) {
             if ($suspended !== null) {
                 $this->suspended[$tenant] = $suspended;
             }
 
-            $this->resume($tenant);
+            try {
+                $this->resume($tenant);
+            } finally {
+                $this->heldTransaction = $held;
+            }
         };
     }
 
@@ -461,6 +498,12 @@ class TenantManager
         Once::flush();
 
         $this->mailers->forget($fromCentral);
+
+        foreach (static::LIBRARY_STATE as $abstract => $method) {
+            if (app()->resolved($abstract) && method_exists($instance = app($abstract), $method)) {
+                $instance->{$method}();
+            }
+        }
     }
 
     /**
@@ -546,6 +589,11 @@ class TenantManager
     protected function applyConfiguration(array $values): void
     {
         $locale = config('app.locale');
+
+        // A key holding others first: remembered after them, it may hold
+        // their values in the tenant ("services.stripe" with the secret of
+        // the tenant, after "services.stripe.secret").
+        uksort($values, fn ($a, $b) => substr_count((string) $a, '.') <=> substr_count((string) $b, '.'));
 
         foreach ($values as $key => $value) {
             Config::set($key, $value);
@@ -1500,6 +1548,8 @@ class TenantManager
 
     protected function leave(bool $keepOpenTransaction, bool $restoreConfiguration): void
     {
+        $keepOpenTransaction = $keepOpenTransaction || ($this->heldTransaction !== null && $this->heldTransaction === $this->currentTenant);
+
         if ($this->currentTenant !== null) {
             if ($restoreConfiguration) {
                 $this->suspend($this->currentTenant);
