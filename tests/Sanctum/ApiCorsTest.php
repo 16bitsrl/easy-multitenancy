@@ -40,7 +40,9 @@ it('leaves without cors headers the web pages with an api segment past the first
     app('router')->middleware(['web', 'tenant'])->get('{tenant}/docs/api/intro', fn () => 'web page of the tenant');
     app('router')->middleware(['web', 'tenant'])->get('{tenant}/admin/reports/api/export', fn () => 'web page of the tenant');
     Tenant::centralRoutes(fn ($router) => $router->middleware('web')->get('landing/api/pricing', fn () => 'central web page'));
-    app('router')->getRoutes()->refreshNameLookups();
+    // Central routes first, as once booted: run first in the process, the
+    // route was left under its marker and answered 404.
+    (fn () => $this->reindexRoutes())->call(app()->getProvider(Bit16\EasyMultitenancy\EasyMultitenancyServiceProvider::class));
 
     $response = $this->get($path, ['Origin' => 'https://evil.example']);
 
