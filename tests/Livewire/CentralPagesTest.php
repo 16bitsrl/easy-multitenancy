@@ -125,3 +125,23 @@ it('updates central pages with the route Livewire kept while booting with the ro
     expect(parse_url(updateUriIn($html), PHP_URL_PATH))->toStartWith('/livewire-');
     saveIn($this, $html)->assertOk();
 });
+
+it('refuses on the central endpoint the page of a tenant served on a domain', function () {
+    app('router')->domain('app.example.test')->middleware(['web', 'tenant'])
+        ->get('{tenant}/domain-save', Bit16\EasyMultitenancy\Tests\Fixtures\SaveInTenant::class);
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $central = $this->get('http://app.example.test/central-save')->assertOk()->getContent();
+    $tenant = $this->get('http://app.example.test/acme/domain-save')->assertOk()->getContent();
+
+    // Signed for the central endpoint: the check of the package is the
+    // second line, for a Livewire not signing the update URI.
+    $snapshot = json_decode(snapshotIn($tenant), true);
+    unset($snapshot['checksum']);
+    $snapshot['memo']['update'] = parse_url(updateUriIn($central), PHP_URL_PATH);
+    $snapshot['checksum'] = Checksum::generate($snapshot);
+
+    $this->withHeaders(['X-Livewire' => '1'])->postJson('http://app.example.test'.parse_url(updateUriIn($central), PHP_URL_PATH), [
+        'components' => [['snapshot' => json_encode($snapshot), 'updates' => [], 'calls' => [['method' => 'save', 'params' => [], 'metadata' => []]]]],
+    ])->assertNotFound();
+});

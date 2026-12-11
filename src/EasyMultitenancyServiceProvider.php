@@ -570,38 +570,75 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
             return;
         }
 
-        foreach ($routes->getRoutes() as $route) {
-            $parameter = TenantParameter::of($route);
+        $update = null;
+        $files = [];
 
-            if ($parameter === null || ! str_ends_with((string) $route->getName(), 'livewire.update')) {
+        foreach ($routes->getRoutes() as $route) {
+            $name = (string) $route->getName();
+
+            if (TenantParameter::of($route) === null) {
                 continue;
             }
 
-            $middleware = array_values(array_filter(
-                (array) $route->middleware(),
-                fn ($middleware) => ! in_array($middleware, ['tenant', IdentifyTenant::class, TrackRecentTenant::class], true),
-            ));
-
-            $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/#', '', $route->uri());
-            $central = null;
-
-            // On a slot of its own in the collection, which still indexes the
-            // tenant endpoint under its URI from before prefixing.
-            $this->app->make('tenant')->centralRoutes(function () use ($router, $uri, $middleware, &$central) {
-                $central = $router->post($uri, CentralLivewireUpdateController::class)
-                    ->middleware($middleware)
-                    ->name(CentralLivewireUpdateController::ROUTE);
-            });
-
-            if ($central instanceof Route) {
-                $this->processCentralRoute($central);
+            // The endpoint of the app (Livewire::setUpdateRoute()) is the one
+            // Livewire uses, as its default one's.
+            if (str_ends_with($name, 'livewire.update') && ($update === null || $update->getName() === 'default-livewire.update')) {
+                $update = $route;
+            } elseif (isset(CentralLivewireUpdateController::FILE_ROUTES[$name])) {
+                $files[CentralLivewireUpdateController::FILE_ROUTES[$name]] = $route;
             }
+        }
 
-            $routes->refreshNameLookups();
-            $routes->refreshActionLookups();
-
+        if ($update === null) {
             return;
         }
+
+        $central = [];
+
+        // On slots of their own in the collection, which still indexes the
+        // tenant endpoints under their URI from before prefixing.
+        $this->app->make('tenant')->centralRoutes(function () use ($router, $update, $files, &$central) {
+            $central[] = $this->centralCopyOf($router, $update, CentralLivewireUpdateController::ROUTE, CentralLivewireUpdateController::class);
+
+            // Uploads (WithFileUploads) and their previews.
+            foreach ($files as $name => $route) {
+                $central[] = $this->centralCopyOf($router, $route, $name);
+            }
+        });
+
+        foreach ($central as $route) {
+            $this->processCentralRoute($route);
+        }
+
+        $routes->refreshNameLookups();
+        $routes->refreshActionLookups();
+    }
+
+    /**
+     * A central copy of an endpoint of Livewire, outside tenants.
+     */
+    protected function centralCopyOf(Router $router, Route $route, string $name, ?string $controller = null): Route
+    {
+        $parameter = (string) TenantParameter::of($route);
+        $action = $route->getAction();
+
+        unset($action['prefix'], $action['as'], $action[TenantParameter::ACTION_KEY]);
+
+        if ($controller !== null) {
+            $action['uses'] = $controller;
+            $action['controller'] = $controller;
+        }
+
+        $action['middleware'] = array_values(array_filter(
+            (array) $route->middleware(),
+            fn ($middleware) => ! in_array($middleware, ['tenant', IdentifyTenant::class, TrackRecentTenant::class], true),
+        ));
+
+        $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/#', '', $route->uri());
+
+        return $router->addRoute($route->methods(), $uri, $action)
+            ->setWheres(array_diff_key($route->wheres, [$parameter => true]))
+            ->name($name);
     }
 
     protected function addDefaultCentralHome(): void

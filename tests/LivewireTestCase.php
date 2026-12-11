@@ -5,6 +5,7 @@ namespace Bit16\EasyMultitenancy\Tests;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RegisterTeam;
 use Bit16\EasyMultitenancy\Tests\Fixtures\SaveInTenant;
+use Bit16\EasyMultitenancy\Tests\Fixtures\UploadPhoto;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\View;
 use Livewire\LivewireServiceProvider;
@@ -33,9 +34,11 @@ class LivewireTestCase extends TestCase
 
         $router->middleware('web')->get('teams/new', RegisterTeam::class)->name('teams.new');
         $router->middleware('web')->get('save', SaveInTenant::class)->name('save');
+        $router->middleware('web')->get('upload', UploadPhoto::class)->name('upload');
 
         Tenant::centralRoutes(function (Router $router) {
             $router->middleware('web')->get('central-save', SaveInTenant::class)->name('central.save');
+            $router->middleware('web')->get('central-upload', UploadPhoto::class)->name('central.upload');
         });
     }
 }
