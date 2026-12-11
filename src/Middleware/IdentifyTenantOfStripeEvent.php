@@ -5,6 +5,7 @@ namespace Bit16\EasyMultitenancy\Middleware;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Closure;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -129,7 +130,9 @@ class IdentifyTenantOfStripeEvent
             // A tenant without the table (not migrated yet).
             return false;
         } finally {
-            $connection->disconnect();
+            if ($connection instanceof Connection) {
+                $connection->disconnect();
+            }
         }
     }
 }
