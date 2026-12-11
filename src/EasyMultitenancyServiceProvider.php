@@ -373,7 +373,40 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                 [StartSession::class, AuthenticatesRequests::class, Authenticate::class],
                 IdentifyTenant::class,
             );
+
+            $this->prioritizeStatefulApiAfterTenant($kernel);
         });
+    }
+
+    /**
+     * Sanctum's middleware for the requests of the app's own pages to its
+     * API ($middleware->statefulApi()) starts the session itself, and puts
+     * itself first in the priority list: it would open the central session
+     * (cookie, CSRF token, user) before the tenant is known. It goes right
+     * after the tenant middleware instead. The route groups of a web page
+     * (cookies, then the tenant, then the session) keep their order.
+     */
+    protected function prioritizeStatefulApiAfterTenant(object $kernel): void
+    {
+        $stateful = 'Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful';
+
+        if (! method_exists($kernel, 'getMiddlewarePriority') || ! method_exists($kernel, 'setMiddlewarePriority')) {
+            return;
+        }
+
+        $priority = array_values((array) $kernel->getMiddlewarePriority());
+        $tenantAt = array_search(IdentifyTenant::class, $priority, true);
+        $statefulAt = array_search($stateful, $priority, true);
+
+        if ($tenantAt === false || $statefulAt === false || $statefulAt > $tenantAt) {
+            return;
+        }
+
+        unset($priority[$statefulAt]);
+        $priority = array_values($priority);
+        array_splice($priority, (int) array_search(IdentifyTenant::class, $priority, true) + 1, 0, [$stateful]);
+
+        $kernel->setMiddlewarePriority($priority);
     }
 
     /**
