@@ -269,8 +269,9 @@ Schedule::command('backup:clean')->daily()->everyTenant();    // central by defa
 Commands of the infrastructure run once, outside tenants: those matching `schedule.central_commands`
 (`tenant:*`, `queue:*`, `horizon:*`, `backup:*`, `optimize`, `config:*`...), shell commands
 (`Schedule::exec()`) and jobs kept out of tenants (`GlobalJob`, `queue.excluded_jobs`). A task's
-filters (`when()`, `skip()`) are checked once, outside tenants. Set `TENANT_SCHEDULE_AWARE=false` to
-run every task in the central context only.
+filters (`when()`, `skip()`) are checked once, outside tenants. A callback that loops the tenants
+itself (`Tenant::all()`) belongs in the central context: mark it `->inCentral()`. Set
+`TENANT_SCHEDULE_AWARE=false` to run every task in the central context only.
 
 Why every tenant by default: before the package the scheduled tasks worked on the app's database;
 with the package that data is in the tenants, and the central database has none. Running them
@@ -657,10 +658,12 @@ Streamed responses (`response()->streamDownload()`, `stream()`, `eventStream()`,
 request has left the tenant. So does the work left for after the response: `defer()`, jobs
 dispatched with `dispatchAfterResponse()`, the `terminate()` of middleware.
 
-Configuration changed while a tenant is active (`config([...])`, such as mail settings an app reads
-from the tenant's database) is put back when the tenant changes, values memoized with `once()` are
-forgotten, and mailers and notification channels are built again: a queue worker or an Octane process
-never gives one tenant the settings of the previous one.
+Mail configuration changed while a tenant is active (`config(['mail.from' => ...])`, such as mail
+settings an app reads from the tenant's database) is put back when the tenant changes, values
+memoized with `once()` are forgotten, and mailers and notification channels are built again: a queue
+worker or an Octane process never gives one tenant the sender of the previous one. The rest of the
+configuration is left as the app sets it; list other keys the app sets per tenant in
+`context.restored_config` (`['mail', 'services.stripe']`).
 
 The package works with Filament panels, also with Filament's own tenancy (teams inside each tenant),
 and with `php artisan optimize`.
