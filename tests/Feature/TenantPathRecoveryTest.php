@@ -59,7 +59,9 @@ it('leaves other not found pages alone', function () {
 it('serves the files of public/ under the tenant segment', function () {
     $response = $this->get('/acme/sw.js')->assertOk();
 
-    expect($response->baseResponse->getFile()->getPathname())->toBe(public_path('sw.js'))
+    // The real path: on Windows the temporary folder may be given with its
+    // short name (RUNNER~1).
+    expect($response->baseResponse->getFile()->getPathname())->toBe(realpath(public_path('sw.js')))
         ->and($response->headers->get('Content-Type'))->toContain('javascript');
 
     $this->get('/acme/js/app.js')->assertOk();

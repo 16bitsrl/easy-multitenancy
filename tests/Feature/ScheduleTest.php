@@ -153,7 +153,7 @@ it('collects the garbage of the sessions once, unless they are in the tenant dat
     $inTenants = schedule()->command('session:garbage-collect')->hourly();
     $this->artisan('schedule:list')->assertExitCode(0);
 
-    expect($inTenants->command)->toBe(Application::formatCommandString("tenant:run 'session:garbage-collect'"));
+    expect($inTenants->command)->toBe(Application::formatCommandString('tenant:run '.ProcessUtils::escapeArgument('session:garbage-collect')));
 });
 
 it('keeps running in the other tenants when a callback fails in one, and reports the failure', function () {
@@ -177,7 +177,8 @@ it('runs scheduled artisan commands through tenant:run, central ones as they are
 
     $this->artisan('schedule:list')->assertExitCode(0);
 
-    $inner = "cachet:publish-scheduled --model='App\\Models\\Incident'";
+    // As the scheduler writes it: in single quotes, or double quotes on Windows.
+    $inner = 'cachet:publish-scheduled --model='.ProcessUtils::escapeArgument('App\\Models\\Incident');
 
     expect($tenantCommand->command)->toBe(Application::formatCommandString('tenant:run '.ProcessUtils::escapeArgument($inner)))
         ->and($central->command)->toBe(Application::formatCommandString('queue:prune-failed'))
@@ -232,7 +233,7 @@ it('runs a command of the infrastructure in every tenant when marked', function 
 
     $this->artisan('schedule:list')->assertExitCode(0);
 
-    expect($event->command)->toBe(Application::formatCommandString("tenant:run 'cache:prune-stale-tags'"))
+    expect($event->command)->toBe(Application::formatCommandString('tenant:run '.ProcessUtils::escapeArgument('cache:prune-stale-tags')))
         ->and($central->command)->toBe(Application::formatCommandString('queue:prune-batches'));
 });
 

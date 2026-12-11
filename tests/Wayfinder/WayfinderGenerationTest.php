@@ -44,7 +44,7 @@ function generatedFiles(string $path): array
     $files = [];
 
     foreach (File::allFiles($path) as $file) {
-        $files[$file->getRelativePathname()] = $file->getContents();
+        $files[str_replace('\\', '/', $file->getRelativePathname())] = $file->getContents();
     }
 
     return $files;
