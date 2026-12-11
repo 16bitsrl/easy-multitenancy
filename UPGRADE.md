@@ -77,11 +77,10 @@ back.
 
 The package no longer keeps the tenant of a request in the URL default of the `tenant` parameter.
 `route()` fills the tenant as before, also after the tenant middleware has left the tenant (Livewire's
-update URL), but `URL::getDefaultParameters()['tenant']` no longer gives the tenant inside a tenant
-request: read it with `Tenant::current()`. A URL default the app sets itself for `tenant` belongs to
-the app: on routes with their own `{tenant}` parameter it fills that parameter, and it is no longer
-replaced or cleared at the end of each request or on Octane events. `tenant:upgrade-check` lists code
-reading the URL defaults.
+update URL), and `URL::getDefaultParameters()['tenant']` still gives the tenant inside a tenant
+(prefer `Tenant::current()`). A URL default the app sets itself for `tenant` belongs to the app: it
+is what `getDefaultParameters()` gives, on routes with their own `{tenant}` parameter it fills that
+parameter, and it is no longer replaced or cleared at the end of each request or on Octane events.
 
 ### Work after the response
 
@@ -107,8 +106,8 @@ A disk faked with `Storage::fake()` stays a fake in tenants, with a folder per t
 fake's own: what a tenant request stores is in the fake, not in the app's storage, and the context
 where the disk was faked sees only its own files.
 
-`actingAsTenant()` no longer sets the `tenant` URL default (see above); `route()` includes the tenant
-the test acts as, as before.
+`route()` and `URL::getDefaultParameters()` include the tenant the test acts as
+(`actingAsTenant()`), as before.
 
 ### Routes with their own `tenant` parameter
 
