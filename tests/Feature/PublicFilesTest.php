@@ -80,3 +80,92 @@ it('serves the files of public/ past a catch-all route of the tenant', function 
     'answering 404' => fn () => fn () => abort(404),
     'rendering the app' => fn () => fn () => '<html>app</html>',
 ]);
+
+// Neon V4: browsers encode the names ("my logo.png" is "my%20logo.png").
+it('serves the files with spaces and other encoded characters in their names', function (string $name, string $path) {
+    file_put_contents(public_path($name), 'png');
+
+    $this->get('/acme/'.$path)->assertOk();
+})->with([
+    ['my logo.png', 'my%20logo.png'],
+    ['café.png', 'caf%C3%A9.png'],
+]);
+
+it('serves the media and the documents of public/', function (string $path, string $type) {
+    file_put_contents(public_path($path), 'content');
+
+    expect($this->get('/acme/'.$path)->assertOk()->headers->get('Content-Type'))->toContain($type);
+})->with([
+    ['ping.mp3', 'audio/mpeg'],
+    ['ping.wav', 'audio/wav'],
+    ['ping.ogg', 'audio/ogg'],
+    ['ping.m4a', 'audio/mp4'],
+    ['intro.mp4', 'video/mp4'],
+    ['intro.webm', 'video/webm'],
+    ['intro.vtt', 'text/vtt'],
+    ['manual.pdf', 'application/pdf'],
+    ['legacy.eot', 'application/vnd.ms-fontobject'],
+]);
+
+// The type is the one of the extension, in any case.
+it('serves the files whose extension is written in capitals', function () {
+    file_put_contents(public_path('icons/LOGO.PNG'), 'png');
+
+    expect($this->get('/acme/icons/LOGO.PNG')->assertOk()->headers->get('Content-Type'))->toContain('image/png');
+});
+
+// Source maps give away the sources the build minified: a web server is
+// often set up to keep them from the visitors, which the package cannot see.
+it('does not serve the source maps of public/', function () {
+    file_put_contents(public_path('js/app.js.map'), '{"sources":["app.ts"]}');
+
+    $this->get('/acme/js/app.js.map')->assertNotFound();
+});
+
+it('does not serve what a folder keeps from visitors with its own web.config', function () {
+    mkdir(public_path('private'), 0755, true);
+    file_put_contents(public_path('private/web.config'), '<configuration/>');
+    file_put_contents(public_path('private/data.json'), '{"customers":1}');
+
+    $this->get('/acme/private/data.json')->assertNotFound();
+});
+
+it('does not serve hidden files and the files of hidden folders', function (string $path) {
+    mkdir(public_path('.git'), 0755, true);
+    file_put_contents(public_path('.git/config.json'), '{}');
+    file_put_contents(public_path('.secrets.json'), '{}');
+
+    $this->get('/acme/'.$path)->assertNotFound();
+})->with(['.git/config.json', '.secrets.json', 'js/..%2F.secrets.json']);
+
+// On Windows a backslash separates folders; ":" names a stream or a drive.
+it('does not serve a path with a backslash, a colon or a null byte', function (string $name, string $path) {
+    file_put_contents(public_path($name), 'app');
+
+    $this->get('/acme/'.$path)->assertNotFound();
+})->with([
+    ['js\\app.js', 'js%5Capp.js'],
+    ['js:app.js', 'js%3Aapp.js'],
+]);
+
+// Only the links of filesystems.links that are in public/ are followed.
+it('does not follow into a folder linked by a storage link outside public/', function () {
+    mkdir($this->tenantPath.'/app/private', 0755, true);
+    file_put_contents($this->tenantPath.'/app/private/backup.json', '{"customers":1}');
+    symlink($this->tenantPath.'/app/private', public_path('leak'));
+    config()->set('filesystems.links', [$this->tenantPath.'/app/elsewhere' => $this->tenantPath.'/app/private']);
+    symlink($this->tenantPath.'/app/private', $this->tenantPath.'/app/elsewhere');
+
+    $this->get('/acme/leak/backup.json')->assertNotFound();
+});
+
+// A route of the tenant that is not a catch-all keeps its paths, even where
+// a file of public/ has the same path.
+it('leaves the paths of the other routes of the tenant to them', function () {
+    mkdir(public_path('exports'), 0755, true);
+    file_put_contents(public_path('exports/data.json'), '{"static":true}');
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/exports/{name}', fn (string $name) => 'generated '.$name);
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->get('/acme/exports/data.json')->assertOk()->assertSee('generated data.json');
+});

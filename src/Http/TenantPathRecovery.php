@@ -23,9 +23,10 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  * - a static file of the frontend in public/ asked under the segment of a
  *   tenant ("/acme/sw.js") is served as the web server serves it at the root.
  *   Service workers cannot be redirected, and are scoped to the tenant this
- *   way. Only the files of the frontend (scripts, styles, images, fonts,
- *   manifests), inside public/ or a storage link of the app, outside hidden
- *   files and folders and folders with rules of their own (.htaccess).
+ *   way. Only the static files of the frontend (scripts, styles, images,
+ *   fonts, manifests, audio, video, PDF), inside public/ or a storage link
+ *   of the app, outside hidden files and folders and folders with rules of
+ *   their own (.htaccess, web.config).
  *
  * Other requests (forms, central pages, pages inside a tenant, API endpoints
  * asked without a tenant page calling them) keep their 404. An Inertia visit
@@ -39,14 +40,21 @@ class TenantPathRecovery
     /**
      * The files of the frontend, by extension, with the type they are sent
      * with (guessed from the content, a script would be "text/plain", which
-     * browsers refuse for a service worker or a module).
+     * browsers refuse for a service worker or a module): scripts, styles,
+     * manifests, images, fonts, audio, video and PDF documents. Not the
+     * source maps, which give away the sources: web servers are often set up
+     * to keep them from visitors, which cannot be seen from here.
      */
     protected const TYPES = [
-        'js' => 'text/javascript', 'mjs' => 'text/javascript', 'css' => 'text/css', 'map' => 'application/json',
+        'js' => 'text/javascript', 'mjs' => 'text/javascript', 'css' => 'text/css',
         'json' => 'application/json', 'webmanifest' => 'application/manifest+json', 'txt' => 'text/plain', 'xml' => 'application/xml',
         'ico' => 'image/vnd.microsoft.icon', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif',
-        'svg' => 'image/svg+xml', 'webp' => 'image/webp', 'avif' => 'image/avif',
-        'woff' => 'font/woff', 'woff2' => 'font/woff2', 'ttf' => 'font/ttf', 'otf' => 'font/otf', 'wasm' => 'application/wasm',
+        'svg' => 'image/svg+xml', 'webp' => 'image/webp', 'avif' => 'image/avif', 'cur' => 'image/x-icon',
+        'woff' => 'font/woff', 'woff2' => 'font/woff2', 'ttf' => 'font/ttf', 'otf' => 'font/otf', 'eot' => 'application/vnd.ms-fontobject',
+        'wasm' => 'application/wasm',
+        'mp3' => 'audio/mpeg', 'wav' => 'audio/wav', 'ogg' => 'audio/ogg', 'oga' => 'audio/ogg', 'opus' => 'audio/ogg', 'm4a' => 'audio/mp4',
+        'aac' => 'audio/aac', 'flac' => 'audio/flac', 'mp4' => 'video/mp4', 'm4v' => 'video/mp4', 'webm' => 'video/webm', 'ogv' => 'video/ogg',
+        'vtt' => 'text/vtt', 'pdf' => 'application/pdf',
     ];
 
     /**
@@ -60,7 +68,7 @@ class TenantPathRecovery
             return null;
         }
 
-        [$first, $rest] = array_pad(explode('/', trim($request->path(), '/'), 2), 2, '');
+        [$first, $rest] = $this->segments($request);
 
         return $first === $tenant && $rest !== '' ? $this->publicFile($rest) : null;
     }
@@ -80,12 +88,12 @@ class TenantPathRecovery
             $route = $request->route();
 
             return $first === $current && $rest !== '' && $route instanceof Route && $this->isCatchAll($route)
-                ? $this->publicFile($rest)
+                ? $this->publicFile($this->segments($request)[1])
                 : null;
         }
 
         if (Tenant::isValid($first) && Tenant::exists($first)) {
-            return $rest === '' ? null : $this->publicFile($rest);
+            return $rest === '' ? null : $this->publicFile($this->segments($request)[1]);
         }
 
         // A central route answered 404 itself (a model not found).
@@ -119,6 +127,18 @@ class TenantPathRecovery
         }
 
         return redirect()->to($url);
+    }
+
+    /**
+     * The first segment of the path and the rest, decoded as the web server
+     * reads the names of files ("my%20logo.png" is "my logo.png").
+     *
+     * @return array{0: string, 1: string}
+     */
+    protected function segments(Request $request): array
+    {
+        /** @var array{0: string, 1: string} */
+        return array_pad(explode('/', trim($request->decodedPath(), '/'), 2), 2, '');
     }
 
     /**
@@ -163,7 +183,8 @@ class TenantPathRecovery
     protected function tenantPage(Request $request, string $path): ?Route
     {
         try {
-            $route = app('router')->getRoutes()->match(Request::create($request->getSchemeAndHttpHost().$request->getBaseUrl().$path, 'GET'));
+            // The path below the folder of the app, as the routes have it.
+            $route = app('router')->getRoutes()->match(Request::create($request->getSchemeAndHttpHost().$path, 'GET'));
         } catch (HttpException) {
             return null;
         }
