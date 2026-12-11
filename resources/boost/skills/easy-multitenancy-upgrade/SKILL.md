@@ -106,7 +106,11 @@ otherwise port the customisations onto the current package view.
   Sanctum tokens issued in the central database must be issued again per tenant. To keep an API central,
   ask the user, then use `Tenant::centralRoutes()` or add `'api/*'` to `routes.excluded_patterns`. Fix
   `$request->is('api/*')` checks flagged by the check (`expectsJson()` or `is('*/api/*')`).
-- `schedule:run` runs tasks in every tenant; mark the ones that must run once with `->inCentral()`.
+- `schedule:run` runs tasks in every tenant; the check fails until each task of the app is marked:
+  `->everyTenant()` for tasks on tenant data, `->inCentral()` for tasks on central data or looping the
+  tenants themselves. Ask the user when unsure.
+- Only the `mail` configuration is put back between tenants: if the app sets other keys per tenant
+  (`services.*`), add them to `context.restored_config`.
 - Scout indexes are per tenant: run the `tenant:run "scout:import ..."` commands the check prints.
 - Other local disks in `storage/` or with a `url` get tenant folders: move existing files (ask the user
   first, they are production data).

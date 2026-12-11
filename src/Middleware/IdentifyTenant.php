@@ -105,7 +105,8 @@ class IdentifyTenant
                 return $callback();
             }
 
-            Tenant::identify($tenant);
+            // With what the request configured in it.
+            Tenant::resume($tenant, announce: true);
 
             try {
                 return $callback();
@@ -155,7 +156,8 @@ class IdentifyTenant
             return false;
         }
 
-        // Its listeners already ran when it was identified.
+        // Its listeners already ran when it was identified: it comes back
+        // with the configuration the request left it with.
         Tenant::resume($tenant);
 
         $request->attributes->set(self::AFTER_RESPONSE, true);

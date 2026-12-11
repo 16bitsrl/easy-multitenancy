@@ -286,8 +286,16 @@ Schedule::command('backup:clean')->daily()->everyTenant();   // listed as centra
 A task already written as `Schedule::command('tenant:run "reports:send"')` keeps working (`tenant:*`
 is central). Filters (`when()`, `skip()`, `environments()`) and `withoutOverlapping()` apply to the
 task as a whole, checked once outside tenants. To go back to the previous behaviour, set
-`TENANT_SCHEDULE_AWARE=false` (`schedule.tenant_aware`). `tenant:upgrade-check` lists the tasks that
-now run in every tenant.
+`TENANT_SCHEDULE_AWARE=false` (`schedule.tenant_aware`).
+
+`tenant:upgrade-check` fails until each task of the app now run in every tenant is marked: with
+`->everyTenant()` when it works on the data of each tenant, with `->inCentral()` when it works on
+central data or enters the tenants itself (a callback looping `Tenant::all()`, which would otherwise
+run once per tenant in every tenant). Tasks of libraries are listed without failing: keep one central
+with `schedule.central_commands`. A callback entering the tenants itself is run once anyway, with a
+warning in the log. Jobs that are not tenant aware (`public $tenantAware = false`) run once, outside
+tenants, as `GlobalJob` ones. `schedule:run` called from a web request (`Artisan::call('schedule:run')`
+on hosting without cron) now runs the tasks in every tenant too.
 
 ### Search indexes (breaking)
 
@@ -311,14 +319,29 @@ shipped with the code, files in `public/` whose URLs the app builds itself) stay
 lists them too. To keep every other disk shared, set `TENANT_STORAGE_LOCAL_DISKS=false`
 (`storage.other_local_disks`).
 
-### Configuration changed by a tenant
+### Configuration changed by a tenant (breaking)
 
-Configuration changed at runtime while a tenant is active (`config([...])`, mail settings read from
-the tenant's database) is put back when the tenant is left or another tenant takes over, and the
-mailers and notification channels are built again in each tenant. Before, a queue worker or an
-Octane process kept the first tenant's settings (the sender of its mails) for the next tenants.
-Code that changed the configuration inside a tenant to affect the central context too must do so
-outside the tenant (or in a service provider).
+The mail configuration changed at runtime while a tenant is active (`config(['mail.from' => ...])`,
+mail settings read from the tenant's database) is put back when the tenant is left or another tenant
+takes over, and the mailers, the Markdown renderer and the notification channels are built again in
+each tenant. Before, a queue worker or an Octane process kept the first tenant's settings (the sender
+of its mails) for the next tenants. Code that changed the mail configuration inside a tenant to
+affect the central context too must do so outside the tenant (or in a service provider).
+
+Only `mail` is put back by default; the rest of the configuration stays as the app sets it. If the
+app sets other keys per tenant (`services.stripe.key`, a broadcasting connection), list them in
+`context.restored_config`:
+
+```php
+// config/easy-multitenancy.php
+'context' => [
+    'restored_config' => ['mail', 'services.stripe'],
+],
+```
+
+Set it to `[]` to keep the configuration as it was before 1.2. Transports added with `Mail::extend()`
+and addresses set with `Mail::alwaysTo()` (or `alwaysFrom()`, `alwaysReplyTo()`) outside tenants are
+kept when the mailers are built again.
 
 ### Jobs queued before installing
 

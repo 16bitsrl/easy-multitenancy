@@ -2,7 +2,10 @@
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
+use Illuminate\Console\Command;
+use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\Artisan;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 beforeEach(function () {
     Artisan::command('posts:add {title}', function (string $title) {
@@ -83,3 +86,44 @@ it('reads the command as a shell does, keeping the backslashes of class names', 
     'quote inside single quotes, as escapeshellarg() writes it' => ["posts:add 'it'\\''s'", "it's"],
     'option value' => ['posts:add --no-interaction "a\b"', 'a\b'],
 ]);
+
+// Every tenant runs in one process: what the command object or a scoped
+// service keeps from a tenant must not be served to the next one, as when
+// each tenant ran the command in a process of its own.
+it('runs the command of each tenant on a fresh command object and fresh scoped services', function () {
+    foreach (['acme' => 'Acme post', 'globex' => 'Globex post'] as $tenant => $title) {
+        Tenant::identify($tenant);
+        Post::create(['title' => $title]);
+        Tenant::forget();
+    }
+
+    $this->app->scoped('report.settings', fn () => (object) ['title' => Post::query()->value('title')]);
+
+    $command = new class () extends Command {
+        protected $signature = 'report:titles';
+
+        /** @var array<int, string>|null */
+        protected ?array $titles = null;
+
+        public function handle(): int
+        {
+            $this->titles ??= Post::query()->pluck('title')->all();
+
+            $this->line(Tenant::current().' property='.implode(',', $this->titles).' scoped='.app('report.settings')->title);
+
+            return self::SUCCESS;
+        }
+    };
+
+    $this->app->make(Kernel::class)->registerCommand($command);
+
+    $output = new BufferedOutput();
+    Artisan::call('tenant:run', ['artisan' => 'report:titles'], $output);
+
+    expect($output->fetch())
+        ->toContain('acme property=Acme post scoped=Acme post')
+        ->toContain('globex property=Globex post scoped=Globex post');
+
+    // The command registered by the app is the one it registered.
+    expect(Artisan::all()['report:titles'])->toBe($command);
+});

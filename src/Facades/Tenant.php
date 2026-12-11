@@ -7,7 +7,9 @@ use Illuminate\Support\Facades\Facade;
 /**
  * @method static void identify(string $tenant)
  * @method static void whenIdentified(\Closure $callback)
- * @method static void resume(string $tenant)
+ * @method static void resume(string $tenant, bool $announce = false)
+ * @method static int departures()
+ * @method static void endScope(bool $successful = true)
  * @method static void switchDatabase(string $tenant, string $database)
  * @method static string|null current()
  * @method static string channel(string $name)

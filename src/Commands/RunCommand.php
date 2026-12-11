@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Console\CommandLine;
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Console\Application;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Artisan;
 
@@ -33,26 +34,53 @@ class RunCommand extends Command
 
         // Read as a shell does: Artisan::call() would drop the backslashes
         // of class names ("App\Models\Song" became "AppModelsSong").
-        $command = CommandLine::forArtisan(CommandLine::split((string) $this->argument('artisan')));
+        $arguments = CommandLine::split((string) $this->argument('artisan'));
+        $command = CommandLine::forArtisan($arguments);
+
+        // Each tenant gets the command as the app registered it, as when it
+        // ran in a process of its own: what the command object keeps from a
+        // tenant (a property memoized in handle()) is not served to the next.
+        $application = $this->getApplication();
+        $application = $application instanceof Application ? $application : null;
+        $registered = null;
+
+        try {
+            $registered = $application?->find($arguments[0] ?? '');
+        } catch (\Throwable) {
+            // Artisan::call() reports it below.
+        }
 
         $failed = [];
 
-        foreach ($tenants as $tenant) {
-            $this->components->info("Running in tenant '{$tenant}'");
+        try {
+            foreach ($tenants as $tenant) {
+                $this->components->info("Running in tenant '{$tenant}'");
 
-            Tenant::identify($tenant);
+                if ($registered !== null && $registered !== $this) {
+                    $application?->add(clone $registered);
+                }
 
-            try {
-                $exitCode = Artisan::call($command, [], $this->output);
-            } catch (\Throwable $e) {
-                $this->error($e->getMessage());
                 $exitCode = self::FAILURE;
-            } finally {
-                Tenant::forget();
-            }
 
-            if ($exitCode !== self::SUCCESS) {
-                $failed[] = $tenant;
+                try {
+                    Tenant::identify($tenant);
+
+                    $exitCode = Artisan::call($command, [], $this->output);
+                } catch (\Throwable $e) {
+                    $this->error($e->getMessage());
+                } finally {
+                    // Scoped services resolved in the tenant are its own.
+                    Tenant::endScope($exitCode === self::SUCCESS);
+                    Tenant::forget();
+                }
+
+                if ($exitCode !== self::SUCCESS) {
+                    $failed[] = $tenant;
+                }
+            }
+        } finally {
+            if ($registered !== null && $registered !== $this) {
+                $application?->add($registered);
             }
         }
 

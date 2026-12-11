@@ -1,8 +1,14 @@
 <?php
 
+use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
+use Illuminate\Mail\Events\MessageSent;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
+
+use function Illuminate\Support\defer;
 
 /*
  * Work a tenant request leaves for after its response (defer(), jobs
@@ -49,4 +55,64 @@ it('runs the work after the response of each request in its own tenant', functio
     expect(RecordTenantJob::$seen)->toContain('globex', 'deferred in globex', 'terminated in globex', 'terminating in globex')
         ->not->toContain(null)
         ->not->toContain('terminating in none');
+});
+
+describe('configuration of the tenant in the work after the response', function () {
+    beforeEach(function () {
+        config()->set('mail.from.address', 'central@example.com');
+        $this->seen = [];
+    });
+
+    // The documented way to configure a tenant: a TenantIdentified listener.
+    it('keeps what a TenantIdentified listener configured', function () {
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => config()->set('mail.from.address', "status@{$event->tenant}.example"));
+
+        app('router')->middleware(['web', 'tenant'])->get('{tenant}/work-after-response', function () {
+            $this->seen[] = 'request '.config('mail.from.address');
+            defer(fn () => $this->seen[] = 'deferred '.Tenant::current().' '.config('mail.from.address'));
+            app()->terminating(fn () => $this->seen[] = 'terminating '.Tenant::current().' '.config('mail.from.address'));
+
+            return 'ok';
+        });
+
+        $this->get('/acme/work-after-response')->assertOk();
+
+        expect($this->seen)->toBe([
+            'request status@acme.example',
+            'deferred acme status@acme.example',
+            'terminating acme status@acme.example',
+        ])->and(config('mail.from.address'))->toBe('central@example.com');
+    });
+
+    // Without listeners: a middleware applying the settings of the tenant,
+    // App::setLocale() in a SetLocale middleware.
+    it('keeps what the request configured', function () {
+        app('router')->middleware(['web', 'tenant'])->get('{tenant}/configured-by-request', function () {
+            config()->set('mail.from.address', 'request@acme.example');
+            app()->setLocale('it');
+            defer(fn () => $this->seen[] = config('mail.from.address').' '.app()->getLocale());
+
+            return 'ok';
+        });
+
+        $this->get('/acme/configured-by-request')->assertOk();
+
+        expect($this->seen)->toBe(['request@acme.example it']);
+    });
+
+    it('sends the mail of the work after the response with the sender of the tenant', function () {
+        config()->set('mail.default', 'array');
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => config()->set('mail.from.address', "status@{$event->tenant}.example"));
+        Event::listen(MessageSent::class, fn (MessageSent $event) => $this->seen[] = $event->message->getFrom()[0]->getAddress());
+
+        app('router')->middleware(['web', 'tenant'])->get('{tenant}/mail-after-response', function () {
+            defer(fn () => Mail::raw('later', fn ($m) => $m->to('user@example.com')->subject('x')));
+
+            return 'ok';
+        });
+
+        $this->get('/acme/mail-after-response')->assertOk();
+
+        expect($this->seen)->toBe(['status@acme.example']);
+    });
 });

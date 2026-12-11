@@ -2,10 +2,12 @@
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordGlobalJob;
+use Bit16\EasyMultitenancy\Tests\Fixtures\RecordOptedOutJob;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
 use Illuminate\Console\Application;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\WithConsoleEvents;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ProcessUtils;
 
 /*
@@ -57,6 +59,75 @@ it('dispatches scheduled jobs in every tenant, global jobs once', function () {
 
     expect(RecordTenantJob::$seen)->toBe(['acme', 'globex'])
         ->and(RecordGlobalJob::$seen)->toBe([null]);
+});
+
+it('dispatches global jobs once also when named or described', function () {
+    config()->set('queue.default', 'sync');
+    schedule()->job(new RecordGlobalJob())->everyMinute()->name('nightly-cleanup');
+    schedule()->job(RecordGlobalJob::class)->everyMinute()->description('Clean up every tenant');
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect(RecordGlobalJob::$seen)->toBe([null, null]);
+});
+
+it('dispatches once the jobs kept out of tenants with $tenantAware = false', function () {
+    config()->set('queue.default', 'sync');
+    RecordOptedOutJob::$seen = [];
+    schedule()->job(new RecordOptedOutJob())->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect(RecordOptedOutJob::$seen)->toBe([null]);
+});
+
+// A task written for the previous releases, looping over the tenants itself
+// (the only way to run a callback in tenants before 1.2).
+it('runs once a callback entering the tenants itself, and warns', function () {
+    $this->createTenant('initech');
+    Log::spy();
+
+    schedule()->call(function () {
+        foreach (Tenant::all() as $tenant) {
+            Tenant::identify($tenant);
+            $this->seen[] = $tenant;
+            Tenant::forget();
+        }
+    })->everyMinute()->name('digest');
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech'])
+        ->and(Tenant::current())->toBeNull();
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context) => str_contains($message, '->inCentral()') && $context['task'] === 'digest')->once();
+});
+
+it('runs in every tenant a callback running a global job synchronously', function () {
+    config()->set('queue.default', 'sync');
+
+    schedule()->call(function () {
+        RecordGlobalJob::dispatchSync();
+        $this->seen[] = Tenant::current();
+    })->everyMinute();
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme', 'globex'])
+        ->and(RecordGlobalJob::$seen)->toBe([null, null]);
+});
+
+it('collects the garbage of the sessions once, unless they are in the tenant databases', function () {
+    $event = schedule()->command('session:garbage-collect')->daily();
+    $this->artisan('schedule:list')->assertExitCode(0);
+
+    expect($event->command)->toBe(Application::formatCommandString('session:garbage-collect'));
+
+    config()->set('easy-multitenancy.session.use_tenant_db', true);
+    $inTenants = schedule()->command('session:garbage-collect')->hourly();
+    $this->artisan('schedule:list')->assertExitCode(0);
+
+    expect($inTenants->command)->toBe(Application::formatCommandString("tenant:run 'session:garbage-collect'"));
 });
 
 it('keeps running in the other tenants when a callback fails in one, and reports the failure', function () {
@@ -139,18 +210,45 @@ it('leaves the schedule as it is when tenant scheduling is turned off', function
         ->and($command->command)->toBe(Application::formatCommandString('reports:send'));
 });
 
-it('notes in tenant:upgrade-check where the scheduled tasks run', function () {
+it('fails tenant:upgrade-check until the tasks of the app now run in every tenant are marked', function () {
     schedule()->command('reports:send')->daily();
     schedule()->command('queue:prune-failed')->daily();
     schedule()->call(fn () => null)->daily()->name('cleanup')->inCentral();
+    schedule()->call(fn () => null)->daily()->name('refresh-stats');
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
-        ->expectsOutputToContain('Scheduled tasks now run in every tenant')
+        ->expectsOutputToContain('Scheduled tasks of the app now run in every tenant')
         ->expectsOutputToContain('reports:send')
+        ->expectsOutputToContain('refresh-stats')
+        ->expectsOutputToContain('->everyTenant()')
         ->doesntExpectOutputToContain('2>&1')
         ->doesntExpectOutputToContain('queue:prune-failed')
         ->doesntExpectOutputToContain('cleanup')
+        ->assertExitCode(1);
+});
+
+it('passes tenant:upgrade-check once the tasks of the app are marked', function () {
+    schedule()->command('reports:send')->daily()->everyTenant();
+    schedule()->call(fn () => null)->daily()->name('cleanup')->inCentral();
+    schedule()->job(new RecordTenantJob())->daily()->everyTenant();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->doesntExpectOutputToContain('Scheduled tasks')
+        ->assertExitCode(0);
+});
+
+// Libraries register their own tasks (Cachet's notifications, the
+// framework's model:prune): the app cannot mark them, and they work on the
+// data the app had, now in each tenant.
+it('only notes in tenant:upgrade-check the tasks of libraries now run in every tenant', function () {
+    schedule()->command('model:prune')->daily();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('Scheduled tasks of libraries now run in every tenant')
+        ->expectsOutputToContain('model:prune')
         ->assertExitCode(0);
 });
 
@@ -161,5 +259,19 @@ it('names once in tenant:upgrade-check the scheduled jobs of the same class', fu
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
         ->expectsOutputToContain(RecordTenantJob::class.' (2 tasks)')
-        ->assertExitCode(0);
+        ->assertExitCode(1);
+});
+
+it('tells in tenant:upgrade-check to keep central the callbacks entering the tenants themselves', function () {
+    schedule()->call(function () {
+        foreach (Tenant::all() as $tenant) {
+            Tenant::identify($tenant);
+            Tenant::forget();
+        }
+    })->daily()->name('digest');
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('digest (enters the tenants itself: mark it ->inCentral())')
+        ->assertExitCode(1);
 });

@@ -61,7 +61,10 @@ it('broadcasts queued events on the channels of their tenant, from a worker', fu
     expect($this->broadcastChannels())->toBe(['private-tenant@acme.orders.1', 'private-tenant@globex.orders.2']);
 });
 
-it('broadcasts on the channels of the next tenant of a process with the configuration of the app, whatever a tenant changed', function () {
+it('broadcasts on the channels of the next tenant of a process with the configuration of the app, when what a tenant changed is put back', function () {
+    // Put back when leaving a tenant: only the mail configuration by default.
+    config()->set('easy-multitenancy.context.restored_config', ['mail', 'broadcasting', 'easy-multitenancy.broadcasting']);
+
     Tenant::identify('acme');
     config()->set('easy-multitenancy.broadcasting.channel_prefix', 'acme-own@');
     config()->set('broadcasting.default', 'log');

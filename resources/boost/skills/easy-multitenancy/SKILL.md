@@ -119,8 +119,9 @@ Tenant::centralRoutes(function () {
   never build tenant paths by hand.
 - Laravel Scout indexes are per tenant (`scout.prefix` gets `acme_`): import with
   `php artisan tenant:run "scout:import 'App\Models\Post'"`.
-- Configuration changed at runtime in a tenant is put back when the tenant changes, and mailers are
-  rebuilt per tenant: set tenant-specific config inside the tenant, not once at boot.
+- Mail configuration changed at runtime in a tenant is put back when the tenant changes, and mailers are
+  rebuilt per tenant: set tenant-specific mail config inside the tenant, not once at boot. Other keys set
+  per tenant are put back only when listed in `context.restored_config`.
 
 ## Queues
 
@@ -136,8 +137,10 @@ Tenant::centralRoutes(function () {
 - `schedule:run` runs every scheduled task in every tenant (commands through `tenant:run`, callbacks and
   jobs in each tenant in turn); no `tenant:run` needed in `routes/console.php`.
 - Once, outside tenants: commands in `schedule.central_commands` (`tenant:*`, `queue:*`, `backup:*`,
-  `optimize`...), shell commands, `GlobalJob` jobs and tasks marked `->inCentral()`. `->everyTenant()`
-  runs a central-listed command in every tenant. `TENANT_SCHEDULE_AWARE=false` turns it off.
+  `optimize`...), shell commands, `GlobalJob` or `$tenantAware = false` jobs and tasks marked
+  `->inCentral()`. `->everyTenant()` runs a central-listed command in every tenant.
+  `TENANT_SCHEDULE_AWARE=false` turns it off.
+- Mark callbacks that loop `Tenant::all()` themselves, or work on central data, with `->inCentral()`.
 
 ## Running code for a tenant outside a request
 

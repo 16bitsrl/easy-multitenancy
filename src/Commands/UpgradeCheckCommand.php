@@ -433,6 +433,12 @@ class UpgradeCheckCommand extends Command
 
     /**
      * Before v1.2 schedule:run ran every task once, on the central database.
+     * The package cannot tell whether a task of the app works on the data of
+     * a tenant or on central data (renewals, invoices), or enters the tenants
+     * itself, as tasks written before v1.2 did: run once in every tenant,
+     * these would repeat their effects. Each one must be marked. Tasks of
+     * libraries (the app cannot mark them) worked on the app's data, now in
+     * each tenant: noted.
      */
     protected function checkSchedule(): void
     {
@@ -443,25 +449,47 @@ class UpgradeCheckCommand extends Command
         $placement = app(TenantSchedule::class);
         $prefix = Application::formatCommandString('');
         $tasks = [];
+        $libraries = [];
 
         foreach (app(Schedule::class)->events() as $event) {
-            if ($placement->runsInEveryTenant($event)) {
-                $summary = (string) ($event->description ?? $event->command ?? $event->getSummaryForDisplay());
-                $tasks[] = str_starts_with($summary, $prefix) ? substr($summary, strlen($prefix)) : $summary;
+            if (! $placement->runsInEveryTenant($event) || TenantSchedule::markOf($event) !== null) {
+                continue;
+            }
+
+            $summary = (string) ($event->description ?? $event->command ?? $event->getSummaryForDisplay());
+            $summary = str_starts_with($summary, $prefix) ? substr($summary, strlen($prefix)) : $summary;
+
+            if ($placement->isOfLibrary($event)) {
+                $libraries[] = $summary;
+            } else {
+                $tasks[] = $placement->entersTenants($event) ? $summary.' (enters the tenants itself: mark it ->inCentral())' : $summary;
             }
         }
 
-        // Jobs are named after their class: several of a class read as one.
+        foreach ($this->countedTasks($tasks) as $task) {
+            $this->findings['Scheduled tasks of the app now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant). Before v1.2 they ran once, on the central database. Mark each one with ->everyTenant() to run it in every tenant, or with ->inCentral() to run it once outside tenants (a task working on central data, or entering the tenants itself)'][] = $task;
+        }
+
+        if ($libraries !== []) {
+            $this->notes[] = 'Scheduled tasks of libraries now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): '.$this->listOf($this->countedTasks($libraries)).'. Before v1.2 they ran once, on the central database. Keep a command central by adding it to schedule.central_commands.';
+        }
+    }
+
+    /**
+     * Jobs are named after their class: several of a class read as one.
+     *
+     * @param  array<int, string>  $tasks
+     * @return array<int, string>
+     */
+    protected function countedTasks(array $tasks): array
+    {
         $counts = array_count_values($tasks);
-        $tasks = array_map(
+
+        return array_map(
             fn (string $task, int $count) => $count > 1 ? $task.' ('.$count.' tasks)' : $task,
             array_keys($counts),
             $counts,
         );
-
-        if ($tasks !== []) {
-            $this->notes[] = 'Scheduled tasks now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): '.$this->listOf($tasks).'. Before v1.2 they ran once, on the central database. Mark with ->inCentral() a task that must run once: one working on central data, or looping over the tenants itself.';
-        }
     }
 
     /**
