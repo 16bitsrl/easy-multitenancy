@@ -2,8 +2,8 @@
 
 namespace Bit16\EasyMultitenancy\Commands\Concerns;
 
+use Bit16\EasyMultitenancy\Support\FilePath;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -31,7 +31,7 @@ trait SeedsTenants
             report($e);
 
             $this->components->error("Seeding failed for tenant '{$tenant}': {$e->getMessage()}");
-            $this->line('  at '.Str::chopStart($e->getFile(), base_path().'/').':'.$e->getLine());
+            $this->line('  at '.FilePath::relativeTo($e->getFile(), base_path()).':'.$e->getLine());
             $this->reportPartialSeeding($tenant, $class);
 
             return false;

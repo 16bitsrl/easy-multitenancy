@@ -9,6 +9,7 @@ use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Scheduling\TenantSchedule;
+use Bit16\EasyMultitenancy\Support\FilePath;
 use Illuminate\Console\Application;
 use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Schedule;
@@ -202,7 +203,7 @@ class UpgradeCheckCommand extends Command
             return $function->class.'@'.$function->getName();
         }
 
-        return $this->t('closure', ['location' => Str::chopStart((string) $function->getFileName(), base_path().'/').':'.$function->getStartLine()]);
+        return $this->t('closure', ['location' => FilePath::relativeTo((string) $function->getFileName(), base_path()).':'.$function->getStartLine()]);
     }
 
     protected function checkSourceCode(): void
@@ -221,7 +222,7 @@ class UpgradeCheckCommand extends Command
                     continue;
                 }
 
-                $relative = Str::chopStart($file->getPathname(), base_path().'/');
+                $relative = FilePath::relativeTo($file->getPathname(), base_path());
                 $content = (string) file_get_contents($file->getPathname());
 
                 foreach (preg_split('/\R/', $content) ?: [] as $index => $line) {
@@ -371,7 +372,7 @@ class UpgradeCheckCommand extends Command
             $content = $file->getExtension() === 'php' ? $file->getContents() : '';
 
             if (str_contains($content, 'Tenant::') && ! str_contains($content, 'InteractsWithTenants')) {
-                $files[] = Str::chopStart($file->getPathname(), base_path().'/');
+                $files[] = FilePath::relativeTo($file->getPathname(), base_path());
             }
         }
 
@@ -490,8 +491,8 @@ class UpgradeCheckCommand extends Command
 
                 $source = (string) file_get_contents($original);
                 $published = $file->getContents();
-                $view = Str::chopStart($file->getPathname(), base_path().'/');
-                $default = Str::chopStart($original, base_path().'/');
+                $view = FilePath::relativeTo($file->getPathname(), base_path());
+                $default = FilePath::relativeTo($original, base_path());
 
                 if (str_contains($source, 'easy-multitenancy::') && ! str_contains($published, 'easy-multitenancy::')) {
                     $this->findings[$this->t('sections.views')][] = $this->t('view_texts', ['view' => $view, 'default' => $default]);

@@ -5,6 +5,7 @@
 - Inertia SSR: with `inertiajs/inertia-laravel` 3.0 to 3.5.1, Inertia reuses the first server-rendered page of an application instance, so a test rendering pages of two tenants with SSR gets the first tenant's HTML twice (each request of a web server has its own instance and is not affected). Inertia 3.5.2 fixes it; the package now runs its tests with Inertia 3.5.2 or later.
 - The package runs its tests with `livewire/livewire` 4.4.12 or later, which binds a component to the update URL it was rendered with. Apps are not affected: the package does not require Livewire, and refuses updates of a page of another tenant with earlier versions too.
 - Windows: the other local disks of the app in `storage/` (a disk with the root `storage_path('app/images')`) now get a folder for each tenant, as on other systems: the path compared with `storage_path()` mixed `\` and `/`, so these disks were shared by every tenant, and `tenant:upgrade-check` listed them among the shared ones.
+- Windows: `tenant:upgrade-check` and `tenant:seed` (the file of a failed seeder) give the files of the app relative to its folder, as on other systems (`bootstrap/app.php:4`), instead of their full path.
 
 ## 2.0.0 - 2026-12-11
 
