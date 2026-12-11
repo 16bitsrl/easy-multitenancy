@@ -5,6 +5,7 @@ namespace Bit16\EasyMultitenancy\Http;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
+use Bit16\EasyMultitenancy\Support\FilePath;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -254,7 +255,7 @@ class TenantPathRecovery
         $roots = [$public];
 
         foreach ((array) config('filesystems.links', []) as $link => $target) {
-            if (is_string($link) && is_string($target) && ($linked = realpath($link)) !== false && str_starts_with($link, public_path().DIRECTORY_SEPARATOR)) {
+            if (is_string($link) && is_string($target) && ($linked = realpath($link)) !== false && FilePath::isWithin($link, public_path())) {
                 $roots[] = $linked;
             }
         }

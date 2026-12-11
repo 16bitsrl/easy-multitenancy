@@ -8,6 +8,7 @@ use Bit16\EasyMultitenancy\Events\DatabaseSwitched;
 use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Events\TenantNotFound;
 use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
+use Bit16\EasyMultitenancy\Support\FilePath;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\DatabaseStore;
@@ -1530,9 +1531,7 @@ class TenantManager
             return false;
         }
 
-        $root = rtrim((string) ($disk['root'] ?? storage_path('app')), '/').'/';
-
-        return str_starts_with($root, rtrim(storage_path(), '/').'/') || ! empty($disk['url']);
+        return FilePath::isWithin((string) ($disk['root'] ?? storage_path('app')), storage_path()) || ! empty($disk['url']);
     }
 
     protected function storageSegment(string $tenant): string
