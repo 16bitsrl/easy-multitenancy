@@ -183,8 +183,17 @@ it('keeps the listener given once to a singleton of the app that registers anoth
 
     workInTenants(MixedAuditJob::class, ['acme', 'globex']);
 
+    $inJobs = MixedAuditor::$heard;
+
+    // Built again by the first stand-in, in an event of a tenant.
+    MixedAuditor::$heard = [];
+    Tenant::identify('acme');
+    event('listening.mixed');
+    Tenant::forget();
+
     // The listener registered again by the singleton comes after the others.
-    expect(MixedAuditor::$heard)->toEqualCanonicalizing(['own in acme', 'given in acme', 'own in globex', 'given in globex']);
+    expect($inJobs)->toEqualCanonicalizing(['own in acme', 'given in acme', 'own in globex', 'given in globex'])
+        ->and(MixedAuditor::$heard)->toEqualCanonicalizing(['own in acme', 'given in acme']);
 });
 
 it('does not pile up the wildcard listeners of a singleton of the app', function () {
