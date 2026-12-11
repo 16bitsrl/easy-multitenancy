@@ -61,6 +61,7 @@ use Inertia\Ssr\ExcludesSsrPaths;
 use Inertia\Ssr\Gateway;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Inertia\Ssr\HasHealthCheck;
+use Bit16\EasyMultitenancy\Pulse\TenantUsers as TenantPulseUsers;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -110,6 +111,11 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->registerInertiaSsrGateway();
         $this->registerInertiaTenantVersion();
+
+        // The users of Laravel Pulse, kept central, get their tenant.
+        if (interface_exists(\Laravel\Pulse\Contracts\ResolvesUsers::class)) {
+            $this->app->extend(\Laravel\Pulse\Contracts\ResolvesUsers::class, fn ($users) => $users instanceof TenantPulseUsers ? $users : new TenantPulseUsers($users));
+        }
 
         // Each tenant broadcasts on its own channels (see TenantBroadcaster).
         $this->app->extend(BroadcastManager::class, fn (BroadcastManager $manager, $app) => $manager instanceof TenantBroadcastManager
