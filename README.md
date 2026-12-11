@@ -131,7 +131,6 @@ return [
     ],
 
     'broadcasting' => [
-        'tenant_channels' => env('TENANT_BROADCASTING_CHANNELS', true),
         'channel_prefix' => env('TENANT_BROADCASTING_CHANNEL_PREFIX', 'tenant@'),
         'echo_script' => env('TENANT_BROADCASTING_ECHO_SCRIPT', true),
     ],
@@ -628,12 +627,12 @@ refused.
 - **Public channels are public.** They get the tenant prefix too, but anyone who knows the name can
   listen: never send tenant data on them.
 - **Users signed in on the socket** (Pusher's user authentication) get the tenant in their id
-  (`tenant@acme.1`): send to `Tenant::channel((string) $user->id)`.
+  (`tenant@acme.1`), and so do the members of presence channels: send to
+  `Tenant::channel((string) $user->id)`.
 - Authorizations refused for a name without the tenant, or sent to an authorization endpoint outside
   tenants, are logged as warnings.
 - `TENANT_BROADCASTING_CHANNEL_PREFIX` changes the start of the names (`tenant@`); outside tenants,
-  channels starting with it are refused. `TENANT_BROADCASTING_CHANNELS=false` keeps the channels
-  shared by every tenant, as before.
+  channels starting with it are refused.
 
 ### AI assistants (Laravel Boost)
 

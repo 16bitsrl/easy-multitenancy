@@ -227,7 +227,8 @@ those guards.
 - **Users signed in on the socket** (Pusher's user authentication, `/broadcasting/user-auth`): in a
   tenant their id gets the tenant (`tenant@acme.1`), so user 1 of two tenants are two users for
   Pusher. Server code sending to a user (`$pusher->sendToUser()`) passes
-  `Tenant::channel((string) $user->id)`.
+  `Tenant::channel((string) $user->id)`. The members of presence channels get the same id (the
+  `user_id` of Pusher's members); the user data of `here()` and `joining()` does not change.
 
 What goes wrong is logged as a warning: an authorization in a tenant for a name without the tenant
 (refused with 403), and an authorization sent without the tenant to `/broadcasting/auth`, or to the
@@ -237,9 +238,8 @@ app's own authorization endpoint of tenants (404).
 gives the tenant to Echo's channels, unless the app broadcasts nothing (`log` or `null` connection).
 
 The start of the names is `broadcasting.channel_prefix` (`TENANT_BROADCASTING_CHANNEL_PREFIX`,
-`tenant@`): outside tenants, channels starting with it are refused. To keep the previous behaviour,
-where every tenant shares the same channels, set `TENANT_BROADCASTING_CHANNELS=false`
-(`broadcasting.tenant_channels`).
+`tenant@`): outside tenants, channels starting with it are refused. No setting keeps the channels
+shared by every tenant.
 
 ### Ziggy
 
