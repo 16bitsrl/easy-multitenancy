@@ -61,6 +61,21 @@ it('broadcasts queued events on the channels of their tenant, from a worker', fu
     expect($this->broadcastChannels())->toBe(['private-tenant@acme.orders.1', 'private-tenant@globex.orders.2']);
 });
 
+it('broadcasts on the channels of the next tenant of a process with the configuration of the app, whatever a tenant changed', function () {
+    Tenant::identify('acme');
+    config()->set('easy-multitenancy.broadcasting.channel_prefix', 'acme-own@');
+    config()->set('broadcasting.default', 'log');
+
+    Tenant::identify('globex');
+    broadcast(new OrderShipped(2));
+    Tenant::forget();
+
+    expect($this->broadcastChannels())->toBe(['private-tenant@globex.orders.2', 'presence-tenant@globex.room.1', 'tenant@globex.stats'])
+        ->and(config('easy-multitenancy.broadcasting.channel_prefix'))->toBe('tenant@');
+
+    $this->get('/globex/page')->assertSee('"pusher-key","tenant@",', false);
+});
+
 it('leaves the channels of events broadcast outside tenants as they are', function () {
     Broadcast::connection()->broadcast(['private-central.orders'], 'Ping');
 
@@ -92,8 +107,8 @@ it('authorizes channels in the tenant of the request only', function () {
 });
 
 it('refuses tenant channels outside tenants, and keeps authorizing the others there', function () {
-    authorizeChannel($this, '/api/broadcasting/auth', 'private-tenant@acme.orders.1')->assertForbidden();
-    authorizeChannel($this, '/api/broadcasting/auth', 'private-central.orders')->assertOk();
+    authorizeChannel($this, '/central/broadcasting/auth', 'private-tenant@acme.orders.1')->assertForbidden();
+    authorizeChannel($this, '/central/broadcasting/auth', 'private-central.orders')->assertOk();
 });
 
 it('names a channel of the current tenant for the frontend', function () {
@@ -155,7 +170,7 @@ it('keeps apart the channels of the app named like those of a tenant', function 
     expect($this->broadcastChannels())->toBe([$channel]);
 
     authorizeChannel($this, '/acme/broadcasting/auth', $channel)->assertOk();
-    authorizeChannel($this, '/api/broadcasting/auth', 'private-tenant.5.alerts')->assertOk();
+    authorizeChannel($this, '/central/broadcasting/auth', 'private-tenant.5.alerts')->assertOk();
 });
 
 it('logs why it refuses, in a tenant, a channel named without the tenant', function () {
@@ -184,4 +199,18 @@ it('logs channel authorizations sent outside tenants, where the app has none', f
     $this->post('/missing/auth')->assertNotFound();
 
     Log::shouldHaveReceived('warning')->once();
+});
+
+it('authorizes the channels of a tenant at the authorization endpoint of the API, in the tenant', function () {
+    authorizeChannel($this, '/acme/api/broadcasting/auth', 'private-tenant@acme.orders.1')->assertOk();
+    authorizeChannel($this, '/acme/api/broadcasting/auth', 'private-tenant@globex.orders.1')->assertForbidden();
+});
+
+it('logs channel authorizations sent to the authorization endpoint of the API without the tenant', function () {
+    Log::spy();
+
+    $this->post('/api/broadcasting/auth', ['channel_name' => 'private-orders.1', 'socket_id' => '1.2'])->assertNotFound();
+
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context) => str_contains($message, 'at /{tenant}/api/broadcasting/auth')
+        && $context === ['channel' => 'private-orders.1'])->once();
 });

@@ -332,7 +332,7 @@ class UpgradeCheckCommand extends Command
             && is_string($connection['key'] ?? null) && $connection['key'] !== '';
 
         if ($renamed) {
-            $this->notes[] = 'Echo keeps the channel names of the app on tenant pages ('.implode(', ', $packages).' in package.json): a script the package adds to them gives the tenant to the channels of the '.$connection['driver'].' connection and sends their authorizations to /{tenant}/broadcasting/auth. With a Content-Security-Policy the script needs Vite::useCspNonce(). An authEndpoint or authorizer on another path (such as /api/broadcasting/auth), central channels listened to from tenant pages and Pusher\'s transports other than WebSocket (xhr_streaming, xhr_polling) need the names of Tenant::channel().';
+            $this->notes[] = 'Echo keeps the channel names of the app on tenant pages ('.implode(', ', $packages).' in package.json): a script the package adds to them gives the tenant to the channels of the '.$connection['driver'].' connection and sends their authorizations to the tenant (/{tenant}/broadcasting/auth, or the app\'s own authorization endpoint of tenants, such as /{tenant}/api/broadcasting/auth). With a Content-Security-Policy the script needs Vite::useCspNonce(). An authEndpoint or authorizer on a path that is not a tenant route, central channels listened to from tenant pages and Pusher\'s transports other than WebSocket (xhr_streaming, xhr_polling) need the names of Tenant::channel().';
 
             return;
         }

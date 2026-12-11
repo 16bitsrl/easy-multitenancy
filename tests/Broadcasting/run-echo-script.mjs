@@ -109,6 +109,7 @@ xhr('/broadcasting/auth', 'socket_id=1.2&channel_name=private-orders.1');
 xhr('http://localhost/broadcasting/auth', 'socket_id=1.2&channel_name=presence-tenant%40acme.room.1');
 xhr('/broadcasting/user-auth', 'socket_id=1.2');
 xhr('/api/broadcasting/auth', 'socket_id=1.2&channel_name=private-orders.1');
+xhr('/central/broadcasting/auth', 'socket_id=1.2&channel_name=private-orders.1');
 xhr('https://example.com/broadcasting/auth', 'socket_id=1.2&channel_name=private-orders.1');
 xhr('/orders', 'channel_name=private-orders.1');
 await W.fetch('/broadcasting/auth', { method: 'POST', body: 'socket_id=1.2&channel_name=presence-room.1' });

@@ -4,11 +4,12 @@
 // tenants. On the WebSocket connections of the app's key only (not Vite's,
 // not other sites'): the channels the page subscribes to, unsubscribes from or
 // whispers on get the tenant, and the messages received on them lose it. The
-// channel authorizations (/broadcasting/auth, on this site) go to the tenant,
+// channel authorizations (/broadcasting/auth, or the app's own endpoint in
+// tenants such as /api/broadcasting/auth, on this site) go to the tenant,
 // for the channel with the tenant. Names already with the tenant of the page
 // are left as they are. Runs once per window; a page of another tenant
 // running it again only changes the tenant.
-(function (w, tenant, base, key, prefix) {
+(function (w, tenant, base, key, prefix, paths) {
     var NativeWebSocket = w.WebSocket;
 
     if (typeof NativeWebSocket !== 'function') {
@@ -23,7 +24,9 @@
 
     var state = { tenant: tenant };
     var types = ['private-encrypted-', 'private-', 'presence-'];
-    var authPaths = ['/broadcasting/auth', '/broadcasting/user-auth'];
+    // Where Echo posts authorizations, without the tenant: Echo's defaults and
+    // the app's endpoints in tenants ("/api/broadcasting/auth").
+    var authPaths = paths || ['/broadcasting/auth', '/broadcasting/user-auth'];
 
     var split = function (channel) {
         for (var i = 0; i < types.length; i++) {

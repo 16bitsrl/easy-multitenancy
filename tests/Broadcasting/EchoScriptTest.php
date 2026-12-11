@@ -45,7 +45,10 @@ it('lets Echo keep the channel names of the app without tenants, on the connecti
             'POST http://localhost/acme/broadcasting/auth socket_id=1.2&channel_name=private-tenant%40acme.orders.1',
             'POST http://localhost/acme/broadcasting/auth socket_id=1.2&channel_name=presence-tenant%40acme.room.1',
             'POST http://localhost/acme/broadcasting/user-auth socket_id=1.2',
-            'POST /api/broadcasting/auth socket_id=1.2&channel_name=private-orders.1',
+            // The authorization endpoint of the API, a tenant route.
+            'POST http://localhost/acme/api/broadcasting/auth socket_id=1.2&channel_name=private-tenant%40acme.orders.1',
+            // An authorization endpoint outside tenants.
+            'POST /central/broadcasting/auth socket_id=1.2&channel_name=private-orders.1',
             'POST https://example.com/broadcasting/auth socket_id=1.2&channel_name=private-orders.1',
             'POST /orders channel_name=private-orders.1',
             'POST http://localhost/acme/broadcasting/auth socket_id=1.2&channel_name=presence-tenant%40acme.room.1',
@@ -71,7 +74,7 @@ it('renames once when the script runs again, for the tenant of the last page', f
 })->skip(fn () => ! BroadcastingTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the script.');
 
 it('adds the script to tenant pages of apps broadcasting with Pusher or Reverb only', function () {
-    $this->get('/acme/page')->assertSee('"tenant@");</script>', false)->assertSee('"pusher-key"', false);
+    $this->get('/acme/page')->assertSee('"tenant@",["/broadcasting/auth","/broadcasting/user-auth","/api/broadcasting/auth"]);</script>', false)->assertSee('"pusher-key"', false);
     $this->get('/page')->assertDontSee('<script', false);
     $this->get('/acme/channel-name')->assertDontSee('<script', false);
 

@@ -55,8 +55,11 @@ class BroadcastingTestCase extends TestCase
         parent::defineRoutes($router);
 
         Broadcast::routes();
+        // The authorization endpoint of the API (withBroadcasting(..., ['prefix' => 'api'])):
+        // a tenant route, as the rest of the API.
+        Broadcast::routes(['prefix' => 'api', 'middleware' => ['web']]);
         // An authorization endpoint outside tenants.
-        Tenant::centralRoutes(fn () => Broadcast::routes(['prefix' => 'api', 'middleware' => ['web']]));
+        Tenant::centralRoutes(fn () => Broadcast::routes(['prefix' => 'central', 'middleware' => ['web']]));
 
         Broadcast::channel('orders.{order}', fn (User $user, int $order) => $user->getKey() === $order);
         Broadcast::channel('room.{room}', fn (User $user) => ['id' => $user->getKey()]);

@@ -58,7 +58,7 @@ class TenantPage
         }
 
         if (($key = $this->broadcastingKey()) !== null) {
-            $tags .= $this->script('echo-channels', [$tenant, rtrim($request->getBasePath(), '/'), $key, TenantBroadcaster::prefix('')]);
+            $tags .= $this->script('echo-channels', [$tenant, rtrim($request->getBasePath(), '/'), $key, TenantBroadcaster::prefix(''), TenantBroadcaster::authorizationPaths()]);
         }
 
         $sent = (string) $response->getContent();
@@ -152,7 +152,7 @@ class TenantPage
     /**
      * An inline script of resources/js, called with the given arguments.
      *
-     * @param  array<int, string>  $arguments
+     * @param  array<int, string|array<int, string>>  $arguments
      */
     protected function script(string $name, array $arguments): string
     {

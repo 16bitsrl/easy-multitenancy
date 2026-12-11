@@ -3,7 +3,9 @@
 namespace Bit16\EasyMultitenancy\Broadcasting;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Closure;
+use Illuminate\Broadcasting\BroadcastController;
 use Illuminate\Broadcasting\Broadcasters\Broadcaster;
 use Illuminate\Contracts\Broadcasting\Broadcaster as BroadcasterContract;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -33,6 +35,13 @@ class TenantBroadcaster extends Broadcaster
      */
     protected const TYPES = ['private-encrypted-', 'private-', 'presence-', 'private:', 'presence:'];
 
+    /**
+     * The authorization paths of each route collection.
+     *
+     * @var \WeakMap<\Illuminate\Routing\RouteCollectionInterface, array<int, string>>|null
+     */
+    protected static ?\WeakMap $authorizationPaths = null;
+
     public function __construct(
         protected BroadcasterContract $inner,
     ) {
@@ -52,14 +61,49 @@ class TenantBroadcaster extends Broadcaster
         $handler->renderable(function (NotFoundHttpException $e, Request $request) {
             if (config('easy-multitenancy.broadcasting.tenant_channels', true)
                 && $request->isMethod('POST')
-                && in_array($request->path(), ['broadcasting/auth', 'broadcasting/user-auth'], true)) {
-                Log::warning('easy-multitenancy: a channel authorization was sent to /broadcasting/auth, outside tenants, where the app authorizes no channel: channels are authorized in their tenant, at /{tenant}/broadcasting/auth. On tenant pages the script of the package sends the authorizations of Echo there (Pusher or Reverb connections); otherwise set the authEndpoint of Echo to the one of the tenant.', [
+                && in_array('/'.$request->path(), self::authorizationPaths(), true)) {
+                Log::warning('easy-multitenancy: a channel authorization was sent to /'.$request->path().', outside tenants, where the app authorizes no channel: channels are authorized in their tenant, at /{tenant}/'.$request->path().'. On tenant pages the script of the package sends the authorizations of Echo there (Pusher or Reverb connections); otherwise set the authEndpoint of Echo to the one of the tenant.', [
                     'channel' => $request->input('channel_name'),
                 ]);
             }
 
             return null;
         });
+    }
+
+    /**
+     * Where Echo posts channel authorizations from a tenant page, without the
+     * tenant: Echo's own endpoints, and those the app authorizes channels at
+     * in tenants ("/api/broadcasting/auth", for an app registering them with
+     * the API, which is a tenant route).
+     *
+     * @return array<int, string>
+     */
+    public static function authorizationPaths(): array
+    {
+        $routes = app('router')->getRoutes();
+        self::$authorizationPaths ??= new \WeakMap();
+
+        if (isset(self::$authorizationPaths[$routes])) {
+            return self::$authorizationPaths[$routes];
+        }
+
+        $paths = ['/broadcasting/auth', '/broadcasting/user-auth'];
+
+        foreach ($routes->getRoutes() as $route) {
+            $parameter = TenantParameter::of($route);
+            $uri = ltrim($route->uri(), '/');
+            $start = '{'.$parameter.'}/';
+
+            if ($parameter !== null
+                && str_starts_with(ltrim($route->getActionName(), '\\'), BroadcastController::class.'@')
+                && str_starts_with($uri, $start)
+                && ! str_contains($rest = substr($uri, strlen($start)), '{')) {
+                $paths[] = '/'.$rest;
+            }
+        }
+
+        return self::$authorizationPaths[$routes] = array_values(array_unique($paths));
     }
 
     public function inner(): BroadcasterContract
