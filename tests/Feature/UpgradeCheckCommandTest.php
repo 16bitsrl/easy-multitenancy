@@ -4,7 +4,7 @@ use Illuminate\Support\Facades\View;
 
 /*
  * tenant:upgrade-check points at the code an app must change when moving to
- * v1, and exits with a failure code while anything is left to fix.
+ * 2.0, and exits with a failure code while anything is left to fix.
  */
 
 beforeEach(function () {
@@ -497,5 +497,104 @@ it('gives the paths of the app relative to its folder', function () {
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
         ->expectsOutputToContain('{tenant}/legacy/{item} → closure in tests/TestCase.php:')
+        ->assertExitCode(1);
+});
+
+// Round 9: what changed in 2.0 that the check can find in the code of the app.
+it('flags app classes overriding methods of the package that changed and calls to beginJob() alone', function () {
+    file_put_contents($this->scanPath.'/Manager.php', <<<'PHP'
+        <?php
+        class Manager extends \Bit16\EasyMultitenancy\Managers\TenantManager
+        {
+            protected function setCachePrefix(string $tenant): void {}
+            public function forget(): void {}
+        }
+        PHP);
+    file_put_contents($this->scanPath.'/Worker.php', <<<'PHP'
+        <?php
+        app(QueueTenantInjector::class)->beginJob($job);
+        PHP);
+    file_put_contents($this->scanPath.'/StrictWorker.php', <<<'PHP'
+        <?php
+        $injector->beginJob($job);
+        $injector->failJobWithoutTenant($job);
+        PHP);
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Manager.php:4 overrides TenantManager::setCachePrefix(), which 2.0 no longer has nor calls')
+        ->expectsOutputToContain('Manager.php:5 overrides TenantManager::forget(), whose signature changed in 2.0: forget(bool $keepOpenTransaction = false): void')
+        ->expectsOutputToContain('Worker.php:2 calls QueueTenantInjector::beginJob()')
+        ->doesntExpectOutputToContain('StrictWorker.php')
+        ->assertExitCode(1);
+});
+
+it('notes the uses of once(), of paths left out of the CSRF check, of the route of Cashier and of a Content Security Policy', function () {
+    file_put_contents($this->scanPath.'/app.php', <<<'PHP'
+        <?php
+        $middleware->validateCsrfTokens(except: ['webhooks/*']);
+        $settings = once(fn () => Setting::all());
+        $url = route('cashier.webhook');
+        $response->headers->set('Content-Security-Policy', "default-src 'self'");
+        PHP);
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('app.php use once()')
+        ->expectsOutputToContain('The paths left out of the CSRF check (')
+        ->expectsOutputToContain("link route('cashier.webhook')")
+        ->expectsOutputToContain('does not call Vite::useCspNonce()')
+        ->assertExitCode(0);
+
+    file_put_contents($this->scanPath.'/AppServiceProvider.php', "<?php\nVite::useCspNonce();\n");
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->doesntExpectOutputToContain('useCspNonce')
+        ->assertExitCode(0);
+});
+
+it('notes the scheduled commands whose locks take new names', function () {
+    app(\Illuminate\Console\Scheduling\Schedule::class)->command('reports:send')->daily()->withoutOverlapping()->everyTenant();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('the locks of withoutOverlapping() and onOneServer() take new names: reports:send')
+        ->assertExitCode(0);
+});
+
+it('flags well-known URLs served in each tenant by a published config', function () {
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/.well-known/passkey-endpoints', fn () => '{}');
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain("add '.well-known/*' to routes.excluded_patterns")
+        ->assertExitCode(1);
+});
+
+it('notes the tests of the app using tenants without the testing trait', function () {
+    config()->set('easy-multitenancy.testing.tenants_only_with_trait', true);
+    $this->app->setBasePath($this->tenantPath);
+    mkdir($this->tenantPath.'/tests/Feature', 0755, true);
+    file_put_contents($this->tenantPath.'/tests/Feature/OrdersTest.php', "<?php\nTenant::identify('acme');\n");
+    file_put_contents($this->tenantPath.'/tests/Feature/InvoicesTest.php', "<?php\nuse InteractsWithTenants;\nTenant::identify('acme');\n");
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('without the InteractsWithTenants trait: tests/Feature/OrdersTest.php.')
+        ->assertExitCode(0);
+
+    file_put_contents($this->tenantPath.'/tests/Pest.php', "<?php\nuses(InteractsWithTenants::class)->in('Feature');\n");
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->doesntExpectOutputToContain('InteractsWithTenants')
+        ->assertExitCode(0);
+});
+
+it('speaks the language of the app', function () {
+    app()->setLocale('it');
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Azioni delle rotte che si aspettano ancora il tenant come argomento')
+        ->expectsOutputToContain('{tenant}/legacy/{item} → closure in')
         ->assertExitCode(1);
 });

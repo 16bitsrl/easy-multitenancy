@@ -106,7 +106,7 @@ it('dispatches once the jobs of queue.excluded_jobs and queue.excluded_patterns'
 ]);
 
 // A task written for the previous releases, looping over the tenants itself
-// (the only way to run a callback in tenants before 1.2).
+// (the only way to run a callback in tenants in 1.x).
 it('runs once a callback entering the tenants itself, and warns', function () {
     $this->createTenant('initech');
     Log::spy();

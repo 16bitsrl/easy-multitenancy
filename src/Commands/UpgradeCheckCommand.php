@@ -10,6 +10,7 @@ use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Scheduling\TenantSchedule;
 use Illuminate\Console\Application;
+use Illuminate\Console\Scheduling\CallbackEvent;
 use Illuminate\Console\Scheduling\Schedule;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Closure;
@@ -26,8 +27,8 @@ use ReflectionMethod;
 use ReflectionNamedType;
 
 /**
- * Lists what an application has to change when upgrading to v1. It only
- * reads: nothing is modified. Exits with a failure code while anything is
+ * Lists what an application has to change when upgrading from 0.x or 1.x to
+ * 2.0. It only reads: nothing is modified. Exits with a failure code while anything is
  * left to fix, so it can run in CI. Behaviour changes that need no fix, only
  * a check, are listed as notes and do not fail it.
  */
@@ -36,7 +37,7 @@ class UpgradeCheckCommand extends Command
     protected $signature = 'tenant:upgrade-check
         {--path=* : Directories to scan for code (default: app, bootstrap, routes, resources/views)}';
 
-    protected $description = 'Find code and data that need changes for easy-multitenancy v1';
+    protected $description = 'Find code and data that need changes for easy-multitenancy 2.0';
 
     /** @var array<string, array<int, string>> */
     protected array $findings = [];
@@ -44,11 +45,31 @@ class UpgradeCheckCommand extends Command
     /** @var array<int, string> */
     protected array $notes = [];
 
+    /**
+     * The files of the app using what changed in 2.0 without anything to fix,
+     * by use (see readCode()).
+     *
+     * @var array<string, array<int, string>>
+     */
+    protected array $uses = [];
+
+    /**
+     * The methods of the package that changed in 2.0 (their signature, or
+     * null when removed), by class: an app class overriding them breaks.
+     */
+    protected const CHANGED_METHODS = [
+        'TenantManager' => ['forget' => 'forget(bool $keepOpenTransaction = false): void', 'setCachePrefix' => null],
+        'QueueTenantInjector' => ['leaveTenant' => 'leaveTenant(bool $keepOpenTransaction = false): void'],
+        'TenantUrlGenerator' => ['resolveTenant' => 'resolveTenant(): ?string', 'prefixGeneratedUrl' => 'prefixGeneratedUrl(string $url, string $tenant, bool $absolute): string'],
+        'CreateTenantCommand' => ['createDefaultUser' => 'createDefaultUser(string $tenant, string $email, ?string $password = null): array|string'],
+    ];
+
     public function handle(): int
     {
         // The command object is reused when called again in one process.
         $this->findings = [];
         $this->notes = [];
+        $this->uses = [];
 
         $this->checkRouteActions();
         $this->checkSourceCode();
@@ -66,9 +87,10 @@ class UpgradeCheckCommand extends Command
         $this->checkLocalDisks();
         $this->checkQueuedJobs();
         $this->checkEcho();
+        $this->checkTests();
 
         if ($this->notes !== []) {
-            $this->components->warn('Behaviour changes to check (nothing to fix)');
+            $this->components->warn($this->t('notes'));
 
             foreach ($this->notes as $note) {
                 $this->line('  • '.$note);
@@ -78,7 +100,7 @@ class UpgradeCheckCommand extends Command
         }
 
         if ($this->findings === []) {
-            $this->components->info('Nothing to upgrade: this application is ready for easy-multitenancy v1.');
+            $this->components->info($this->t('ready'));
 
             return self::SUCCESS;
         }
@@ -94,7 +116,7 @@ class UpgradeCheckCommand extends Command
             $this->newLine();
         }
 
-        $this->components->error('Fix the items above, then run this command again.');
+        $this->components->error($this->t('fix'));
 
         return self::FAILURE;
     }
@@ -138,15 +160,16 @@ class UpgradeCheckCommand extends Command
             $required = array_filter($scalar, fn ($argument) => ! $argument->isOptional());
 
             if ($declaresTenant || count($required) > count($names) - 1) {
-                $this->findings['Route actions that still expect the tenant argument (remove it and use Tenant::current())'][] =
-                    "{$route->uri()} → {$this->describeAction($route, $function)} declares \${$parameter}";
+                $this->findings[$this->t('sections.route_actions')][] = $this->t('route_action', [
+                    'uri' => $route->uri(),
+                    'action' => $this->describeAction($function),
+                    'parameter' => $parameter,
+                ]);
             }
         }
 
         if ($renamed !== []) {
-            $name = TenantParameter::name();
-
-            $this->notes[] = "These routes have their own \"{$name}\" parameter (a Filament panel with tenancy, for instance), which they keep: the tenant segment takes another name there, the first one below, and route() fills it with the current tenant: ".$this->listOf($renamed);
+            $this->notes[] = $this->t('renamed_routes', ['name' => TenantParameter::name(), 'routes' => $this->listOf($renamed)]);
         }
     }
 
@@ -169,13 +192,13 @@ class UpgradeCheckCommand extends Command
         return null;
     }
 
-    protected function describeAction(Route $route, ReflectionFunctionAbstract $function): string
+    protected function describeAction(ReflectionFunctionAbstract $function): string
     {
         if ($function instanceof ReflectionMethod) {
             return $function->class.'@'.$function->getName();
         }
 
-        return 'closure in '.Str::chopStart((string) $function->getFileName(), base_path().'/').':'.$function->getStartLine();
+        return $this->t('closure', ['location' => Str::chopStart((string) $function->getFileName(), base_path().'/').':'.$function->getStartLine()]);
     }
 
     protected function checkSourceCode(): void
@@ -183,9 +206,9 @@ class UpgradeCheckCommand extends Command
         $parameter = preg_quote(config('easy-multitenancy.routes.parameter', 'tenant'), '/');
 
         $patterns = [
-            "/route\\(\\s*['\"]{$parameter}['\"]\\s*\\)|->parameter\\(\\s*['\"]{$parameter}['\"]/" => 'reads the tenant from the route: use Tenant::current()',
-            "/disk\\(\\s*['\"]tenant['\"]\\s*\\)/" => 'uses the removed "tenant" disk: use the disks listed in storage.disks, they are tenant-scoped',
-            '/\b(shouldRestoreTenant|restoreTenant|cleanupTenant)\s*\(/' => 'calls a removed QueueTenantInjector method: use beginJob() / endJob()',
+            "/route\\(\\s*['\"]{$parameter}['\"]\\s*\\)|->parameter\\(\\s*['\"]{$parameter}['\"]/" => $this->t('code.route_tenant'),
+            "/disk\\(\\s*['\"]tenant['\"]\\s*\\)/" => $this->t('code.tenant_disk'),
+            '/\b(shouldRestoreTenant|restoreTenant|cleanupTenant)\s*\(/' => $this->t('code.queue_methods'),
         ];
 
         foreach ($this->scanPaths() as $directory) {
@@ -200,13 +223,106 @@ class UpgradeCheckCommand extends Command
                 foreach (preg_split('/\R/', $content) ?: [] as $index => $line) {
                     foreach ($patterns as $pattern => $message) {
                         if (preg_match($pattern, $line)) {
-                            $this->findings['Code to update'][] = $relative.':'.($index + 1).' '.$message;
+                            $this->findings[$this->t('sections.code')][] = $relative.':'.($index + 1).' '.$message;
                         }
                     }
                 }
 
                 $this->checkPathComparisons($relative, $content);
+                $this->readCode($relative, $content);
             }
+        }
+
+        foreach (['once', 'csrf', 'cashier'] as $use) {
+            if (isset($this->uses[$use])) {
+                $this->notes[] = $this->t($use, ['files' => $this->listOf($this->uses[$use])]);
+            }
+        }
+
+        if (isset($this->uses['csp']) && ! isset($this->uses['nonce'])) {
+            $this->notes[] = $this->t('csp', ['files' => $this->listOf($this->uses['csp'])]);
+        }
+    }
+
+    /**
+     * What a file of the app uses that changed in 2.0: calls and overrides
+     * to fix, and uses to note (once(), the paths left out of the CSRF check,
+     * the route of Cashier's webhook, a Content Security Policy).
+     */
+    protected function readCode(string $relative, string $content): void
+    {
+        $line = fn (int $offset) => $relative.':'.(substr_count($content, "\n", 0, $offset) + 1);
+
+        if (preg_match('/(?<![\w$>:])once\(\s*(?:fn|function|static)\b/', $content)) {
+            $this->uses['once'][] = $relative;
+        }
+
+        if (preg_match('/validateCsrfTokens\(\s*except\s*:/', $content)
+            || (preg_match('/VerifyCsrfToken|ValidateCsrfToken|PreventRequestForgery/', $content) && preg_match('/\$except\s*=\s*\[\s*[\'"]/', $content))) {
+            $this->uses['csrf'][] = $relative;
+        }
+
+        if (preg_match('/[\'"]cashier\.webhook[\'"]/', $content)) {
+            $this->uses['cashier'][] = $relative;
+        }
+
+        if (preg_match('/Content-Security-Policy|Spatie\\\\Csp\\\\/i', $content)) {
+            $this->uses['csp'][] = $relative;
+        }
+
+        if (str_contains($content, 'useCspNonce(')) {
+            $this->uses['nonce'][] = $relative;
+        }
+
+        if (preg_match('/->beginJob\s*\(/', $content, $call, PREG_OFFSET_CAPTURE) && ! str_contains($content, 'failJobWithoutTenant(')) {
+            $this->findings[$this->t('sections.code')][] = $line($call[0][1]).' '.$this->t('code.begin_job');
+        }
+
+        foreach (self::CHANGED_METHODS as $class => $methods) {
+            if (! preg_match('/\bextends\s+\\\\?(?:[\w\\\\]+\\\\)?'.$class.'\b/', $content)) {
+                continue;
+            }
+
+            foreach ($methods as $method => $signature) {
+                if (preg_match('/function\s+'.$method.'\s*\(/', $content, $definition, PREG_OFFSET_CAPTURE)) {
+                    $this->findings[$this->t('sections.code')][] = $line($definition[0][1]).' '.($signature === null
+                        ? $this->t('code.overrides_removed', ['method' => $class.'::'.$method])
+                        : $this->t('code.overrides', ['method' => $class.'::'.$method, 'signature' => $signature]));
+                }
+            }
+        }
+    }
+
+    /**
+     * Tests without the InteractsWithTenants trait now see the app without
+     * tenant routes, as before the package was installed.
+     */
+    protected function checkTests(): void
+    {
+        $folder = base_path('tests');
+
+        if (! config('easy-multitenancy.testing.tenants_only_with_trait', true) || ! is_dir($folder)) {
+            return;
+        }
+
+        foreach (['TestCase.php', 'Pest.php'] as $base) {
+            if (str_contains((string) @file_get_contents($folder.'/'.$base), 'InteractsWithTenants')) {
+                return;
+            }
+        }
+
+        $files = [];
+
+        foreach (File::allFiles($folder) as $file) {
+            $content = $file->getExtension() === 'php' ? $file->getContents() : '';
+
+            if (str_contains($content, 'Tenant::') && ! str_contains($content, 'InteractsWithTenants')) {
+                $files[] = Str::chopStart($file->getPathname(), base_path().'/');
+            }
+        }
+
+        if ($files !== []) {
+            $this->notes[] = $this->t('tests', ['files' => $this->listOf($files)]);
         }
     }
 
@@ -235,9 +351,9 @@ class UpgradeCheckCommand extends Command
             $routes = $this->routesOfPatterns($patterns[1]);
 
             if ($routes['tenant']) {
-                $this->findings['Code to update'][] = $line.' compares the request path, which in a tenant starts with the tenant ("acme/api/users"): add the pattern with the tenant segment ("api/*", "*/api/*"), or use routeIs()';
+                $this->findings[$this->t('sections.code')][] = $line.' '.$this->t('code.path_comparison');
             } elseif (! $routes['central']) {
-                $this->notes[] = $line.' compares the request path with patterns of no route: in a tenant the path starts with the tenant ("acme/api/users"). If this code runs in tenants, add the pattern with the tenant segment ("*/api/*"), or use routeIs()';
+                $this->notes[] = $this->t('path_comparison_note', ['line' => $line]);
             }
         }
     }
@@ -288,19 +404,17 @@ class UpgradeCheckCommand extends Command
             $name = basename($file, $extension);
 
             if (! Tenant::isValid($name)) {
-                $this->findings['Tenant databases with a name that is no longer valid (rename the file to a valid identifier)'][] =
-                    "{$name} ({$file})";
+                $this->findings[$this->t('sections.invalid_names')][] = "{$name} ({$file})";
             } elseif (Tenant::isReserved($name)) {
-                $this->findings['Tenants named like a path the app serves (rename them with tenant:rename)'][] =
-                    "{$name} ({$file}): its pages are still served and route() links them, but URLs built from a path of the app starting with its name miss the tenant: in it, url('/{$name}/x') and redirect('/{$name}/x') give /{$name}/x instead of /{$name}/{$name}/x";
+                $this->findings[$this->t('sections.reserved_names')][] = $this->t('reserved_name', ['name' => $name, 'file' => $file]);
             }
         }
     }
 
     /**
-     * Views published before v1 have fixed (Italian) texts instead of the
+     * Views published before 1.0 have fixed (Italian) texts instead of the
      * translations the package views use now. A tenant picker published
-     * before v1.2 drops the page it was asked to continue to ("to").
+     * before 2.0 drops the page it was asked to continue to ("to").
      */
     protected function checkPublishedViews(): void
     {
@@ -326,20 +440,18 @@ class UpgradeCheckCommand extends Command
                 $default = Str::chopStart($original, base_path().'/');
 
                 if (str_contains($source, 'easy-multitenancy::') && ! str_contains($published, 'easy-multitenancy::')) {
-                    $this->findings['Published views to update'][] =
-                        "{$view} has fixed texts: compare it with {$default}, or delete it to use the default view, which follows the app language.";
+                    $this->findings[$this->t('sections.views')][] = $this->t('view_texts', ['view' => $view, 'default' => $default]);
                 }
 
                 if (str_contains($source, 'name="to"') && ! str_contains($published, 'name="to"')) {
-                    $this->findings['Published views to update'][] =
-                        "{$view} has no \"to\" field: links to tenant pages made outside tenants land on the tenant root instead of the page. Add the field from {$default}, or delete the view to use the default one.";
+                    $this->findings[$this->t('sections.views')][] = $this->t('view_to', ['view' => $view, 'default' => $default]);
                 }
             }
         }
     }
 
     /**
-     * Until v1.2 the default config excluded the route named "home" from
+     * In 1.x the default config excluded the route named "home" from
      * tenant prefixing. Laravel's starter kits name their "/" welcome page
      * "home" and link it to tenant routes (login, register), so it failed
      * outside a tenant. A published config still carries that exclusion.
@@ -354,14 +466,11 @@ class UpgradeCheckCommand extends Command
             return;
         }
 
-        $uri = trim($route->uri(), '/');
-
-        $this->findings['Routes kept central by the previous default config'][] =
-            "routes.excluded_routes keeps the route \"home\" (/{$uri}) central: remove \"home\" from config/easy-multitenancy.php so it becomes each tenant's page (\"/\" then shows the tenant picker), or register it with Tenant::centralRoutes() if it must stay central and links only to central routes.";
+        $this->findings[$this->t('sections.previous_config')][] = $this->t('home_excluded', ['uri' => trim($route->uri(), '/')]);
     }
 
     /**
-     * Until v1.2 the default config kept the route named "home" central. With
+     * In 1.x the default config kept the route named "home" central. With
      * the config not published, it now becomes each tenant's page and "/"
      * shows the tenant picker, with nothing to fix: worth a check.
      */
@@ -375,7 +484,7 @@ class UpgradeCheckCommand extends Command
             return;
         }
 
-        $this->notes[] = "The route \"home\" is now the page of each tenant at /{$route->uri()}, and \"/\" shows the tenant picker: until v1.2 it stayed central. If it must stay central, register it with Tenant::centralRoutes() (it must then link only to central routes).";
+        $this->notes[] = $this->t('home_tenant', ['uri' => $route->uri()]);
     }
 
     /**
@@ -387,20 +496,19 @@ class UpgradeCheckCommand extends Command
         // The option sharing the channels of every tenant is gone: it opened
         // the private channels of a tenant to the users of the others.
         if (config('easy-multitenancy.broadcasting.tenant_channels') === false) {
-            $this->flagTenantChannels('is set to false, which no longer shares the channels of every tenant', 'config/easy-multitenancy.php and .env');
+            $this->flagTenantChannels($this->t('tenant_channels_false'), $this->t('tenant_channels_config'));
         }
 
         if (! file_exists(base_path('routes/channels.php'))) {
             return;
         }
 
-        $this->notes[] = 'Events broadcast in a tenant now go to the channels of that tenant ("private-orders.1" becomes "'.TenantBroadcaster::channelOf('acme', 'private-orders.1').'"), authorized at /{tenant}/broadcasting/auth only. Clients other than the pages of the app (mobile apps, other services) subscribe to the name given by Tenant::channel(\'orders.1\'), with the authorization endpoint of the tenant.';
+        $this->notes[] = $this->t('channels', ['example' => TenantBroadcaster::channelOf('acme', 'private-orders.1')]);
     }
 
     protected function flagTenantChannels(string $how, string $where): void
     {
-        $this->findings['Configuration that no longer applies'][] =
-            "broadcasting.tenant_channels (TENANT_BROADCASTING_CHANNELS) {$how}: each tenant broadcasts on its own channels. Remove it from {$where}; broadcast what every tenant shares from outside tenants (a job marked as global), on central channels.";
+        $this->findings[$this->t('sections.config_gone')][] = $this->t('tenant_channels', ['how' => $how, 'where' => $where]);
     }
 
     /**
@@ -421,14 +529,16 @@ class UpgradeCheckCommand extends Command
             && in_array($connection['driver'] ?? null, ['pusher', 'reverb'], true)
             && is_string($connection['key'] ?? null) && $connection['key'] !== '';
 
+        $list = implode(', ', $packages);
+
         if ($renamed) {
-            $this->notes[] = 'Echo keeps the channel names of the app on tenant pages ('.implode(', ', $packages).' in package.json): a script the package adds to them gives the tenant to the channels of the '.$connection['driver'].' connection and sends their authorizations to the tenant (/{tenant}/broadcasting/auth, or the app\'s own authorization endpoint of tenants, such as /{tenant}/api/broadcasting/auth). With a Content-Security-Policy the script needs Vite::useCspNonce(). An authEndpoint or authorizer on a path that is not a tenant route, central channels listened to from tenant pages and Pusher\'s transports other than WebSocket (xhr_streaming, xhr_polling) need the names of Tenant::channel().';
+            $this->notes[] = $this->t('echo_script', ['packages' => $list, 'driver' => $connection['driver']]);
 
             return;
         }
 
         if ($this->frontendNamesTenantChannels()) {
-            $this->notes[] = 'Echo is used ('.implode(', ', $packages).' in package.json) and the frontend names the channels of the tenant itself: check that every channel it listens to in a tenant has the tenant, as Tenant::channel() gives it, and that it is authorized at /{tenant}/broadcasting/auth.';
+            $this->notes[] = $this->t('echo_frontend', ['packages' => $list]);
 
             return;
         }
@@ -437,13 +547,15 @@ class UpgradeCheckCommand extends Command
         // driver (Koel unless Pusher is set up), or has no connection (no
         // config/broadcasting.php, nor BROADCAST_CONNECTION): nothing breaks.
         if (! is_array($connection) || in_array($connection['driver'] ?? null, ['log', 'null'], true)) {
-            $this->notes[] = 'Echo is in package.json ('.implode(', ', $packages).'), but the app broadcasts nothing ('.(is_array($connection) ? 'the '.$connection['driver'].' connection' : 'no broadcasting connection').'). Once it broadcasts with Pusher or Reverb, a script the package adds to tenant pages gives the tenant to the channels of Echo; with another connection, listen to the names given by Tenant::channel() with authEndpoint /{tenant}/broadcasting/auth.';
+            $this->notes[] = $this->t('echo_silent', [
+                'packages' => $list,
+                'connection' => is_array($connection) ? $this->t('echo_connection', ['driver' => $connection['driver']]) : $this->t('echo_no_connection'),
+            ]);
 
             return;
         }
 
-        $this->findings['Echo listens to channels without the tenant'][] =
-            implode(', ', $packages).' in package.json: in a tenant, events go to the channels of the tenant ("orders.1" is "'.TenantBroadcaster::channelOf('acme', 'orders.1').'" in acme). Echo\'s private and presence channels are refused (403) and its public channels receive nothing, without errors. Broadcast with a Pusher or Reverb connection (the package then renames the channels of Echo on tenant pages), or listen to the name given by Tenant::channel(\'orders.1\') with authEndpoint /{tenant}/broadcasting/auth.';
+        $this->findings[$this->t('sections.echo')][] = $this->t('echo', ['packages' => $list, 'example' => TenantBroadcaster::channelOf('acme', 'orders.1')]);
     }
 
     /**
@@ -489,7 +601,7 @@ class UpgradeCheckCommand extends Command
     }
 
     /**
-     * Before v1.2 the default config excluded "api/*" from tenant prefixing:
+     * In 1.x the default config excluded "api/*" from tenant prefixing:
      * the app's API answered outside tenants, on the central database, while
      * url('/') in a tenant page, from which a frontend builds the API URLs,
      * has the tenant. It is now served in each tenant.
@@ -513,47 +625,54 @@ class UpgradeCheckCommand extends Command
         }
 
         if ($tenant !== []) {
-            $this->notes[] = 'The routes of the app\'s API are now served in each tenant, at /{tenant}/api/... (before v1.2 "api/*" was excluded from tenants, and they read the central database): '.$this->listOf($tenant).'. API clients call them with the tenant in the URL and authenticate with the tokens of that tenant (Sanctum keeps them in the tenant database), or, from the pages of the app, with the session of the tenant. Cross-origin requests are answered there too: each path of cors.paths also holds right after the segment of a tenant ("acme/api/*"), and so does each path left out of the CSRF check (validateCsrfTokens(except: [...])). To keep an API central, register it with Tenant::centralRoutes() or add \'api/*\' to routes.excluded_patterns.';
+            $this->notes[] = $this->t('api_tenant', ['routes' => $this->listOf($tenant)]);
         }
 
         $patterns = (array) config('easy-multitenancy.routes.excluded_patterns', []);
 
         if ($central !== [] && array_intersect(['api/*', 'api*'], $patterns) !== []) {
-            $this->notes[] = 'routes.excluded_patterns keeps "api/*" central (the default before v1.2): '.$this->listOf($central).' read the central database, also when a tenant page calls them, and url(\'/\') in a tenant page has the tenant (/acme/api/... answers 404). Remove \'api/*\' from config/easy-multitenancy.php to serve the API in each tenant.';
+            $this->notes[] = $this->t('api_central', ['routes' => $this->listOf($central)]);
         }
     }
 
     /**
      * The default config keeps the dashboard of Laravel Pulse central since
-     * v1.2. A config published before serves it in each tenant, where it
-     * reads the tenant database, which has none of the tables of Pulse.
+     * 2.0, and the well-known URLs. A config published before serves them in
+     * each tenant, where Pulse reads the tenant database, which has none of
+     * its tables, and clients never look for the well-known URLs.
      */
     protected function checkPulseRoutes(): void
     {
         $path = trim((string) config('pulse.path', 'pulse'), '/');
         $prefixed = [];
+        $wellKnown = [];
 
         foreach (app('router')->getRoutes()->getRoutes() as $route) {
-            $parameter = TenantParameter::of($route);
-
-            if ($parameter === null || $route->getName() !== 'pulse') {
+            if (($rest = TenantParameter::uriWithout($route)) === null) {
                 continue;
             }
 
-            $prefixed[] = '/'.ltrim($route->uri(), '/');
+            if ($route->getName() === 'pulse') {
+                $prefixed[] = '/'.ltrim($route->uri(), '/');
+            } elseif (str_starts_with($rest, '.well-known/')) {
+                $wellKnown[] = '/'.ltrim($route->uri(), '/');
+            }
         }
 
         if ($prefixed !== []) {
-            $this->findings['Routes kept central by the default config'][] =
-                'The dashboard of Laravel Pulse is served in each tenant ('.$this->listOf($prefixed)."), where it reads the tenant database: add '{$path}' and '{$path}/*' to routes.excluded_patterns in config/easy-multitenancy.php to keep it at /{$path}.";
+            $this->findings[$this->t('sections.default_config')][] = $this->t('pulse', ['routes' => $this->listOf($prefixed), 'path' => $path]);
+        }
+
+        if ($wellKnown !== []) {
+            $this->findings[$this->t('sections.default_config')][] = $this->t('well_known', ['routes' => $this->listOf($wellKnown)]);
         }
     }
 
     /**
-     * Before v1.2 schedule:run ran every task once, on the central database.
+     * In 1.x schedule:run ran every task once, on the central database.
      * The package cannot tell whether a task of the app works on the data of
      * a tenant or on central data (renewals, invoices), or enters the tenants
-     * itself, as tasks written before v1.2 did: run once in every tenant,
+     * itself, as tasks written for 1.x did: run once in every tenant,
      * these would repeat their effects. Each one must be marked. Tasks of
      * libraries (the app cannot mark them) worked on the app's data, now in
      * each tenant: noted.
@@ -568,15 +687,25 @@ class UpgradeCheckCommand extends Command
         $prefix = Application::formatCommandString('');
         $tasks = [];
         $libraries = [];
+        $locked = [];
         $scheduledByTheApp = $this->commandsScheduledInCode();
 
         foreach (app(Schedule::class)->events() as $event) {
-            if (! $placement->runsInEveryTenant($event) || TenantSchedule::markOf($event) !== null) {
+            if (! $placement->runsInEveryTenant($event)) {
                 continue;
             }
 
             $summary = (string) ($event->description ?? $event->command ?? $event->getSummaryForDisplay());
             $summary = str_starts_with($summary, $prefix) ? substr($summary, strlen($prefix)) : $summary;
+
+            // The name of the lock comes from the command, now tenant:run.
+            if (! $event instanceof CallbackEvent && ($event->withoutOverlapping || $event->onOneServer)) {
+                $locked[] = $summary;
+            }
+
+            if (TenantSchedule::markOf($event) !== null) {
+                continue;
+            }
 
             // A command of a library (model:prune) the app schedules itself
             // is a task of the app.
@@ -585,16 +714,20 @@ class UpgradeCheckCommand extends Command
             if ($placement->isOfLibrary($event) && ! $this->isScheduledByTheApp($line, $scheduledByTheApp)) {
                 $libraries[] = $summary;
             } else {
-                $tasks[] = $placement->entersTenants($event) ? $summary.' (enters the tenants itself: mark it ->inCentral())' : $summary;
+                $tasks[] = $placement->entersTenants($event) ? $this->t('enters_tenants', ['task' => $summary]) : $summary;
             }
         }
 
         foreach ($this->countedTasks($tasks) as $task) {
-            $this->findings['Scheduled tasks of the app now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant). Before v1.2 they ran once, on the central database. Mark each one with ->everyTenant() to run it in every tenant, or with ->inCentral() to run it once outside tenants (a task working on central data, or entering the tenants itself)'][] = $task;
+            $this->findings[$this->t('sections.schedule')][] = $task;
         }
 
         if ($libraries !== []) {
-            $this->notes[] = 'Scheduled tasks of libraries now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): '.$this->listOf($this->countedTasks($libraries)).'. Before v1.2 they ran once, on the central database. Keep a command central by adding it to schedule.central_commands.';
+            $this->notes[] = $this->t('schedule_libraries', ['tasks' => $this->listOf($this->countedTasks($libraries))]);
+        }
+
+        if ($locked !== []) {
+            $this->notes[] = $this->t('schedule_locks', ['tasks' => $this->listOf(array_values(array_unique($locked)))]);
         }
     }
 
@@ -633,7 +766,7 @@ class UpgradeCheckCommand extends Command
     }
 
     /**
-     * Before v1.2 the configuration a listener of TenantIdentified or
+     * In 1.x the configuration a listener of TenantIdentified or
      * DatabaseSwitched set for a tenant stayed when the tenant was left: the
      * next tenant served by the same process, and the central context, got
      * it. It is now put back.
@@ -668,13 +801,13 @@ class UpgradeCheckCommand extends Command
         $removed = array_filter($keys, fn (string $key) => str_starts_with($key, 'easy-multitenancy.broadcasting.tenant_channels'));
 
         if ($removed !== [] && config('easy-multitenancy.broadcasting.tenant_channels') !== false) {
-            $this->flagTenantChannels('is set by a listener of TenantIdentified or DatabaseSwitched, but the option is gone and no longer shares the channels of a tenant', 'the listeners');
+            $this->flagTenantChannels($this->t('tenant_channels_listener'), $this->t('tenant_channels_listeners'));
         }
 
         $keys = array_diff($keys, $removed);
 
         if ($keys !== []) {
-            $this->notes[] = 'The configuration the listeners of TenantIdentified and DatabaseSwitched set for a tenant ('.$this->listOf(array_values(array_unique($keys))).') is now put back when the tenant is left. Before v1.2 it stayed for the next tenant served by the same process (queue workers, tenant:run, the scheduler) and for the central context: code reading it after leaving the tenant gets the configuration of the app.';
+            $this->notes[] = $this->t('config_listeners', ['keys' => $this->listOf(array_values(array_unique($keys)))]);
         }
     }
 
@@ -705,14 +838,14 @@ class UpgradeCheckCommand extends Command
         $counts = array_count_values($tasks);
 
         return array_map(
-            fn (string $task, int $count) => $count > 1 ? $task.' ('.$count.' tasks)' : $task,
+            fn (string $task, int $count) => $count > 1 ? $this->t('tasks', ['task' => $task, 'count' => $count]) : $task,
             array_keys($counts),
             $counts,
         );
     }
 
     /**
-     * Before v1.2 every tenant wrote to the same search indexes of Laravel
+     * In 1.x every tenant wrote to the same search indexes of Laravel
      * Scout; they now have the tenant in their name.
      */
     protected function checkSearchIndexes(): void
@@ -739,11 +872,11 @@ class UpgradeCheckCommand extends Command
             ? 'php artisan tenant:run "scout:import \'App\\Models\\Post\'"'
             : implode(', ', array_map(fn ($model) => 'php artisan tenant:run "scout:import \''.$model.'\'"', $models));
 
-        $this->notes[] = 'Search indexes are now kept for each tenant (Scout\'s prefix gets the tenant: "acme_posts"); before v1.2 the tenants shared them. Import the indexes of every tenant: '.$import.'. The old shared indexes can then be flushed.';
+        $this->notes[] = $this->t('scout', ['commands' => $import]);
     }
 
     /**
-     * Before v1.2 only the disks listed in storage.disks had a folder for
+     * In 1.x only the disks listed in storage.disks had a folder for
      * each tenant; the other local disks holding the app's files have one too.
      */
     protected function checkLocalDisks(): void
@@ -770,13 +903,13 @@ class UpgradeCheckCommand extends Command
         }
 
         if ($added !== []) {
-            $this->notes[] = 'The local disks '.implode(', ', $added).' now have a folder for each tenant (tenants/{tenant}); before v1.2 the tenants shared them. Files the tenants wrote there before stay at the root of the disk, where tenants no longer find them: move each tenant\'s files into its folder, or set storage.other_local_disks to false.';
+            $this->notes[] = $this->t('disks_added', ['disks' => implode(', ', $added)]);
         }
 
         if ($shared !== [] && ! config('easy-multitenancy.storage.other_local_disks', true)) {
-            $this->notes[] = 'These local disks are shared by every tenant, because storage.other_local_disks is false: '.implode(', ', $shared).'. If tenants keep files there, list them in storage.disks.';
+            $this->notes[] = $this->t('disks_shared_config', ['disks' => implode(', ', $shared)]);
         } elseif ($shared !== []) {
-            $this->notes[] = 'These local disks are shared by every tenant: '.implode(', ', $shared).'. They are outside storage/ and do not build the URLs of their files (no "url" option). If tenants keep files there, give the disk a "url", build its URLs with Storage::disk()->url(), and list it in storage.disks.';
+            $this->notes[] = $this->t('disks_shared', ['disks' => implode(', ', $shared)]);
         }
     }
 
@@ -805,7 +938,7 @@ class UpgradeCheckCommand extends Command
         }
 
         if ($count > 0) {
-            $this->notes[] = ($count === 1 ? '1 job waiting in the queue "'.$name.'" has' : $count.' jobs waiting in the queue "'.$name.'" have').' no tenant: queued before the package was installed, or outside tenants, they run outside tenants, on the central database. Let the queue empty with the previous release before installing, or check that they need no tenant.';
+            $this->notes[] = (string) trans_choice('easy-multitenancy::upgrade-check.jobs_waiting', $count, ['count' => $count, 'queue' => $name]);
         }
     }
 
@@ -814,7 +947,9 @@ class UpgradeCheckCommand extends Command
      */
     protected function listOf(array $items): string
     {
-        return implode(', ', array_slice($items, 0, 5)).(count($items) > 5 ? ' and '.(count($items) - 5).' more' : '');
+        $list = implode(', ', array_slice($items, 0, 5));
+
+        return count($items) > 5 ? $this->t('more', ['list' => $list, 'count' => count($items) - 5]) : $list;
     }
 
     /**
@@ -832,7 +967,16 @@ class UpgradeCheckCommand extends Command
             return;
         }
 
-        $this->findings['Tenant files in the previous storage location'][] =
-            "Move the contents of {$old} to {$new} (e.g. rsync -a {$old}/ {$new}/), then remove the old folder once checked. Files meant to be public belong in the {$folder} folder of the public disk.";
+        $this->findings[$this->t('sections.storage')][] = $this->t('storage_move', ['old' => $old, 'new' => $new, 'folder' => $folder]);
+    }
+
+    /**
+     * A message of the check, in the language of the app.
+     *
+     * @param  array<string, mixed>  $replace
+     */
+    protected function t(string $key, array $replace = []): string
+    {
+        return (string) __('easy-multitenancy::upgrade-check.'.$key, $replace);
     }
 }

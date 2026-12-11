@@ -1,7 +1,7 @@
 <?php
 
 /*
- * Before v1.2 "api/*" was excluded from tenant prefixing: the app's API read
+ * In 1.x "api/*" was excluded from tenant prefixing: the app's API read
  * the central database. tenant:upgrade-check tells where the API is now.
  */
 

@@ -250,7 +250,7 @@ class TenantSchedule
 
     /**
      * Whether the callback of an event enters the tenants itself, as tasks
-     * written before v1.2 did to run in every tenant.
+     * written for 1.x did to run in every tenant.
      */
     public function entersTenants(Event $event): bool
     {
@@ -328,7 +328,7 @@ class TenantSchedule
                 }
 
                 // Entered the other tenants itself: a task looping over the
-                // tenants, written before v1.2. Marked to run in every tenant,
+                // tenants, written for 1.x. Marked to run in every tenant,
                 // it is run in every tenant all the same.
                 if ($entered !== [] && static::markOf($event) !== self::TENANTS) {
                     Log::warning('A scheduled task entered the tenants itself: it was run once, instead of once in every tenant. Mark it with ->inCentral() to run it outside tenants.', [
