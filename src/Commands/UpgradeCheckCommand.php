@@ -29,7 +29,7 @@ use ReflectionNamedType;
 class UpgradeCheckCommand extends Command
 {
     protected $signature = 'tenant:upgrade-check
-        {--path=* : Directories to scan for code (default: app, routes, resources/views)}';
+        {--path=* : Directories to scan for code (default: app, bootstrap, routes, resources/views)}';
 
     protected $description = 'Find code and data that need changes for easy-multitenancy v1';
 
@@ -41,6 +41,10 @@ class UpgradeCheckCommand extends Command
 
     public function handle(): int
     {
+        // The command object is reused when called again in one process.
+        $this->findings = [];
+        $this->notes = [];
+
         $this->checkRouteActions();
         $this->checkSourceCode();
         $this->checkTenantNames();
@@ -173,8 +177,9 @@ class UpgradeCheckCommand extends Command
             "/getDefaultParameters\\(\\s*\\)\\s*\\[\\s*['\"]{$parameter}['\"]\\s*\\]/" => 'reads the tenant from the URL defaults, which no longer hold it: use Tenant::current()',
             "/disk\\(\\s*['\"]tenant['\"]\\s*\\)/" => 'uses the removed "tenant" disk: use the disks listed in storage.disks, they are tenant-scoped',
             '/\b(shouldRestoreTenant|restoreTenant|cleanupTenant)\s*\(/' => 'calls a removed QueueTenantInjector method: use beginJob() / endJob()',
-            '/(?:\brequest\(\)\s*->|\$request\s*->|\bRequest::)\s*is\(\s*[\'"](?!\*)/' => 'compares the request path, which in a tenant starts with the tenant ("acme/api/users"): add the pattern with the tenant segment ("api/*", "*/api/*"), or use routeIs()',
         ];
+
+        $comparison = 'compares the request path, which in a tenant starts with the tenant ("acme/api/users"): add the pattern with the tenant segment ("api/*", "*/api/*"), or use routeIs()';
 
         foreach ($this->scanPaths() as $directory) {
             foreach (File::allFiles($directory) as $file) {
@@ -188,9 +193,34 @@ class UpgradeCheckCommand extends Command
                             $this->findings['Code to update'][] = $this->relativePath($file->getPathname()).':'.($index + 1).' '.$message;
                         }
                     }
+
+                    if ($this->comparesPathWithoutTenant($line)) {
+                        $this->findings['Code to update'][] = $this->relativePath($file->getPathname()).':'.($index + 1).' '.$comparison;
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Whether a line compares the request path ($request->is()) with patterns
+     * none of which allows a segment before them, as the tenant one.
+     */
+    protected function comparesPathWithoutTenant(string $line): bool
+    {
+        if (! preg_match_all('/(?:\brequest\(\)\s*->|\$request\s*->|\bRequest::)\s*is\(([^)]*)\)?/', $line, $calls)) {
+            return false;
+        }
+
+        foreach ($calls[1] as $arguments) {
+            preg_match_all('/[\'"]([^\'"]*)[\'"]/', $arguments, $patterns);
+
+            if ($patterns[1] !== [] && array_filter($patterns[1], fn ($pattern) => str_starts_with($pattern, '*')) === []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -198,7 +228,7 @@ class UpgradeCheckCommand extends Command
      */
     protected function scanPaths(): array
     {
-        $paths = $this->option('path') ?: [base_path('app'), base_path('routes'), resource_path('views')];
+        $paths = $this->option('path') ?: [base_path('app'), base_path('bootstrap'), base_path('routes'), resource_path('views')];
 
         return array_values(array_filter($paths, fn ($path) => is_string($path) && is_dir($path)));
     }
@@ -344,9 +374,10 @@ class UpgradeCheckCommand extends Command
         }
 
         // Nothing reaches Echo while the app broadcasts with the log or null
-        // driver (Koel unless Pusher is set up): nothing breaks.
-        if (is_array($connection) && in_array($connection['driver'] ?? null, ['log', 'null'], true)) {
-            $this->notes[] = 'Echo is in package.json ('.implode(', ', $packages).'), but the app broadcasts nothing (the '.$connection['driver'].' connection). Once it broadcasts with Pusher or Reverb, a script the package adds to tenant pages gives the tenant to the channels of Echo; with another connection, listen to the names given by Tenant::channel() with authEndpoint /{tenant}/broadcasting/auth.';
+        // driver (Koel unless Pusher is set up), or has no connection (no
+        // config/broadcasting.php, nor BROADCAST_CONNECTION): nothing breaks.
+        if (! is_array($connection) || in_array($connection['driver'] ?? null, ['log', 'null'], true)) {
+            $this->notes[] = 'Echo is in package.json ('.implode(', ', $packages).'), but the app broadcasts nothing ('.(is_array($connection) ? 'the '.$connection['driver'].' connection' : 'no broadcasting connection').'). Once it broadcasts with Pusher or Reverb, a script the package adds to tenant pages gives the tenant to the channels of Echo; with another connection, listen to the names given by Tenant::channel() with authEndpoint /{tenant}/broadcasting/auth.';
 
             return;
         }
@@ -385,7 +416,10 @@ class UpgradeCheckCommand extends Command
             foreach (File::allFiles($folder) as $file) {
                 $content = $file->getContents();
 
-                if (str_contains($content, 'Tenant::channel(') || str_contains($content, WayfinderIntegration::META)) {
+                // The routes generated by Wayfinder read the tenant of the page
+                // for their URLs, not for channels.
+                if (str_contains($content, 'Tenant::channel(')
+                    || str_contains(WayfinderIntegration::unpatched($content), WayfinderIntegration::META)) {
                     return true;
                 }
             }
@@ -526,7 +560,9 @@ class UpgradeCheckCommand extends Command
             $this->notes[] = 'The local disks '.implode(', ', $added).' now have a folder for each tenant (tenants/{tenant}); before v1.2 the tenants shared them. Files the tenants wrote there before stay at the root of the disk, where tenants no longer find them: move each tenant\'s files into its folder, or set storage.other_local_disks to false.';
         }
 
-        if ($shared !== []) {
+        if ($shared !== [] && ! config('easy-multitenancy.storage.other_local_disks', true)) {
+            $this->notes[] = 'These local disks are shared by every tenant, because storage.other_local_disks is false: '.implode(', ', $shared).'. If tenants keep files there, list them in storage.disks.';
+        } elseif ($shared !== []) {
             $this->notes[] = 'These local disks are shared by every tenant: '.implode(', ', $shared).'. They are outside storage/ and do not build the URLs of their files (no "url" option). If tenants keep files there, give the disk a "url", build its URLs with Storage::disk()->url(), and list it in storage.disks.';
         }
     }
