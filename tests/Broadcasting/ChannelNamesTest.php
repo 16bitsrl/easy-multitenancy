@@ -85,3 +85,28 @@ it('signs in the users of each tenant on the socket under ids of their tenant', 
     // Outside tenants, as the app gives them.
     expect(Tenant::current())->toBeNull();
 });
+
+// R7-18: Pusher takes the member of a presence channel from the user signed
+// in on the connection, and expects the user_id of the channel
+// authorization to be the same: the members of a presence channel of a
+// tenant get the ids of their tenant too. user_info is the app's.
+it('gives the members of the presence channels of a tenant the ids of the sign-in on the socket', function () {
+    Broadcast::resolveAuthenticatedUserUsing(fn ($request) => ['id' => (string) $request->user()->getKey()]);
+
+    $signIn = $this->actingAs(BroadcastingTestCase::user(1))
+        ->post('/acme/broadcasting/user-auth', ['socket_id' => '1234.5678'])->assertOk()->json();
+
+    $presence = $this->actingAs(BroadcastingTestCase::user(1))
+        ->post('/acme/broadcasting/auth', ['channel_name' => 'presence-tenant@acme.room.1', 'socket_id' => '1234.5678'])->assertOk()->json();
+
+    expect(json_decode($presence['channel_data'], true))->toMatchArray(['user_id' => 'tenant@acme.1', 'user_info' => ['id' => 1]])
+        ->and(json_decode($signIn['user_data'], true)['id'])->toBe('tenant@acme.1');
+
+    // Outside tenants, as the app gives them.
+    Broadcast::channel('central.room', fn ($user) => ['id' => $user->getKey()]);
+
+    $central = $this->actingAs(BroadcastingTestCase::user(1))
+        ->post('/central/broadcasting/auth', ['channel_name' => 'presence-central.room', 'socket_id' => '1234.5678'])->assertOk();
+
+    expect((string) json_decode($central->json('channel_data'), true)['user_id'])->toBe('1');
+});
