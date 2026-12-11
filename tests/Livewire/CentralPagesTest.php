@@ -1,7 +1,11 @@
 <?php
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Mail\Events\MessageSent;
+use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
 use Livewire\Mechanisms\HandleComponents\Checksum;
 use Livewire\Mechanisms\HandleRequests\HandleRequests;
 
@@ -144,4 +148,29 @@ it('refuses on the central endpoint the page of a tenant served on a domain', fu
     $this->withHeaders(['X-Livewire' => '1'])->postJson('http://app.example.test'.parse_url(updateUriIn($central), PHP_URL_PATH), [
         'components' => [['snapshot' => json_encode($snapshot), 'updates' => [], 'calls' => [['method' => 'save', 'params' => [], 'metadata' => []]]]],
     ])->assertNotFound();
+});
+
+// The mail manager is built again in each context (tenant, then central page
+// such as Pulse's dashboard): a central page still sends with what the app
+// set up while booting.
+it('sends the mail of a central page with the transports and addresses the app set up, after a tenant page', function () {
+    Mail::extend('relay', fn () => new ArrayTransport());
+    config()->set('mail.mailers.relay', ['transport' => 'relay']);
+    config()->set('mail.default', 'relay');
+    Mail::alwaysTo('staging-inbox@example.com');
+
+    $sent = [];
+    Event::listen(MessageSent::class, function (MessageSent $event) use (&$sent) {
+        $sent[] = $event->message->getTo()[0]->getAddress().' '.$event->message->getTextBody();
+    });
+
+    // Livewire adds the update URL to the first page of the process only.
+    $central = $this->get('/central-mail-page')->assertOk()->getContent();
+    $tenant = $this->get('/acme/mail-page')->assertOk()->getContent();
+
+    saveIn($this, $tenant, '/acme'.parse_url(updateUriIn($central), PHP_URL_PATH))->assertOk();
+    saveIn($this, $central)->assertOk();
+
+    expect($sent)->toBe(['staging-inbox@example.com From acme', 'staging-inbox@example.com From central'])
+        ->and(Mail::mailer('relay')->getSymfonyTransport())->toBeInstanceOf(ArrayTransport::class);
 });
