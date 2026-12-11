@@ -367,3 +367,28 @@ it('flags the dashboard of Pulse served in each tenant by a published config', f
         ->expectsOutputToContain("add 'pulse' and 'pulse/*' to routes.excluded_patterns")
         ->assertExitCode(1);
 });
+
+// R7-1c: the configuration a listener sets for each tenant is now put back.
+it('notes the configuration the listeners of a tenant set, now put back when it is left', function () {
+    Illuminate\Support\Facades\Event::listen(Bit16\EasyMultitenancy\Events\TenantIdentified::class, StripeKeyOfTenant::class);
+    Illuminate\Support\Facades\Event::listen(Bit16\EasyMultitenancy\Events\DatabaseSwitched::class, function () {
+        config()->set('filesystems.disks.exports.root', '/exports');
+        Illuminate\Support\Facades\Config::set("app.name", 'Tenant');
+    });
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('services.stripe.secret, services.stripe.key, filesystems.disks.exports.root, app.name) is now put back when the tenant is left')
+        ->assertExitCode(0);
+});
+
+class StripeKeyOfTenant
+{
+    public function handle(Bit16\EasyMultitenancy\Events\TenantIdentified $event): void
+    {
+        config([
+            'services.stripe.secret' => 'sk_live_'.$event->tenant,
+            'services.stripe.key' => 'pk_live_'.$event->tenant,
+        ]);
+    }
+}

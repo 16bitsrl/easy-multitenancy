@@ -425,6 +425,21 @@ it('keeps central the monitoring commands the app schedules', function (string $
     expect($event->command)->toBe(Application::formatCommandString($command));
 })->with(['db:monitor --databases=mysql', 'health:check', 'health:schedule-check-heartbeat', 'schedule-monitor:sync', 'nightwatch:agent']);
 
+it('fails tenant:upgrade-check for the commands of libraries the app schedules itself', function () {
+    file_put_contents($this->tenantPath.'/console.php', "<?php\n\nSchedule::command(\\Illuminate\\Database\\Console\\PruneCommand::class, ['--model' => 'App\\\\Models\\\\Flight'])->hourly();\nSchedule::command('db:seed')->daily();\n");
+    schedule()->command(Illuminate\Database\Console\PruneCommand::class, ['--model' => 'App\\Models\\Flight'])->hourly();
+    schedule()->command('db:seed')->daily();
+    schedule()->command('cache:prune-stale-tags')->hourly();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('Scheduled tasks of libraries now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): cache:prune-stale-tags.')
+        ->expectsOutputToContain('Scheduled tasks of the app now run in every tenant')
+        ->expectsOutputToContain('Prune models that are no longer needed')
+        ->expectsOutputToContain('db:seed')
+        ->assertExitCode(1);
+});
+
 it('tells in tenant:upgrade-check each way a callback enters the tenants itself', function (string $code) {
     file_put_contents($file = $this->tenantPath.'/task.php', "<?php\n\nreturn function () {\n    {$code}\n};\n");
     schedule()->call(require $file)->daily()->name('digest');
