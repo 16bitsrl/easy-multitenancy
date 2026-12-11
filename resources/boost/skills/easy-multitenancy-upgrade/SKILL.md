@@ -97,7 +97,7 @@ otherwise port the customisations onto the current package view.
   `tenant@{tenant}.` prefix. Echo in the browser with Pusher or Reverb needs no change (a script of the
   package renames its channels on tenant pages). Other clients (another connection, an authorizer on
   a central path, mobile or server clients) must subscribe to `Tenant::channel(...)` names and authorize at
-  `/{tenant}/broadcasting/auth`; the check fails when Echo is used and nothing covers it. Setting
+  `/{tenant}/broadcasting/auth`; the check fails when Echo is used and nothing covers it (a `log` or `null` connection only gets a note). Setting
   `TENANT_BROADCASTING_CHANNELS=false` keeps shared channels: ask the user, it shares events across
   tenants.
 - Failed seeders are reported with a failure exit code instead of an exception; streamed responses run

@@ -230,7 +230,7 @@ What goes wrong is logged as a warning: an authorization in a tenant for a name 
 app's own authorization endpoint of tenants (404).
 `tenant:upgrade-check` notes the change when the app has `routes/channels.php`, and, when
 `package.json` requires Echo or pusher-js, says whether the script covers it; it fails when nothing
-gives the tenant to Echo's channels.
+gives the tenant to Echo's channels, unless the app broadcasts nothing (`log` or `null` connection).
 
 The start of the names is `broadcasting.channel_prefix` (`TENANT_BROADCASTING_CHANNEL_PREFIX`,
 `tenant@`): outside tenants, channels starting with it are refused. To keep the previous behaviour,
