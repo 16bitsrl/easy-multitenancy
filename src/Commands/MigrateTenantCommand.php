@@ -33,7 +33,10 @@ class MigrateTenantCommand extends Command
             $this->info("Running migrations for tenant '{$name}'...");
 
             $connection = config('easy-multitenancy.database.connection', 'tenant');
-            $skipped = (fn () => static::$withoutMigrations)->bindTo(null, Migrator::class)();
+            $skipped = array_values(array_filter(
+                (array) (new \ReflectionProperty(Migrator::class, 'withoutMigrations'))->getValue(),
+                'is_string',
+            ));
 
             Migrator::withoutMigrations([...$skipped, ...$this->migrationsOfOtherDatabases($connection)]);
 
