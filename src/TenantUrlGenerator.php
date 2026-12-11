@@ -183,26 +183,7 @@ class TenantUrlGenerator extends UrlGenerator
         // tenant segment. The endpoint of the app (Livewire::setUpdateRoute())
         // comes before Livewire's default one, as for Livewire.
         if ($tenant !== null && ($central || TenantParameter::of($route) === null)) {
-            $found = null;
-
-            foreach ($this->routes->getRoutes() as $candidate) {
-                $candidateName = (string) $candidate->getName();
-
-                if (TenantParameter::of($candidate) === null
-                    || ($endpoint === 'livewire.update' ? ! str_ends_with($candidateName, 'livewire.update') : $candidateName !== $endpoint)) {
-                    continue;
-                }
-
-                if ($candidateName === $name || ($found === null || $found->getName() === 'default-livewire.update')) {
-                    $found = $candidate;
-                }
-
-                if ($candidateName === $name) {
-                    break;
-                }
-            }
-
-            return $found ?? $route;
+            return CentralLivewireUpdateController::tenantEndpoint($this->routes, $endpoint, $name) ?? $route;
         }
 
         return $route;

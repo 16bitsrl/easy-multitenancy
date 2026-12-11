@@ -569,27 +569,18 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
             return;
         }
 
-        $update = null;
-        $files = [];
-
-        foreach ($routes->getRoutes() as $route) {
-            $name = (string) $route->getName();
-
-            if (TenantParameter::of($route) === null) {
-                continue;
-            }
-
-            // The endpoint of the app (Livewire::setUpdateRoute()) is the one
-            // Livewire uses, as its default one's.
-            if (str_ends_with($name, 'livewire.update') && ($update === null || $update->getName() === 'default-livewire.update')) {
-                $update = $route;
-            } elseif (isset(CentralLivewireUpdateController::FILE_ROUTES[$name])) {
-                $files[CentralLivewireUpdateController::FILE_ROUTES[$name]] = $route;
-            }
-        }
+        $update = CentralLivewireUpdateController::tenantEndpoint($routes);
 
         if ($update === null) {
             return;
+        }
+
+        $files = [];
+
+        foreach (CentralLivewireUpdateController::FILE_ROUTES as $endpoint => $name) {
+            if ($route = CentralLivewireUpdateController::tenantEndpoint($routes, $endpoint)) {
+                $files[$name] = $route;
+            }
         }
 
         $central = [];

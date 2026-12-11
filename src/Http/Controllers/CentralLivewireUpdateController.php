@@ -6,6 +6,7 @@ use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
+use Illuminate\Routing\RouteCollectionInterface;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
@@ -29,6 +30,36 @@ class CentralLivewireUpdateController
         'livewire.upload-file' => 'easy-multitenancy.central-livewire-upload-file',
         'livewire.preview-file' => 'easy-multitenancy.central-livewire-preview-file',
     ];
+
+    /**
+     * The tenant route of an endpoint of Livewire ("livewire.update", or one
+     * of FILE_ROUTES): for updates, the endpoint of the app
+     * (Livewire::setUpdateRoute()) before Livewire's default one, as for
+     * Livewire, and the route named $name before any other.
+     */
+    public static function tenantEndpoint(RouteCollectionInterface $routes, string $endpoint = 'livewire.update', ?string $name = null): ?Route
+    {
+        $found = null;
+
+        foreach ($routes->getRoutes() as $route) {
+            $routeName = (string) $route->getName();
+
+            if (TenantParameter::of($route) === null
+                || ($endpoint === 'livewire.update' ? ! str_ends_with($routeName, 'livewire.update') : $routeName !== $endpoint)) {
+                continue;
+            }
+
+            if ($routeName === $name) {
+                return $route;
+            }
+
+            if ($found === null || $found->getName() === 'default-livewire.update') {
+                $found = $route;
+            }
+        }
+
+        return $found;
+    }
 
     public function __invoke(Request $request): mixed
     {
