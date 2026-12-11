@@ -115,7 +115,7 @@ class IdentifyTenantOfStripeEvent
     {
         $key = 'easy-multitenancy:stripe-customer:'.$customer;
         $known = Cache::get($key);
-        $unknown = array_filter((array) Cache::get(static::UNKNOWN_CUSTOMERS_KEY, []), fn ($until) => $until > time());
+        $unknown = array_filter((array) Cache::get(static::UNKNOWN_CUSTOMERS_KEY, []), fn ($until) => $until > now()->getTimestamp());
 
         // A customer of no tenant a moment ago, for an unsigned event.
         if (! $signed && isset($unknown[$customer])) {
@@ -137,7 +137,7 @@ class IdentifyTenantOfStripeEvent
         Cache::forget($key);
 
         if ($rememberUnknown && strlen($customer) <= 255) {
-            $unknown[$customer] = time() + static::UNKNOWN_CUSTOMER_SECONDS;
+            $unknown[$customer] = now()->getTimestamp() + static::UNKNOWN_CUSTOMER_SECONDS;
             Cache::put(static::UNKNOWN_CUSTOMERS_KEY, array_slice($unknown, -100, preserve_keys: true), static::UNKNOWN_CUSTOMER_SECONDS);
         }
 

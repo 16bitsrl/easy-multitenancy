@@ -273,6 +273,45 @@ it('handles in its tenant the events of a customer saved right after its unsigne
     expect($this->seen)->toBe(['central nobody', 'acme new@acme.example']);
 });
 
+// Signed events do not make a customer one of no tenant for the unsigned
+// ones that follow.
+it('does not remember the unknown customer of a signed event', function () {
+    config()->set('cashier.webhook.secret', 'whsec_test');
+    [$payload, $server] = signedStripeRequest(stripeTenantEvent('invoice.paid', ['object' => 'invoice', 'id' => 'in_1', 'customer' => 'cus_later']), 'whsec_test');
+    $this->call('POST', '/stripe/webhook', [], [], [], $server, $payload)->assertOk();
+
+    expect(Cache::get('easy-multitenancy:stripe-unknown-customers', []))->not->toHaveKey('cus_later')
+        ->and($this->seen)->toBe(['central nobody']);
+});
+
+// Each customer of no tenant is forgotten 10 seconds after it was found
+// unknown, also while others keep the entry alive; at most the last 100, and
+// only ids of a reasonable length, are kept.
+it('forgets each unknown customer of unsigned events after a while, and keeps a few', function () {
+    $unknown = fn (string $customer) => stripeTenantEvent('invoice.paid', ['object' => 'invoice', 'id' => 'in_1', 'customer' => $customer]);
+
+    $this->postJson('/stripe/webhook', $unknown('cus_first'))->assertOk();
+    $this->travel(8)->seconds();
+    $this->postJson('/stripe/webhook', $unknown('cus_second'))->assertOk();
+    $this->travel(4)->seconds();
+    $opened = count($this->opened);
+    $this->postJson('/stripe/webhook', $unknown('cus_first'))->assertOk();
+
+    expect(count($this->opened) - $opened)->toBe(2);
+
+    $this->postJson('/stripe/webhook', $unknown('cus_'.str_repeat('x', 300)))->assertOk();
+    expect(Cache::get('easy-multitenancy:stripe-unknown-customers'))->not->toHaveKey('cus_'.str_repeat('x', 300));
+
+    foreach (range(1, 100) as $i) {
+        $this->postJson('/stripe/webhook', $unknown('cus_many_'.$i))->assertOk();
+    }
+
+    $remembered = array_keys(Cache::get('easy-multitenancy:stripe-unknown-customers'));
+
+    expect($remembered)->toHaveCount(100)
+        ->and($remembered[0])->toBe('cus_many_1');
+});
+
 // Round 11 (N-3): the customers of no tenant are remembered in one entry of
 // the cache, not one for each: the file store never deletes an entry nobody
 // reads again, and anyone can post unsigned events.
