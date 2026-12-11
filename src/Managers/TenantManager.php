@@ -15,6 +15,7 @@ use Illuminate\Cache\FailoverStore;
 use Illuminate\Cache\FileStore;
 use Illuminate\Cache\NullStore;
 use Illuminate\Cache\SessionStore;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\Filesystem as Files;
@@ -536,9 +537,10 @@ class TenantManager
     }
 
     /**
-     * Whether an instance is one of the app's own (its class, or the closure
-     * building it, is not in vendor/): those of the framework and of the
-     * packages are left.
+     * Whether an instance is one of the app's own: the closure binding it is
+     * not in vendor/ (a client of a library the app builds from the settings
+     * of the tenant), or, bound by class name, its class is not: those of the
+     * framework and of the packages are left.
      */
     protected function isOfTheApp(string $abstract, mixed $instance): bool
     {
@@ -548,10 +550,11 @@ class TenantManager
 
         $vendor = dirname((string) (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName(), 2).DIRECTORY_SEPARATOR;
         $concrete = (fn () => $this->bindings[$abstract]['concrete'] ?? null)->call(app());
-        $file = (new \ReflectionClass($instance))->getFileName();
+        // A class bound by name is built by a closure of the container.
+        $file = $concrete instanceof Closure ? (new \ReflectionFunction($concrete))->getFileName() : false;
 
-        if ($file === false && $concrete instanceof Closure) {
-            $file = (new \ReflectionFunction($concrete))->getFileName();
+        if ($file === false || $file === (new \ReflectionClass(Container::class))->getFileName()) {
+            $file = (new \ReflectionClass($instance))->getFileName();
         }
 
         return is_string($file) && ! str_starts_with($file, $vendor);
