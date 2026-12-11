@@ -37,6 +37,11 @@ class IdentifyTenantOfStripeEvent
      */
     protected const UNKNOWN_CUSTOMER_SECONDS = 10;
 
+    /**
+     * The entry of the cache holding them, with when each one is forgotten.
+     */
+    protected const UNKNOWN_CUSTOMERS_KEY = 'easy-multitenancy:stripe-unknown-customers';
+
     public function handle(Request $request, Closure $next): Response
     {
         // When the app checks the signature of its webhook, it is checked
@@ -56,7 +61,10 @@ class IdentifyTenantOfStripeEvent
         $route = $request->route();
         $payload = json_decode((string) $request->getContent(), true);
         $object = is_array($payload) ? ($payload['data']['object'] ?? null) : null;
-        $tenant = is_array($object) && $route instanceof Route ? $this->tenantOf($object, $signed) : null;
+        // "customer.created" may reach the app before the app saved the
+        // customer: it does not make it a customer of no tenant.
+        $rememberUnknown = ! $signed && (is_array($payload) ? $payload['type'] ?? null : null) !== 'customer.created';
+        $tenant = is_array($object) && $route instanceof Route ? $this->tenantOf($object, $signed, $rememberUnknown) : null;
 
         if ($tenant !== null) {
             $route->setParameter(TenantParameter::name(), $tenant);
@@ -72,7 +80,7 @@ class IdentifyTenantOfStripeEvent
      *
      * @param  array<mixed>  $object
      */
-    protected function tenantOf(array $object, bool $signed): ?string
+    protected function tenantOf(array $object, bool $signed, bool $rememberUnknown): ?string
     {
         $named = $object['metadata'][TenantParameter::name()] ?? null;
         $named = is_string($named) && Tenant::exists($named) ? $named : null;
@@ -93,20 +101,24 @@ class IdentifyTenantOfStripeEvent
             return $named;
         }
 
-        return $this->tenantOfCustomer($customer, $model, $signed) ?? $named;
+        return $this->tenantOfCustomer($customer, $model, $signed, $rememberUnknown) ?? $named;
     }
 
     /**
      * The tenant whose billable model has the Stripe customer: the one found
      * last time, while it still has it, or else the first of all the tenants.
+     * The customers of no tenant are remembered for a moment, for the
+     * unsigned events, in one entry of the cache: anyone can post them, with
+     * any customer.
      */
-    protected function tenantOfCustomer(string $customer, Model $model, bool $signed): ?string
+    protected function tenantOfCustomer(string $customer, Model $model, bool $signed, bool $rememberUnknown): ?string
     {
         $key = 'easy-multitenancy:stripe-customer:'.$customer;
         $known = Cache::get($key);
+        $unknown = array_filter((array) Cache::get(static::UNKNOWN_CUSTOMERS_KEY, []), fn ($until) => $until > time());
 
         // A customer of no tenant a moment ago, for an unsigned event.
-        if ($known === false && ! $signed) {
+        if (! $signed && isset($unknown[$customer])) {
             return null;
         }
 
@@ -122,10 +134,11 @@ class IdentifyTenantOfStripeEvent
             }
         }
 
-        if ($signed) {
-            Cache::forget($key);
-        } else {
-            Cache::put($key, false, static::UNKNOWN_CUSTOMER_SECONDS);
+        Cache::forget($key);
+
+        if ($rememberUnknown && strlen($customer) <= 255) {
+            $unknown[$customer] = time() + static::UNKNOWN_CUSTOMER_SECONDS;
+            Cache::put(static::UNKNOWN_CUSTOMERS_KEY, array_slice($unknown, -100, preserve_keys: true), static::UNKNOWN_CUSTOMER_SECONDS);
         }
 
         return null;

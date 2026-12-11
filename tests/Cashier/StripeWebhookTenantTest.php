@@ -194,7 +194,7 @@ it('handles outside tenants the events of billable models on a connection of the
 // S-2: without a signing secret anyone can post an event: an unknown
 // customer opens every tenant database, once in a while only.
 it('opens the tenant databases once in a while for the unsigned events of an unknown customer', function () {
-    $event = stripeTenantEvent('customer.created', ['object' => 'customer', 'id' => 'cus_unknown']);
+    $event = stripeTenantEvent('invoice.paid', ['object' => 'invoice', 'id' => 'in_1', 'customer' => 'cus_unknown']);
 
     $this->postJson('/stripe/webhook', $event)->assertOk();
     $first = count($this->opened);
@@ -228,7 +228,7 @@ it('looks for the customer of each signed event', function () {
 // A signed event does not trust what unsigned ones remembered: a customer
 // saved since an unsigned event of it is found at once.
 it('looks for the customer of a signed event also when an unsigned one found none a moment ago', function () {
-    $event = stripeTenantEvent('customer.created', ['object' => 'customer', 'id' => 'cus_later']);
+    $event = stripeTenantEvent('invoice.paid', ['object' => 'invoice', 'id' => 'in_1', 'customer' => 'cus_later']);
     $this->postJson('/stripe/webhook', $event)->assertOk();
 
     Tenant::identify('acme');
@@ -256,6 +256,38 @@ it('forgets the tenant remembered for the customer of a signed event once no ten
 
     expect(Cache::has('easy-multitenancy:stripe-customer:cus_globex'))->toBeFalse()
         ->and($this->seen)->toBe(['globex billing@globex.example', 'central nobody']);
+});
+
+// Round 11 (N-1): "customer.created" reaches the app before the app saved
+// the customer (Stripe sends it while the API call returns). It does not make
+// the customer one of no tenant for the events that follow.
+it('handles in its tenant the events of a customer saved right after its unsigned customer.created', function () {
+    $this->postJson('/stripe/webhook', stripeTenantEvent('customer.created', ['object' => 'customer', 'id' => 'cus_new']))->assertOk();
+
+    Tenant::identify('acme');
+    BillableUser::query()->create(['email' => 'new@acme.example', 'stripe_id' => 'cus_new']);
+    Tenant::forget();
+
+    $this->postJson('/stripe/webhook', stripeTenantEvent('invoice.payment_succeeded', ['object' => 'invoice', 'id' => 'in_1', 'customer' => 'cus_new']))->assertOk();
+
+    expect($this->seen)->toBe(['central nobody', 'acme new@acme.example']);
+});
+
+// Round 11 (N-3): the customers of no tenant are remembered in one entry of
+// the cache, not one for each: the file store never deletes an entry nobody
+// reads again, and anyone can post unsigned events.
+it('remembers the unknown customers of unsigned events in one entry of the cache', function () {
+    $folder = $this->tenantPath.'/cache';
+    config()->set('cache.stores.file', ['driver' => 'file', 'path' => $folder]);
+    config()->set('cache.default', 'file');
+
+    foreach (range(1, 20) as $i) {
+        $this->postJson('/stripe/webhook', stripeTenantEvent('invoice.paid', ['object' => 'invoice', 'id' => 'in_'.$i, 'customer' => 'cus_forged_'.$i]))->assertOk();
+    }
+
+    $files = iterator_count(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($folder, FilesystemIterator::SKIP_DOTS)));
+
+    expect($files)->toBe(1);
 });
 
 class CentralBillableUser extends BillableUser
