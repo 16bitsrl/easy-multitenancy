@@ -374,7 +374,7 @@ to change, but forms posted to a fixed path still need `url()` or `route()`.
 ### Laravel Pulse and other tools
 
 Pulse stays central: its dashboard is at `/pulse` (`pulse` and `pulse/*` are now in
-`routes.excluded_patterns`), and its entries go to the central connection when
+`routes.excluded_patterns`; a dashboard moved with `PULSE_PATH` stays central at its path), and its entries go to the central connection when
 `pulse.storage.database.connection` is not set. A config published before 1.2 serves the dashboard
 in each tenant: add the two patterns (`tenant:upgrade-check` flags it). `tenant:migrate` and
 `tenant:run migrate` leave out the migrations of Pulse and Telescope, which name the central
