@@ -137,7 +137,8 @@ database, instead of the central context.
 
 The tenant middleware is now one of Livewire's persistent middleware, so it also runs when Livewire
 replays the middleware of a page in an update request. An update request of a tenant carrying the
-snapshot of a page of another tenant answers 404.
+snapshot of a page of another tenant answers 404. Central pages have their own update, upload and
+preview endpoints, also with an update route set by the app (`Livewire::setUpdateRoute()`).
 
 ### Queue strict mode
 
@@ -224,6 +225,10 @@ those guards.
 - **Central channels** (events broadcast outside tenants) listened to from a tenant page get the
   tenant from the script: listen to them from central pages.
 - **Public channels** get the prefix too, but stay public: anyone who knows the name can listen.
+- **Users signed in on the socket** (Pusher's user authentication, `/broadcasting/user-auth`): in a
+  tenant their id gets the tenant (`tenant@acme.1`), so user 1 of two tenants are two users for
+  Pusher. Server code sending to a user (`$pusher->sendToUser()`) passes
+  `Tenant::channel((string) $user->id)`.
 
 What goes wrong is logged as a warning: an authorization in a tenant for a name without the tenant
 (refused with 403), and an authorization sent without the tenant to `/broadcasting/auth`, or to the
@@ -261,6 +266,11 @@ from the page (`url('/api')`, a base URL read from the page) needs no change. Cl
   `$request->is('*/api/*', 'api/*')`, `$request->expectsJson()` or the route name.
   `tenant:upgrade-check` flags these comparisons, and notes the API routes that moved.
 - `api` stays a reserved tenant name when the app has API routes (the first segment of an app route).
+- **SPAs on the session** (`$middleware->statefulApi()`): the API of a tenant uses the session of the
+  tenant, so a page of `acme` calls `/acme/api/...` (and `/acme/sanctum/csrf-cookie`). Nothing to
+  change when the URLs come from the page.
+- **CORS.** The paths of `config/cors.php` also match under a tenant (`api/*` covers `acme/api/...`):
+  nothing to change.
 
 ### Scheduled tasks (breaking)
 
@@ -331,9 +341,25 @@ installing, or retry them per tenant. `tenant:upgrade-check` counts the jobs wit
 
 A GET request to a tenant page without the tenant (`/dashboard`) coming from a tenant page is now
 redirected to that tenant's page; other GET requests go to the tenant picker (an Inertia visit loads
-it in full). Files of `public/`
-requested under a tenant (`/acme/sw.js`) are served. Nothing to change, but forms posted to a fixed
-path still need `url()` or `route()`.
+it in full). API paths (`/api/...`) are not sent to the picker: they answer 404 unless a tenant page
+sent them. Files of `public/` requested under a tenant (`/acme/sw.js`) are served when they are
+static files of a known type (scripts, styles, source maps, JSON, manifests, images, fonts,
+WebAssembly, text); other files, hidden ones and folders with their own `.htaccess` are not. Nothing
+to change, but forms posted to a fixed path still need `url()` or `route()`.
+
+### Laravel Pulse and other tools
+
+Pulse stays central: its dashboard is at `/pulse` (`pulse` and `pulse/*` are now in
+`routes.excluded_patterns`), and its entries go to the central connection when
+`pulse.storage.database.connection` is not set. A config published before 1.2 serves the dashboard
+in each tenant: add the two patterns (`tenant:upgrade-check` flags it). `tenant:migrate` leaves out
+the migrations of Pulse and Telescope, which name the central connection; run them with
+`php artisan migrate`.
+
+Horizon and Telescope stay central as before. Cashier's webhook is a tenant route
+(`/acme/stripe/webhook`), where the tenant's customers are: register one endpoint per tenant in
+Stripe. Nova was not tested: its frontend calls `/nova-api/...` from a fixed path, which misses the
+tenant. Keep it central (add `'nova*'` to `routes.excluded_patterns`).
 
 ## From 0.x to 1.0
 
