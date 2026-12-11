@@ -47,24 +47,27 @@ class TenantPage
             return $response;
         }
 
+        $sent = (string) $response->getContent();
+        $content = $this->withTenantRendered($request, $sent, $tenant);
+        $head = preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $content, $match) === 1 ? $match[1] : '';
+
+        // Each one once: the layout may have the meta tag (a frontend reading
+        // the tenant), or the page be decorated already.
         $tags = '';
 
-        if (app()->providerIsLoaded('Laravel\Wayfinder\WayfinderServiceProvider')) {
+        if (app()->providerIsLoaded('Laravel\Wayfinder\WayfinderServiceProvider') && ! str_contains($head, 'name="'.WayfinderIntegration::META.'"')) {
             $tags .= '<meta name="'.WayfinderIntegration::META.'" content="'.e($tenant).'">';
         }
 
-        if (app()->providerIsLoaded('Laravel\Passkeys\PasskeysServiceProvider')) {
+        if (app()->providerIsLoaded('Laravel\Passkeys\PasskeysServiceProvider') && ! $this->hasScript($head, 'passkeys-fetch')) {
             $tags .= $this->script('passkeys-fetch', [$tenant, rtrim($request->getBasePath(), '/')]);
         }
 
-        if (($key = $this->broadcastingKey()) !== null) {
+        if (($key = $this->broadcastingKey()) !== null && ! $this->hasScript($head, 'echo-channels')) {
             $tags .= $this->script('echo-channels', [$tenant, rtrim($request->getBasePath(), '/'), $key, TenantBroadcaster::prefix(''), TenantBroadcaster::authorizationPaths()]);
         }
 
-        $sent = (string) $response->getContent();
-        $content = $this->withTenantRendered($request, $sent, $tenant);
-
-        if ($tags !== '' && ! $this->hasMeta($content)) {
+        if ($tags !== '') {
             // First in the head, before the scripts of the page.
             $content = preg_replace('/<head\b[^>]*>/i', '$0'.str_replace(['\\', '$'], ['\\\\', '\\$'], $tags), $content, 1) ?? $content;
         }
@@ -110,14 +113,9 @@ class TenantPage
         return (string) preg_replace('#(?<=/)'.preg_quote($placeholder, '#').'(?=[/?\#"\'\\\\<\s]|$)#', $tenant, $content);
     }
 
-    /**
-     * Whether the head of the page already has the meta tag of the tenant
-     * (the page decorated once already); the body may mention it.
-     */
-    protected function hasMeta(string $content): bool
+    protected function hasScript(string $head, string $name): bool
     {
-        return preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $content, $head) === 1
-            && str_contains($head[1], 'name="'.WayfinderIntegration::META.'"');
+        return str_contains($head, 'data-easy-multitenancy="'.$name.'"');
     }
 
     protected function isPage(Response $response): bool
@@ -161,7 +159,7 @@ class TenantPage
         $arguments = json_encode($arguments, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
         $nonce = Vite::cspNonce();
 
-        return '<script'.($nonce ? ' nonce="'.e($nonce).'"' : '').'>'
+        return '<script'.($nonce ? ' nonce="'.e($nonce).'"' : '').' data-easy-multitenancy="'.$name.'">'
             .static::$scripts[$name].'(window, '.substr((string) $arguments, 1, -1).');'
             .'</script>';
     }

@@ -1,6 +1,8 @@
 <?php
 
+use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 
 /*
@@ -77,3 +79,33 @@ it('serves the files of public/ under the tenant segment past a fallback route o
 it('does not serve code, hidden files or files of unknown tenants under a tenant segment', function (string $path) {
     $this->get($path)->assertNotFound();
 })->with(['/acme/index.php', '/acme/.htaccess', '/acme/js/../index.php', '/globex/sw.js', '/acme/missing.js']);
+
+it('ignores a Referer outside the folder of the app', function () {
+    $request = Request::create('/myapp/dashboard', 'GET', server: [
+        'SCRIPT_FILENAME' => '/var/www/myapp/index.php',
+        'SCRIPT_NAME' => '/myapp/index.php',
+        'HTTP_REFERER' => 'http://localhost/acme/other',
+    ]);
+
+    expect($request->getBaseUrl())->toBe('/myapp');
+
+    $response = app(TenantPathRecovery::class)->recover($request);
+
+    expect((string) $response?->headers->get('Location'))->not->toContain('/acme/dashboard');
+});
+
+it('answers 404 to an api endpoint asked without the tenant, also by a client not asking for json', function () {
+    app('router')->middleware(['api', 'tenant'])->get('{tenant}/api/items', fn () => ['items' => []]);
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->get('/api/items')->assertNotFound();
+    $this->get('/api/items', ['Referer' => 'http://localhost/acme/links'])->assertRedirect('http://localhost/acme/api/items');
+});
+
+it('recognizes the tenant pages of a domain', function () {
+    app('router')->domain('app.example.test')->middleware(['web', 'tenant'])->get('{tenant}/reports', fn () => 'reports:'.Bit16\EasyMultitenancy\Facades\Tenant::current());
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->get('http://app.example.test/reports', ['Referer' => 'http://app.example.test/acme/links'])
+        ->assertRedirect('http://app.example.test/acme/reports');
+});

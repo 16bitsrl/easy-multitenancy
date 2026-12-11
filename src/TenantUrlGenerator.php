@@ -155,34 +155,54 @@ class TenantUrlGenerator extends UrlGenerator
     }
 
     /**
-     * Livewire's update endpoint is a tenant route: outside tenants (a page
-     * of a central route) the URL of its central copy is given instead, and
-     * the other way around.
+     * The endpoints of Livewire (updates, file uploads and their previews)
+     * are tenant routes: outside tenants (a page of a central route) the URL
+     * of their central copy is given instead, and the other way around.
      */
     protected function livewireUpdateRouteOfContext(Route $route): Route
     {
         $name = (string) $route->getName();
-        $central = $name === CentralLivewireUpdateController::ROUTE;
+        $copies = [CentralLivewireUpdateController::ROUTE => 'livewire.update', ...array_flip(CentralLivewireUpdateController::FILE_ROUTES)];
+        $central = isset($copies[$name]);
+        $endpoint = $copies[$name] ?? (str_ends_with($name, 'livewire.update') ? 'livewire.update' : (isset(CentralLivewireUpdateController::FILE_ROUTES[$name]) ? $name : null));
 
-        if (! $central && ! str_ends_with($name, 'livewire.update')) {
+        if ($endpoint === null) {
             return $route;
         }
 
         $tenant = $this->resolveTenant();
 
         if (! $central && $tenant === null && TenantParameter::of($route) !== null) {
-            return $this->routes->getByName(CentralLivewireUpdateController::ROUTE) ?? $route;
+            $copy = $endpoint === 'livewire.update' ? CentralLivewireUpdateController::ROUTE : CentralLivewireUpdateController::FILE_ROUTES[$endpoint];
+
+            return $this->routes->getByName($copy) ?? $route;
         }
 
         // With routes cached Livewire keeps the update route it registered
         // while booting, before the cached routes replaced it: it has no
-        // tenant segment.
+        // tenant segment. The endpoint of the app (Livewire::setUpdateRoute())
+        // comes before Livewire's default one, as for Livewire.
         if ($tenant !== null && ($central || TenantParameter::of($route) === null)) {
+            $found = null;
+
             foreach ($this->routes->getRoutes() as $candidate) {
-                if (TenantParameter::of($candidate) !== null && str_ends_with((string) $candidate->getName(), 'livewire.update')) {
-                    return $candidate;
+                $candidateName = (string) $candidate->getName();
+
+                if (TenantParameter::of($candidate) === null
+                    || ($endpoint === 'livewire.update' ? ! str_ends_with($candidateName, 'livewire.update') : $candidateName !== $endpoint)) {
+                    continue;
+                }
+
+                if ($candidateName === $name || ($found === null || $found->getName() === 'default-livewire.update')) {
+                    $found = $candidate;
+                }
+
+                if ($candidateName === $name) {
+                    break;
                 }
             }
+
+            return $found ?? $route;
         }
 
         return $route;

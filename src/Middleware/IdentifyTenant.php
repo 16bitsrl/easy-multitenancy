@@ -5,6 +5,7 @@ namespace Bit16\EasyMultitenancy\Middleware;
 use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Frontend\TenantPage;
+use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\TenantUrlGenerator;
 use Closure;
@@ -71,6 +72,14 @@ class IdentifyTenant
             // from the route parameters keeps it out of the arguments passed
             // positionally to controllers and closures.
             $route->forgetParameter($segment);
+
+            // A single page app answering every path of the tenant gets the
+            // files of public/ under it, as the web server serves them.
+            $file = app(TenantPathRecovery::class)->publicFileOfCatchAll($request, $route, $tenant);
+
+            if ($file !== null) {
+                return $file;
+            }
 
             $response = app(TenantPage::class)->decorate($request, $next($request), $tenant);
 

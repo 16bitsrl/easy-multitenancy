@@ -238,6 +238,8 @@ class TenantManager
 
         $this->pinDatabaseQueuesToCentral();
 
+        $this->pinPulseToCentral();
+
         $this->scopeCacheStores($tenant, $connection);
 
         $this->scopeSearchIndexes($tenant);
@@ -745,6 +747,19 @@ class TenantManager
             if (is_array($queue) && ($queue['driver'] ?? null) === 'database' && empty($queue['connection'])) {
                 Config::set("queue.connections.{$name}.connection", $this->snapshot['database.default']);
             }
+        }
+    }
+
+    /**
+     * Keep the entries of Laravel Pulse on the central connection. Pulse
+     * without a connection of its own writes on the default one, which is the
+     * tenant's in a tenant request: its tables are in the central database,
+     * where the dashboard reads them.
+     */
+    protected function pinPulseToCentral(): void
+    {
+        if (is_array(config('pulse.storage.database')) && empty(config('pulse.storage.database.connection'))) {
+            Config::set('pulse.storage.database.connection', $this->snapshot['database.default']);
         }
     }
 

@@ -31,9 +31,10 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 class TenantBroadcaster extends Broadcaster
 {
     /**
-     * Channel types, as the drivers write them before the name.
+     * Channel types, as the drivers write them before the name. Pusher's
+     * cache channels keep their type before the tenant.
      */
-    protected const TYPES = ['private-encrypted-', 'private-', 'presence-', 'private:', 'presence:'];
+    protected const TYPES = ['private-encrypted-cache-', 'private-cache-', 'presence-cache-', 'cache-', 'private-encrypted-', 'private-', 'presence-', 'private:', 'presence:'];
 
     /**
      * The authorization paths of each route collection.
@@ -156,9 +157,10 @@ class TenantBroadcaster extends Broadcaster
             throw new AccessDeniedHttpException();
         }
 
-        $name = substr($name, strlen(self::prefix($tenant)));
+        // The name routes/channels.php knows: Laravel keeps "cache-" in it.
+        $name = (str_ends_with($type, 'cache-') ? 'cache-' : '').substr($name, strlen(self::prefix($tenant)));
 
-        if ($type === '') {
+        if ($type === '' || $type === 'cache-') {
             return $this->verifyUserCanAccessChannel($request, $name);
         }
 
@@ -226,8 +228,32 @@ class TenantBroadcaster extends Broadcaster
             : parent::resolveAuthenticatedUser($request);
     }
 
+    /**
+     * The users signed in on the socket (/broadcasting/user-auth) get the
+     * ids of their tenant: the ids of users repeat from one tenant database
+     * to another. sendToUser() and terminateUserConnections() of the Pusher
+     * SDK take them as Tenant::channel() gives them ("tenant@acme.1").
+     */
     public function resolveAuthenticatedUserUsing(Closure $callback)
     {
+        $callback = function ($request) use ($callback) {
+            $user = $callback($request);
+
+            if (($tenant = Tenant::current()) === null || ! is_array($user)) {
+                return $user;
+            }
+
+            if (isset($user['id']) && is_scalar($user['id'])) {
+                $user['id'] = self::prefix($tenant).$user['id'];
+            }
+
+            if (isset($user['watchlist']) && is_array($user['watchlist'])) {
+                $user['watchlist'] = array_map(fn ($id) => is_scalar($id) ? self::prefix($tenant).$id : $id, $user['watchlist']);
+            }
+
+            return $user;
+        };
+
         parent::resolveAuthenticatedUserUsing($callback);
 
         if ($this->inner instanceof Broadcaster) {
@@ -263,7 +289,9 @@ class TenantBroadcaster extends Broadcaster
      */
     public static function prefix(string $tenant): string
     {
-        $prefix = (string) config('easy-multitenancy.broadcasting.channel_prefix', 'tenant@');
+        // Without one, the channels of tenants could not be told apart from
+        // those of the app.
+        $prefix = (string) config('easy-multitenancy.broadcasting.channel_prefix', 'tenant@') ?: 'tenant@';
 
         return $tenant === '' ? $prefix : $prefix.$tenant.'.';
     }

@@ -217,6 +217,44 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->registerTenantSchedule();
 
         $this->registerTenantPathRecovery();
+
+        $this->registerTenantCorsPaths();
+    }
+
+    /**
+     * Laravel answers cross-origin requests on the paths of config/cors.php
+     * ("api/*", "sanctum/csrf-cookie"), compared with the path of the request
+     * before any route is known: the API of a tenant is at "acme/api/...".
+     * Each path also matches under a tenant segment: "api/*" gets a variant
+     * starting with a wildcard segment.
+     */
+    protected function registerTenantCorsPaths(): void
+    {
+        $this->app->booted(function () {
+            if (! config('easy-multitenancy.routes.auto_prefix', true) || ! is_array($paths = config('cors.paths'))) {
+                return;
+            }
+
+            $withTenants = function (array $paths): array {
+                foreach ($paths as $path) {
+                    if (is_string($path) && ($trimmed = trim($path, '/')) !== '' && ! str_starts_with($trimmed, '*')
+                        && ! str_contains($trimmed, '://') && ! in_array('*/'.$trimmed, $paths, true)) {
+                        $paths[] = '*/'.$trimmed;
+                    }
+                }
+
+                return $paths;
+            };
+
+            // Paths may be listed for each host.
+            $hosts = array_filter($paths, fn ($value, $key) => is_string($key) && is_array($value), ARRAY_FILTER_USE_BOTH);
+
+            foreach ($hosts as $host => $list) {
+                $paths[$host] = $withTenants($list);
+            }
+
+            config(['cors.paths' => [...$withTenants(array_diff_key($paths, $hosts)), ...array_intersect_key($paths, $hosts)]]);
+        });
     }
 
     /**
@@ -371,7 +409,40 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                 [StartSession::class, AuthenticatesRequests::class, Authenticate::class],
                 IdentifyTenant::class,
             );
+
+            $this->prioritizeStatefulApiAfterTenant($kernel);
         });
+    }
+
+    /**
+     * Sanctum's middleware for the requests of the app's own pages to its
+     * API ($middleware->statefulApi()) starts the session itself, and puts
+     * itself first in the priority list: it would open the central session
+     * (cookie, CSRF token, user) before the tenant is known. It goes right
+     * after the tenant middleware instead. The route groups of a web page
+     * (cookies, then the tenant, then the session) keep their order.
+     */
+    protected function prioritizeStatefulApiAfterTenant(object $kernel): void
+    {
+        $stateful = 'Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful';
+
+        if (! method_exists($kernel, 'getMiddlewarePriority') || ! method_exists($kernel, 'setMiddlewarePriority')) {
+            return;
+        }
+
+        $priority = array_values((array) $kernel->getMiddlewarePriority());
+        $tenantAt = array_search(IdentifyTenant::class, $priority, true);
+        $statefulAt = array_search($stateful, $priority, true);
+
+        if ($tenantAt === false || $statefulAt === false || $statefulAt > $tenantAt) {
+            return;
+        }
+
+        unset($priority[$statefulAt]);
+        $priority = array_values($priority);
+        array_splice($priority, (int) array_search(IdentifyTenant::class, $priority, true) + 1, 0, [$stateful]);
+
+        $kernel->setMiddlewarePriority($priority);
     }
 
     /**
@@ -497,38 +568,75 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
             return;
         }
 
-        foreach ($routes->getRoutes() as $route) {
-            $parameter = TenantParameter::of($route);
+        $update = null;
+        $files = [];
 
-            if ($parameter === null || ! str_ends_with((string) $route->getName(), 'livewire.update')) {
+        foreach ($routes->getRoutes() as $route) {
+            $name = (string) $route->getName();
+
+            if (TenantParameter::of($route) === null) {
                 continue;
             }
 
-            $middleware = array_values(array_filter(
-                (array) $route->middleware(),
-                fn ($middleware) => ! in_array($middleware, ['tenant', IdentifyTenant::class, TrackRecentTenant::class], true),
-            ));
-
-            $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/#', '', $route->uri());
-            $central = null;
-
-            // On a slot of its own in the collection, which still indexes the
-            // tenant endpoint under its URI from before prefixing.
-            $this->app->make('tenant')->centralRoutes(function () use ($router, $uri, $middleware, &$central) {
-                $central = $router->post($uri, CentralLivewireUpdateController::class)
-                    ->middleware($middleware)
-                    ->name(CentralLivewireUpdateController::ROUTE);
-            });
-
-            if ($central instanceof Route) {
-                $this->processCentralRoute($central);
+            // The endpoint of the app (Livewire::setUpdateRoute()) is the one
+            // Livewire uses, as its default one's.
+            if (str_ends_with($name, 'livewire.update') && ($update === null || $update->getName() === 'default-livewire.update')) {
+                $update = $route;
+            } elseif (isset(CentralLivewireUpdateController::FILE_ROUTES[$name])) {
+                $files[CentralLivewireUpdateController::FILE_ROUTES[$name]] = $route;
             }
+        }
 
-            $routes->refreshNameLookups();
-            $routes->refreshActionLookups();
-
+        if ($update === null) {
             return;
         }
+
+        $central = [];
+
+        // On slots of their own in the collection, which still indexes the
+        // tenant endpoints under their URI from before prefixing.
+        $this->app->make('tenant')->centralRoutes(function () use ($router, $update, $files, &$central) {
+            $central[] = $this->centralCopyOf($router, $update, CentralLivewireUpdateController::ROUTE, CentralLivewireUpdateController::class);
+
+            // Uploads (WithFileUploads) and their previews.
+            foreach ($files as $name => $route) {
+                $central[] = $this->centralCopyOf($router, $route, $name);
+            }
+        });
+
+        foreach ($central as $route) {
+            $this->processCentralRoute($route);
+        }
+
+        $routes->refreshNameLookups();
+        $routes->refreshActionLookups();
+    }
+
+    /**
+     * A central copy of an endpoint of Livewire, outside tenants.
+     */
+    protected function centralCopyOf(Router $router, Route $route, string $name, ?string $controller = null): Route
+    {
+        $parameter = (string) TenantParameter::of($route);
+        $action = $route->getAction();
+
+        unset($action['prefix'], $action['as'], $action[TenantParameter::ACTION_KEY]);
+
+        if ($controller !== null) {
+            $action['uses'] = $controller;
+            $action['controller'] = $controller;
+        }
+
+        $action['middleware'] = array_values(array_filter(
+            (array) $route->middleware(),
+            fn ($middleware) => ! in_array($middleware, ['tenant', IdentifyTenant::class, TrackRecentTenant::class], true),
+        ));
+
+        $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/#', '', $route->uri());
+
+        return $router->addRoute($route->methods(), $uri, $action)
+            ->setWheres(array_diff_key($route->wheres, [$parameter => true]))
+            ->name($name);
     }
 
     protected function addDefaultCentralHome(): void

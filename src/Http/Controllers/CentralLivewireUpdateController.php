@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Http\Controllers;
 
+use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
@@ -19,6 +20,15 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 class CentralLivewireUpdateController
 {
     public const ROUTE = 'easy-multitenancy.central-livewire-update';
+
+    /**
+     * The other endpoints of Livewire a central page uses (file uploads and
+     * their previews), and the names of their central copies.
+     */
+    public const FILE_ROUTES = [
+        'livewire.upload-file' => 'easy-multitenancy.central-livewire-upload-file',
+        'livewire.preview-file' => 'easy-multitenancy.central-livewire-preview-file',
+    ];
 
     public function __invoke(Request $request): mixed
     {
@@ -56,13 +66,18 @@ class CentralLivewireUpdateController
                 continue;
             }
 
+            $path = '/'.ltrim($path, '/');
+
+            // On the host of the request: the routes of a domain.
             try {
-                $page = app('router')->getRoutes()->match(Request::create('/'.ltrim($path, '/'), (string) ($snapshot['memo']['method'] ?? 'GET')));
+                $page = app('router')->getRoutes()->match(Request::create($request->getSchemeAndHttpHost().$request->getBaseUrl().$path, (string) ($snapshot['memo']['method'] ?? 'GET')));
             } catch (HttpException) {
-                continue;
+                $page = null;
             }
 
-            abort_if(TenantParameter::of($page) !== null, 404);
+            $first = explode('/', ltrim($path, '/'))[0];
+
+            abort_if(($page !== null && TenantParameter::of($page) !== null) || ($page === null && Tenant::isValid($first) && Tenant::exists($first)), 404);
         }
     }
 }

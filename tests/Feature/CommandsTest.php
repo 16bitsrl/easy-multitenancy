@@ -98,6 +98,32 @@ it('creates the default admin user in the new tenant database', function () {
         ->and(\Illuminate\Support\Facades\Hash::check('secret-password', $user->password))->toBeTrue();
 });
 
+it('keeps the tenant when its login URL cannot be shown', function () {
+    app('migrator')->path(\Orchestra\Testbench\default_migration_path());
+    // A login route with a parameter of its own (a panel of Filament with
+    // tenancy), in an app with its own central home.
+    $routes = new Illuminate\Routing\RouteCollection();
+
+    foreach (app('router')->getRoutes()->getRoutes() as $route) {
+        if ($route->getName() !== 'login' && $route->getActionName() !== Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController::class.'@show') {
+            $routes->add($route);
+        }
+    }
+
+    app('router')->setRoutes($routes);
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/app/{team}/login', fn () => 'login')->name('login');
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->artisan('tenant:create', ['name' => 'acme'])
+        ->expectsQuestion('Admin email address', 'admin@acme.test')
+        ->expectsQuestion('Admin password (leave blank to generate)', 'secret-password')
+        ->expectsOutputToContain('Tenant created successfully')
+        ->doesntExpectOutputToContain('Rolled back')
+        ->assertExitCode(0);
+
+    expect(Tenant::exists('acme'))->toBeTrue();
+});
+
 it('creates the default user in a users table without the columns of the starter kits', function () {
     app('migrator')->path(__DIR__.'/../Fixtures/migrations-users-unverified');
 
