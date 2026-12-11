@@ -55,6 +55,7 @@ class BroadcastingTestCase extends TestCase
         parent::defineRoutes($router);
 
         Broadcast::routes();
+        Broadcast::userRoutes();
         // The authorization endpoint of the API (withBroadcasting(..., ['prefix' => 'api'])):
         // a tenant route, as the rest of the API.
         Broadcast::routes(['prefix' => 'api', 'middleware' => ['web']]);
