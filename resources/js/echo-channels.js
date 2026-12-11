@@ -95,7 +95,8 @@
     };
 
     // Under the name it was subscribed with, also once the page is in
-    // another tenant.
+    // another tenant. Null while the page still listens to the channel under
+    // another name: the server would stop sending its events to both.
     var unsubscribe = function (channel) {
         var sent = sentAs.has(channel) ? sentAs.get(channel) : withTenant(channel);
         var names = (subscribed.get(sent) || []).filter(function (name) {
@@ -106,9 +107,11 @@
 
         if (names.length > 0) {
             subscribed.set(sent, names);
-        } else {
-            subscribed.delete(sent);
+
+            return null;
         }
+
+        subscribed.delete(sent);
 
         return sent;
     };
@@ -129,6 +132,10 @@
                 message.data.channel = subscribe(message.data.channel);
             } else if (message.event === 'pusher:unsubscribe' && message.data && typeof message.data.channel === 'string') {
                 message.data.channel = unsubscribe(message.data.channel);
+
+                if (message.data.channel === null) {
+                    return null;
+                }
             } else if (typeof message.channel === 'string') {
                 // A client event (whisper).
                 message.channel = sentAs.has(message.channel) ? sentAs.get(message.channel) : withTenant(message.channel);
@@ -193,7 +200,11 @@
         }
 
         send(data) {
-            return super.send(this.__emApp ? outgoing(data) : data);
+            var message = this.__emApp ? outgoing(data) : data;
+
+            if (message !== null) {
+                return super.send(message);
+            }
         }
 
         addEventListener(type, listener, options) {

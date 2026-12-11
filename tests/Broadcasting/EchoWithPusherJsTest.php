@@ -65,9 +65,13 @@ it('delivers to both names a channel the page subscribed to with and without the
         ['broadcast' => 'private-tenant@acme.orders.1'],
         ['unsubscribe' => 'private-orders.1'],
         ['broadcast' => 'private-tenant@acme.orders.1'],
+        ['unsubscribe' => 'private-tenant@acme.orders.1'],
     ]);
 
-    expect($result['channels']['private-orders.1']['events'])->toBe(['private-tenant@acme.orders.1'])
+    // The channel is left on the socket with the last of its names: leaving
+    // one of them would stop the events of the other one (real Reverb).
+    expect($result['server'])->toBe(['subscribe private-tenant@acme.orders.1', 'subscribe private-tenant@acme.orders.1', 'unsubscribe private-tenant@acme.orders.1'])
+        ->and($result['channels']['private-orders.1']['events'])->toBe(['private-tenant@acme.orders.1'])
         ->and($result['channels']['private-tenant@acme.orders.1']['events'])->toBe(['private-tenant@acme.orders.1', 'private-tenant@acme.orders.1']);
 });
 
