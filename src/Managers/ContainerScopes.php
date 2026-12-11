@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy\Managers;
 
 use Closure;
 use Illuminate\Container\Container;
+use Illuminate\Events\Dispatcher;
 use Illuminate\Support\Defer\DeferredCallbackCollection;
 use Illuminate\Support\Facades\Facade;
 
@@ -92,20 +93,58 @@ class ContainerScopes
     /**
      * Drop the instances of the app's own singletons resolved since
      * instances() gave $kept: built in a tenant, they would serve the next
-     * tenant of the process.
+     * tenant of the process. So are the event listeners they registered on
+     * themselves: built again in the next tenant, they register theirs.
      *
      * @param  array<string, true>  $kept
      */
     public function forgetInstancesOfTheApp(array $kept): void
     {
         $app = app();
+        $dropped = [];
 
         foreach ((fn () => $this->instances)->call($app) as $abstract => $instance) {
             if (! isset($kept[$abstract]) && $this->isOfTheApp((string) $abstract, $instance)) {
                 $app->forgetInstance((string) $abstract);
                 Facade::clearResolvedInstance((string) $abstract);
+                $dropped[] = $instance;
             }
         }
+
+        if ($dropped !== [] && ($events = $app->bound('events') ? $app->make('events') : null) instanceof Dispatcher) {
+            $this->forgetListenersOf($events, $dropped);
+        }
+    }
+
+    /**
+     * Forget the listeners of the events whose object is one of the instances
+     * dropped: closures bound to it, or [instance, method].
+     *
+     * @param  array<int, object>  $dropped
+     */
+    protected function forgetListenersOf(Dispatcher $events, array $dropped): void
+    {
+        $ownedByDropped = function (mixed $listener) use ($dropped): bool {
+            $owner = match (true) {
+                $listener instanceof Closure => (new \ReflectionFunction($listener))->getClosureThis(),
+                is_array($listener) => $listener[0] ?? null,
+                default => null,
+            };
+
+            return is_object($owner) && in_array($owner, $dropped, true);
+        };
+
+        (function () use ($ownedByDropped) {
+            foreach (['listeners', 'wildcards'] as $property) {
+                foreach ($this->{$property} as $event => $listeners) {
+                    if (is_array($listeners)) {
+                        $this->{$property}[$event] = array_values(array_filter($listeners, fn ($listener) => ! $ownedByDropped($listener)));
+                    }
+                }
+            }
+
+            $this->wildcardsCache = [];
+        })->call($events);
     }
 
     /**
