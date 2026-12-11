@@ -51,6 +51,23 @@ it('gives each tenant its prefix in a process serving many', function () {
         ->and(config('scout.prefix'))->toBe('app_');
 });
 
+// Engines reading their settings when they are created (TNTSearch's
+// folder) are created again in each context of a process serving many.
+it('creates the search engine again in each context of a process serving many', function () {
+    Tenant::identify('acme');
+    (new SearchablePost(['title' => 'first']))->searchable();
+    Tenant::identify('globex');
+    (new SearchablePost(['title' => 'second']))->searchable();
+    Tenant::forget();
+    (new SearchablePost(['title' => 'central']))->searchable();
+
+    expect(RecordingSearchEngine::$indexes)->toBe([
+        'app_acme_|app_acme_posts' => ['first'],
+        'app_globex_|app_globex_posts' => ['second'],
+        'app_|app_posts' => ['central'],
+    ]);
+});
+
 it('notes in tenant:upgrade-check that the search indexes of each tenant are to be imported', function () {
     $scan = $this->tenantPath.'/app';
     mkdir($scan.'/Models', 0755, true);
