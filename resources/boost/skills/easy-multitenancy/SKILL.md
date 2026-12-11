@@ -137,7 +137,8 @@ Tenant::centralRoutes(function () {
 
 ## Queues
 
-- Jobs dispatched inside a tenant carry it and run in that tenant; nothing to add to the job.
+- Jobs dispatched inside a tenant carry it and run in that tenant; nothing to add to the job. The
+  app's singletons a job resolves in its tenant are dropped when it ends.
 - Jobs for all tenants or the landlord: implement `GlobalJob`, list them in `queue.excluded_jobs` /
   `queue.excluded_patterns`, or set `public bool $tenantAware = false;`.
 - To run an Artisan command in every tenant, use `php artisan tenant:run "reports:send --daily"`

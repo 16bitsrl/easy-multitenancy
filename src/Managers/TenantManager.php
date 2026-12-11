@@ -522,11 +522,7 @@ class TenantManager
         $scope = array_pop($this->scopes);
 
         if ($scope !== null) {
-            foreach ((fn () => $this->instances)->call($app) as $abstract => $instance) {
-                if (! isset($scope['instances'][$abstract]) && $this->isOfTheApp((string) $abstract, $instance)) {
-                    $app->forgetInstance((string) $abstract);
-                }
-            }
+            $this->forgetInstancesOfTheApp($scope['instances']);
 
             (function () use ($scope) {
                 $this->instances = array_merge($this->instances, $scope['scoped']);
@@ -534,6 +530,42 @@ class TenantManager
         }
 
         Facade::clearResolvedInstances();
+    }
+
+    /**
+     * The abstracts the container holds an instance of, for
+     * forgetInstancesOfTheApp().
+     *
+     * @internal
+     *
+     * @return array<string, true>
+     */
+    public function containerInstances(): array
+    {
+        return array_fill_keys(array_map('strval', array_keys((fn () => $this->instances)->call(app()))), true);
+    }
+
+    /**
+     * Drop the instances of the app's own singletons resolved since
+     * containerInstances() gave $kept: built in a tenant (a Stripe client
+     * with the tenant's key, settings read from its database), they would
+     * serve the next tenant of a process serving many (tenant:run, the
+     * scheduler, queue workers).
+     *
+     * @internal
+     *
+     * @param  array<string, true>  $kept
+     */
+    public function forgetInstancesOfTheApp(array $kept): void
+    {
+        $app = app();
+
+        foreach ((fn () => $this->instances)->call($app) as $abstract => $instance) {
+            if (! isset($kept[$abstract]) && $this->isOfTheApp((string) $abstract, $instance)) {
+                $app->forgetInstance((string) $abstract);
+                Facade::clearResolvedInstance((string) $abstract);
+            }
+        }
     }
 
     /**

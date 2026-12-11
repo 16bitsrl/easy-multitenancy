@@ -33,6 +33,14 @@ class QueueTenantInjector
     protected array $missingTenants = [];
 
     /**
+     * The instances the container had before a job entered its tenant, by
+     * job (see TenantManager::forgetInstancesOfTheApp()).
+     *
+     * @var array<int, array<string, true>>
+     */
+    protected array $instancesBefore = [];
+
+    /**
      * Determine if the current tenant should be injected into the job payload.
      *
      * Runs from the queue's payload hook, before the job is serialized: the
@@ -177,6 +185,10 @@ class QueueTenantInjector
         }
 
         if (Tenant::current() !== $tenantId) {
+            // The app's singletons the job resolves in its tenant are its
+            // tenant's: dropped once it ends (see endJob()).
+            $this->instancesBefore[spl_object_id($job)] = Tenant::containerInstances();
+
             Tenant::identify($tenantId);
         }
 
@@ -222,6 +234,11 @@ class QueueTenantInjector
         $key = spl_object_id($job);
 
         unset($this->missingTenants[$key]);
+
+        if (isset($this->instancesBefore[$key])) {
+            Tenant::forgetInstancesOfTheApp($this->instancesBefore[$key]);
+            unset($this->instancesBefore[$key]);
+        }
 
         if (! array_key_exists($key, $this->previousTenants)) {
             return;

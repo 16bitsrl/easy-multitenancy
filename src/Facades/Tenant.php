@@ -14,6 +14,8 @@ use Illuminate\Support\Facades\Facade;
  * @method static array<int, string> enteredTenants()
  * @method static void beginScope()
  * @method static void endScope(bool $successful = true)
+ * @method static array<string, true> containerInstances()
+ * @method static void forgetInstancesOfTheApp(array<string, true> $kept)
  * @method static void switchDatabase(string $tenant, string $database)
  * @method static string|null current()
  * @method static string channel(string $name)

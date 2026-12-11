@@ -484,7 +484,9 @@ class BackupAllTenants implements ShouldQueue, GlobalJob
 Exclusions also apply to queued mailables, notifications, listeners and broadcast events (match the
 mailable/notification/listener class). Jobs without a tenant always run in the central context, and
 the previous context is restored after each attempt, so a worker never carries a tenant over to the
-next job and a sync job never changes the tenant of the request that dispatched it.
+next job and a sync job never changes the tenant of the request that dispatched it. The instances of
+the app's own singletons a job resolves in its tenant (a Stripe client built with the tenant's key)
+are dropped when it ends, as `tenant:run` does: the next job, of another tenant, builds its own.
 
 With `queue.strict_mode` enabled (default), a job whose tenant no longer exists is marked as failed
 without running. With strict mode off, it runs in the central context.
