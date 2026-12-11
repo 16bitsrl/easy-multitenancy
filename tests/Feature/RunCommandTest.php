@@ -166,3 +166,43 @@ it('gives the tenant it was called from back, as it was', function () {
 
     expect($after)->toBe(['globex', 'set-by-the-job@globex.example', 'before tenant:run']);
 });
+
+it('runs migrate --database on the connection given, without the migrations of other connections', function (bool $withPath) {
+    $paths = $this->tenantPath.'/migrations';
+    mkdir($paths);
+
+    foreach (['reports' => "'reports'", 'items' => 'null', 'central_entries' => "'testing'"] as $table => $connection) {
+        file_put_contents($paths."/2026_01_01_000000_create_{$table}_table.php", <<<PHP
+            <?php
+
+            use Illuminate\\Database\\Migrations\\Migration;
+            use Illuminate\\Database\\Schema\\Blueprint;
+            use Illuminate\\Support\\Facades\\Schema;
+
+            return new class extends Migration
+            {
+                protected \$connection = {$connection};
+
+                public function up(): void
+                {
+                    Schema::connection(\$this->connection)->create('{$table}', fn (Blueprint \$table) => \$table->id());
+                }
+            };
+            PHP);
+    }
+
+    // A database of the tenant for its reports, set by the app.
+    config()->set('database.connections.reports', ['driver' => 'sqlite', 'database' => $this->tenantPath.'/reports.sqlite', 'prefix' => '']);
+    touch($this->tenantPath.'/reports.sqlite');
+
+    if (! $withPath) {
+        app('migrator')->path($paths);
+    }
+
+    $options = $withPath ? " --realpath --path={$paths}" : '';
+    $this->artisan('tenant:run', ['artisan' => "migrate --database=reports --force{$options}", '--tenant' => ['acme']])->assertExitCode(0);
+
+    expect(Illuminate\Support\Facades\Schema::connection('reports')->hasTable('reports'))->toBeTrue()
+        ->and(Illuminate\Support\Facades\Schema::connection('reports')->hasTable('items'))->toBeTrue()
+        ->and(Illuminate\Support\Facades\Schema::connection('testing')->hasTable('central_entries'))->toBeFalse();
+})->with(['with --path' => true, 'with the paths of the app' => false]);
