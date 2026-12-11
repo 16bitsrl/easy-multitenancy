@@ -74,12 +74,16 @@ it('does not pile up the listeners of a singleton of the app built again in ever
 it('hears the events of a singleton of the app once after the tenant jobs', function () {
     workInTenants(ListeningAuditJob::class);
     ListeningAuditor::$heard = [];
+    ListeningAuditor::$by = [];
+    $listeners = count(app('events')->getRawListeners()['listening.audited']);
 
     event('listening.audited');
-    app(ListeningAuditor::class);
+    $auditor = spl_object_id(app(ListeningAuditor::class));
     event('listening.audited');
 
-    expect(ListeningAuditor::$heard)->toBe(['central', 'central']);
+    expect(ListeningAuditor::$heard)->toBe(['central', 'central'])
+        ->and(ListeningAuditor::$by)->toBe([$auditor, $auditor])
+        ->and($listeners)->toBe(1);
 });
 
 it('does not pile up the listeners [$this, method] of a singleton of the app', function () {
@@ -89,6 +93,75 @@ it('does not pile up the listeners [$this, method] of a singleton of the app', f
     workInTenants(ListeningMethodAuditJob::class);
 
     expect(ListeningMethodAuditor::$heard)->toBe(['acme', 'globex', 'acme']);
+});
+
+// Two singletons listening to an event with methods of the same name each
+// keep their own listener.
+it('keeps the listeners of two singletons of the app listening with methods of the same name', function () {
+    app()->singleton(ListeningMethodAuditor::class);
+    app()->singleton(OtherMethodAuditor::class);
+    ListeningMethodAuditor::$heard = [];
+    OtherMethodAuditor::$heard = [];
+
+    workInTenants(BothMethodAuditorsJob::class, ['acme', 'globex']);
+    event('listening.method-audited');
+
+    expect(ListeningMethodAuditor::$heard)->toBe(['acme', 'globex', 'central'])
+        ->and(OtherMethodAuditor::$heard)->toBe(['acme', 'globex', 'central']);
+});
+
+// A singleton listening to one event in several ways keeps each listener.
+it('keeps each listener of a singleton of the app listening to an event in several ways', function () {
+    app()->singleton(ManyWaysAuditor::class);
+    ManyWaysAuditor::$heard = [];
+
+    workInTenants(ManyWaysAuditJob::class, ['acme', 'globex']);
+    ManyWaysAuditor::$heard = [];
+    event('listening.many-ways');
+
+    expect(ManyWaysAuditor::$heard)->toBe(['first closure', 'second closure', 'first method', 'second method']);
+});
+
+// A wildcard listener registered once for the process: each job hears its
+// events with the singleton of that job, not with one of an earlier job the
+// dispatcher kept for the event.
+it('calls a wildcard listener registered once on the singleton of each job', function () {
+    app()->singleton(WildcardRecorder::class);
+    WildcardRecorder::$seen = [];
+    WildcardRecorder::$registered = false;
+
+    workInTenants(WildcardRecordJob::class);
+
+    expect(array_column(WildcardRecorder::$seen, 0))->toBe(['acme', 'globex', 'acme'])
+        ->and(array_unique(array_column(WildcardRecorder::$seen, 1)))->toHaveCount(3);
+});
+
+// An instance kept (resolved before the jobs) is not taken for a dropped one
+// of the same class.
+it('keeps the listener of a kept instance of the class of a dropped one', function () {
+    app()->singleton('auditor.kept', fn () => new ListeningMethodAuditor());
+    app()->singleton('auditor.of-jobs', fn () => new ListeningMethodAuditor());
+    app('auditor.kept');
+    ListeningMethodAuditor::$heard = [];
+
+    workInTenants(AuditorOfJobsJob::class, ['acme']);
+    ListeningMethodAuditor::$heard = [];
+    event('listening.method-audited');
+
+    expect(ListeningMethodAuditor::$heard)->toBe(['central', 'central']);
+});
+
+// A singleton registering one listener itself, and given another one once
+// for the process by other code: both are heard in each job.
+it('keeps the listener given once to a singleton of the app that registers another one itself', function () {
+    app()->singleton(MixedAuditor::class);
+    MixedAuditor::$heard = [];
+    MixedAuditor::$given = false;
+
+    workInTenants(MixedAuditJob::class, ['acme', 'globex']);
+
+    // The listener registered again by the singleton comes after the others.
+    expect(MixedAuditor::$heard)->toEqualCanonicalizing(['own in acme', 'given in acme', 'own in globex', 'given in globex']);
 });
 
 it('does not pile up the wildcard listeners of a singleton of the app', function () {
@@ -174,10 +247,14 @@ class ListeningAuditor
     /** @var array<int, string> */
     public static array $heard = [];
 
+    /** @var array<int, int> */
+    public static array $by = [];
+
     public function __construct()
     {
         Event::listen('listening.audited', function () {
             self::$heard[] = Tenant::current() ?? 'central';
+            self::$by[] = spl_object_id($this);
         });
     }
 }
@@ -207,6 +284,155 @@ class ListeningMethodAuditJob implements ShouldQueue
     public function handle(ListeningMethodAuditor $auditor): void
     {
         event('listening.method-audited');
+    }
+}
+
+class OtherMethodAuditor
+{
+    /** @var array<int, string> */
+    public static array $heard = [];
+
+    public function __construct()
+    {
+        Event::listen('listening.method-audited', [$this, 'audit']);
+    }
+
+    public function audit(): void
+    {
+        self::$heard[] = Tenant::current() ?? 'central';
+    }
+}
+
+class BothMethodAuditorsJob implements ShouldQueue
+{
+    use Dispatchable;
+    use InteractsWithQueue;
+    use Queueable;
+
+    public function handle(ListeningMethodAuditor $one, OtherMethodAuditor $other): void
+    {
+        event('listening.method-audited');
+    }
+}
+
+class ManyWaysAuditor
+{
+    /** @var array<int, string> */
+    public static array $heard = [];
+
+    public function __construct()
+    {
+        Event::listen('listening.many-ways', function () {
+            self::$heard[] = 'first closure';
+        });
+        Event::listen('listening.many-ways', function () {
+            self::$heard[] = 'second closure';
+        });
+        Event::listen('listening.many-ways', [$this, 'first']);
+        Event::listen('listening.many-ways', [$this, 'second']);
+    }
+
+    public function first(): void
+    {
+        self::$heard[] = 'first method';
+    }
+
+    public function second(): void
+    {
+        self::$heard[] = 'second method';
+    }
+}
+
+class ManyWaysAuditJob implements ShouldQueue
+{
+    use Dispatchable;
+    use InteractsWithQueue;
+    use Queueable;
+
+    public function handle(ManyWaysAuditor $auditor): void
+    {
+    }
+}
+
+class WildcardRecorder
+{
+    /** @var array<int, array{0: string, 1: int}> */
+    public static array $seen = [];
+
+    public static bool $registered = false;
+
+    public function record(string $event): void
+    {
+        self::$seen[] = [(string) Tenant::current(), spl_object_id($this)];
+    }
+}
+
+class WildcardRecordJob implements ShouldQueue
+{
+    use Dispatchable;
+    use InteractsWithQueue;
+    use Queueable;
+
+    public function handle(): void
+    {
+        if (! WildcardRecorder::$registered) {
+            WildcardRecorder::$registered = true;
+            Event::listen('wildcard-recorded.*', [app(WildcardRecorder::class), 'record']);
+        }
+
+        event('wildcard-recorded.done');
+    }
+}
+
+class AuditorOfJobsJob implements ShouldQueue
+{
+    use Dispatchable;
+    use InteractsWithQueue;
+    use Queueable;
+
+    public function handle(): void
+    {
+        app('auditor.of-jobs');
+    }
+}
+
+class MixedAuditor
+{
+    /** @var array<int, string> */
+    public static array $heard = [];
+
+    public static bool $given = false;
+
+    public function __construct()
+    {
+        Event::listen('listening.mixed', [$this, 'own']);
+    }
+
+    public function own(): void
+    {
+        self::$heard[] = 'own in '.Tenant::current();
+    }
+
+    public function given(): void
+    {
+        self::$heard[] = 'given in '.Tenant::current();
+    }
+}
+
+class MixedAuditJob implements ShouldQueue
+{
+    use Dispatchable;
+    use InteractsWithQueue;
+    use Queueable;
+
+    public function handle(MixedAuditor $auditor): void
+    {
+        if (! MixedAuditor::$given) {
+            MixedAuditor::$given = true;
+            Event::listen('listening.mixed', [$auditor, 'given']);
+        }
+
+        event('listening.mixed');
     }
 }
 
@@ -294,7 +520,8 @@ class RecordedPostJob implements ShouldQueue
     use InteractsWithQueue;
     use Queueable;
 
-    public function handle(): void
+    // The singleton is resolved before the model is created.
+    public function handle(CreatedRecorder $recorder): void
     {
         RecordedPost::create(['title' => 'recorded']);
     }

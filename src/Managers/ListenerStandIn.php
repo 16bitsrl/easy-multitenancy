@@ -35,13 +35,26 @@ final class ListenerStandIn
     {
         $app = Container::getInstance();
         $abstract = $this->abstract;
+        $arguments = array_values($arguments);
         $instance = (fn () => $this->instances[$abstract] ?? null)->call($app);
 
-        if (is_object($instance) && $this->registeredBy($instance)) {
-            return null;
+        if (is_object($instance)) {
+            return $this->registeredBy($instance) ? null : ($this->call)($instance, $arguments);
         }
 
-        return ($this->call)(is_object($instance) ? $instance : $app->make($abstract), array_values($arguments));
+        // Built now: the listeners it registers are heard from the next
+        // event on. For this one, the stand-ins leaving them to it (as they
+        // will from now on) are heard here.
+        $instance = $app->make($abstract);
+        $result = ($this->call)($instance, $arguments);
+
+        foreach ($this->listeners() as $listener) {
+            if ($listener instanceof self && $listener !== $this && $listener->abstract === $abstract && $listener->registeredBy($instance)) {
+                ($listener->call)($instance, $arguments);
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -49,14 +62,24 @@ final class ListenerStandIn
      */
     protected function registeredBy(object $instance): bool
     {
-        [$property, $event] = [$this->property, $this->event];
-
-        foreach ((fn () => $this->{$property}[$event] ?? [])->call($this->events) as $listener) {
+        foreach ($this->listeners() as $listener) {
             if (ContainerScopes::ownerOf($listener) === [$instance, $this->shape]) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * The listeners of the event in the dispatcher, this one among them.
+     *
+     * @return array<int, mixed>
+     */
+    protected function listeners(): array
+    {
+        [$property, $event] = [$this->property, $this->event];
+
+        return (fn () => $this->{$property}[$event] ?? [])->call($this->events);
     }
 }
