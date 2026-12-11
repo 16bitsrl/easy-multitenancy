@@ -127,3 +127,42 @@ it('runs the command of each tenant on a fresh command object and fresh scoped s
     // The command registered by the app is the one it registered.
     expect(Artisan::all()['report:titles'])->toBe($command);
 });
+
+// R7-19: a singleton of the app reading "the settings of the app" once, as
+// each command ran in a process of its own before.
+it('does not serve the singletons resolved in a tenant to the next ones', function () {
+    foreach (['acme', 'globex'] as $tenant) {
+        Tenant::identify($tenant);
+        Post::create(['title' => "Settings of {$tenant}"]);
+        Tenant::forget();
+    }
+
+    app()->singleton('settings', fn () => (object) ['site' => Post::query()->value('title')]);
+
+    $seen = [];
+    Artisan::command('report:settings', function () use (&$seen) {
+        $seen[] = Tenant::current().' => '.app('settings')->site;
+    });
+
+    $this->artisan('tenant:run', ['artisan' => 'report:settings'])->assertExitCode(0);
+
+    expect($seen)->toBe(['acme => Settings of acme', 'globex => Settings of globex']);
+});
+
+// R7-7: tenant:run called by the app from a tenant (a job, a page).
+it('gives the tenant it was called from back, as it was', function () {
+    Artisan::command('noop', fn () => 0);
+    config()->set('services.example.key', 'central');
+    $this->app->scoped('job.state', fn () => new stdClass());
+
+    Tenant::identify('globex');
+    config()->set('mail.from.address', 'set-by-the-job@globex.example');
+    app('job.state')->step = 'before tenant:run';
+
+    Artisan::call('tenant:run', ['artisan' => 'noop', '--tenant' => ['acme']]);
+
+    $after = [Tenant::current(), config('mail.from.address'), app('job.state')->step ?? 'lost'];
+    Tenant::forget();
+
+    expect($after)->toBe(['globex', 'set-by-the-job@globex.example', 'before tenant:run']);
+});

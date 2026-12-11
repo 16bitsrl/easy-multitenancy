@@ -115,12 +115,12 @@ class IdentifyTenant
             }
 
             // With what the request configured in it.
-            Tenant::resume($tenant, announce: true);
+            Tenant::resume($tenant);
 
             try {
                 return $callback();
             } finally {
-                $previous === null ? Tenant::forget() : Tenant::identify($previous);
+                $previous === null ? Tenant::forget() : Tenant::resume($previous);
             }
         });
 

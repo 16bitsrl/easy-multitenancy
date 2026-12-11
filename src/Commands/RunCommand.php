@@ -60,6 +60,10 @@ class RunCommand extends Command
 
         $failed = [];
 
+        // Called from a tenant (a job, a page): it is left for a while, and
+        // given back as it was.
+        $giveBack = Tenant::leaveForAWhile();
+
         try {
             foreach ($tenants as $tenant) {
                 $this->components->info("Running in tenant '{$tenant}'");
@@ -70,16 +74,19 @@ class RunCommand extends Command
 
                 $exitCode = self::FAILURE;
 
+                // What the command resolves in the tenant (scoped services,
+                // the app's singletons) is the tenant's own.
+                Tenant::beginScope();
+
                 try {
                     Tenant::identify($tenant);
 
                     $exitCode = $migrates
-                        ? $this->withoutMigrationsOfOtherDatabases(fn () => Artisan::call($command, [], $this->output))
+                        ? $this->withoutMigrationsOfOtherDatabases(fn () => Artisan::call($command, [], $this->output), $arguments)
                         : Artisan::call($command, [], $this->output);
                 } catch (\Throwable $e) {
                     $this->error($e->getMessage());
                 } finally {
-                    // Scoped services resolved in the tenant are its own.
                     Tenant::endScope($exitCode === self::SUCCESS);
                     Tenant::forget();
                 }
@@ -92,6 +99,8 @@ class RunCommand extends Command
             if ($registered !== null && $registered !== $this) {
                 $application?->add($registered);
             }
+
+            $giveBack();
         }
 
         if ($failed !== []) {
