@@ -80,6 +80,8 @@ class BroadcastingTestCase extends TestCase
         Broadcast::channel('central.orders', fn () => true);
 
         $router->middleware('web')->get('page', fn () => response('<!DOCTYPE html><html><head><title>Page</title></head><body>Page</body></html>'));
+        // A layout reading the tenant itself, under the name of the meta tag of Wayfinder.
+        $router->middleware('web')->get('page-with-meta', fn () => response('<!DOCTYPE html><html><head><meta name="easy-multitenancy-tenant" content="'.Tenant::current().'"><title>Page</title></head><body>Page</body></html>'));
 
         $router->middleware('web')->get('channel-name', fn () => \Bit16\EasyMultitenancy\Facades\Tenant::channel('orders.1'));
     }

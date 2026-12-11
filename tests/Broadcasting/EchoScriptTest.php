@@ -101,5 +101,21 @@ it('adds the script to tenant pages of apps broadcasting with Pusher or Reverb o
 it('carries the CSP nonce of the app', function () {
     Vite::useCspNonce('nonce-123');
 
-    $this->get('/acme/page')->assertSee('<script nonce="nonce-123">', false);
+    $this->get('/acme/page')->assertSee('<script nonce="nonce-123" data-easy-multitenancy="echo-channels">', false);
+});
+
+it('adds the script to a page whose layout has the meta tag of the tenant', function () {
+    $html = $this->get('/acme/page-with-meta')->assertOk()->getContent();
+
+    expect(BroadcastingTestCase::scriptsOf($html))->toHaveCount(1);
+});
+
+it('adds the script once to a page decorated twice', function () {
+    $page = app(Bit16\EasyMultitenancy\Frontend\TenantPage::class);
+    $request = Illuminate\Http\Request::create('/acme/page');
+    $response = response('<!DOCTYPE html><html><head><title>Page</title></head><body>Page</body></html>', 200, ['Content-Type' => 'text/html; charset=UTF-8']);
+
+    $html = $page->decorate($request, $page->decorate($request, $response, 'acme'), 'acme')->getContent();
+
+    expect(BroadcastingTestCase::scriptsOf($html))->toHaveCount(1);
 });

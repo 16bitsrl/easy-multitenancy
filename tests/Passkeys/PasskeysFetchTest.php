@@ -64,7 +64,7 @@ it('prefixes the tenant even when it is named like the first segment of the pass
 it('signs the script with the nonce of the content security policy', function () {
     Vite::useCspNonce('n0nce');
 
-    $this->get('/acme/passkey-page')->assertSee('<script nonce="n0nce">', false);
+    $this->get('/acme/passkey-page')->assertSee('<script nonce="n0nce" data-easy-multitenancy="passkeys-fetch">', false);
 });
 
 it('adds the script to tenant pages only', function () {
