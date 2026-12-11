@@ -500,7 +500,7 @@ class UpgradeCheckCommand extends Command
         }
 
         if ($tenant !== []) {
-            $this->notes[] = 'The routes of the app\'s API are now served in each tenant, at /{tenant}/api/... (before v1.2 "api/*" was excluded from tenants, and they read the central database): '.$this->listOf($tenant).'. API clients call them with the tenant in the URL and authenticate with the tokens of that tenant (Sanctum keeps them in the tenant database), or, from the pages of the app, with the session of the tenant. Cross-origin requests are answered there too: the package adds the variant with the tenant segment of each path of cors.paths ("*/api/*"). To keep an API central, register it with Tenant::centralRoutes() or add \'api/*\' to routes.excluded_patterns.';
+            $this->notes[] = 'The routes of the app\'s API are now served in each tenant, at /{tenant}/api/... (before v1.2 "api/*" was excluded from tenants, and they read the central database): '.$this->listOf($tenant).'. API clients call them with the tenant in the URL and authenticate with the tokens of that tenant (Sanctum keeps them in the tenant database), or, from the pages of the app, with the session of the tenant. Cross-origin requests are answered there too: each path of cors.paths also holds right after the segment of a tenant ("acme/api/*"), and so does each path left out of the CSRF check (validateCsrfTokens(except: [...])). To keep an API central, register it with Tenant::centralRoutes() or add \'api/*\' to routes.excluded_patterns.';
         }
 
         $patterns = (array) config('easy-multitenancy.routes.excluded_patterns', []);
