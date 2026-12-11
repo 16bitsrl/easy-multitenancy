@@ -239,7 +239,7 @@ class QueueTenantInjector
         } else {
             // Back to the tenant of the request (or job) that ran this one
             // synchronously, with what it configured.
-            Tenant::resume($previous, announce: true);
+            Tenant::resume($previous);
         }
     }
 

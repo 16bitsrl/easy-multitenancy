@@ -282,7 +282,7 @@ change in the crontab or in `routes/console.php`.
 These still run once, outside tenants:
 
 - commands of the infrastructure, listed in `schedule.central_commands` (`tenant:*`, `queue:*`,
-  `horizon:*`, `backup:*`, `optimize`, `config:*`, `route:*`...);
+  `horizon:*`, `backup:*`, `db:monitor`, `health:*`, `optimize`, `config:*`, `route:*`...);
 - shell commands (`Schedule::exec()`) and jobs kept out of tenants (`GlobalJob`,
   `queue.excluded_jobs`, `queue.excluded_patterns`);
 - tasks marked with `->inCentral()`.
@@ -301,11 +301,24 @@ task as a whole, checked once outside tenants. To go back to the previous behavi
 `tenant:upgrade-check` fails until each task of the app now run in every tenant is marked: with
 `->everyTenant()` when it works on the data of each tenant, with `->inCentral()` when it works on
 central data or enters the tenants itself (a callback looping `Tenant::all()`, which would otherwise
-run once per tenant in every tenant). Tasks of libraries are listed without failing: keep one central
-with `schedule.central_commands`. A callback entering the tenants itself is run once anyway, with a
-warning in the log. Jobs that are not tenant aware (`public $tenantAware = false`) run once, outside
-tenants, as `GlobalJob` ones. `schedule:run` called from a web request (`Artisan::call('schedule:run')`
-on hosting without cron) now runs the tasks in every tenant too.
+run once per tenant in every tenant). Commands of libraries the app schedules itself
+(`Schedule::command('model:prune')` in `routes/console.php`) are tasks of the app. Tasks the
+libraries register are listed without failing: keep one central with `schedule.central_commands`.
+A task not marked that enters other tenants itself is run once anyway, with a warning in the log; a
+task leaving its tenant for a moment (to write on the central database) or deleting it is not taken
+for one, and a task marked `->everyTenant()` always runs in every tenant. Jobs that are not tenant
+aware (`public $tenantAware = false`) run once, outside tenants, as `GlobalJob` ones.
+`schedule:run` called from a web request (`Artisan::call('schedule:run')` on hosting without cron)
+now runs the tasks in every tenant too; called from a page of a tenant, the request gets its tenant
+back as it was.
+
+`tenant:run` and the scheduled callbacks serve the tenants from one process, as a queue worker does:
+each tenant gets its own command object, its own scoped services and its own instances of the app's
+singletons resolved in it (`$this->app->singleton(Settings::class, ...)` reading the settings from
+the database, a `StripeClient` the app builds with the tenant's key), as with Octane each request
+does. Singletons the framework and the packages bind, and
+those resolved before the first tenant, are shared. `tenant:run` called from a tenant (a job, a page)
+gives the caller its tenant back as it was.
 
 ### Search indexes (breaking)
 
@@ -331,15 +344,23 @@ lists them too. To keep every other disk shared, set `TENANT_STORAGE_LOCAL_DISKS
 
 ### Configuration changed by a tenant (breaking)
 
-The mail configuration changed at runtime while a tenant is active (`config(['mail.from' => ...])`,
-mail settings read from the tenant's database) is put back when the tenant is left or another tenant
-takes over, and the mailers, the Markdown renderer and the notification channels are built again in
-each tenant. Before, a queue worker or an Octane process kept the first tenant's settings (the sender
-of its mails) for the next tenants. Code that changed the mail configuration inside a tenant to
-affect the central context too must do so outside the tenant (or in a service provider).
+Configuration a tenant changes is put back when the tenant is left or another tenant takes over:
 
-Only `mail` is put back by default; the rest of the configuration stays as the app sets it. If the
-app sets other keys per tenant (`services.stripe.key`, a broadcasting connection), list them in
+- the keys the listeners of `TenantIdentified` and `DatabaseSwitched` change, as the README shows
+  (`config(['services.stripe.secret' => $settings->stripe_secret])`, `App::setLocale()`), without
+  listing them anywhere. Keys a listener adds at the first level (the configuration of a provider
+  loaded there) stay;
+- the keys listed in `context.restored_config`, by default `mail`: the mail configuration changed
+  later in the tenant (Cachet reads the sender from the tenant's settings when the mail manager is
+  resolved).
+
+Before, a queue worker, `tenant:run` or the scheduler kept the first tenant's values for the next
+tenants and for the central context: a tenant without a key of its own used the previous tenant's,
+a global job read the last tenant's. Code that read configuration a listener set after leaving the
+tenant now reads the app's. `tenant:upgrade-check` lists the keys the listeners set.
+
+The rest of the configuration stays as the app sets it (the request's `app.locale`, configuration
+set in a middleware or a job). If the app sets keys per tenant outside the listeners, list them in
 `context.restored_config`:
 
 ```php
@@ -349,9 +370,14 @@ app sets other keys per tenant (`services.stripe.key`, a broadcasting connection
 ],
 ```
 
-Set it to `[]` to keep the configuration as it was before 1.2. Transports added with `Mail::extend()`
-and addresses set with `Mail::alwaysTo()` (or `alwaysFrom()`, `alwaysReplyTo()`) outside tenants are
-kept when the mailers are built again.
+The mailers, the Markdown renderer and the notification channels are built again in each tenant.
+Transports added with `Mail::extend()` and addresses set with `Mail::alwaysTo()` (or `alwaysFrom()`,
+`alwaysReplyTo()`, `alwaysReturnPath()`) outside tenants are kept, also in every request of Octane;
+a transport registered in a tenant (with that tenant's key) is the tenant's own. Work after the
+response, streamed responses, the end of a synchronous job dispatched in a tenant and a tenant
+calling `tenant:run` or `schedule:run` get the tenant back as it was left: its configuration and its
+mail manager, with what its listeners set on the mailers. Its listeners do not run again (streamed
+responses ran them again before).
 
 ### Jobs queued before installing
 
@@ -375,9 +401,11 @@ to change, but forms posted to a fixed path still need `url()` or `route()`.
 Pulse stays central: its dashboard is at `/pulse` (`pulse` and `pulse/*` are now in
 `routes.excluded_patterns`), and its entries go to the central connection when
 `pulse.storage.database.connection` is not set. A config published before 1.2 serves the dashboard
-in each tenant: add the two patterns (`tenant:upgrade-check` flags it). `tenant:migrate` and
-`tenant:run migrate` leave out the migrations of Pulse and Telescope, which name the central
-connection; run them with `php artisan migrate`.
+in each tenant: add the two patterns (`tenant:upgrade-check` flags it). The users of the tenants get
+their tenant in Pulse (`acme:1`), since their ids repeat from one tenant to another: the entries
+recorded before show the users of all tenants under the bare id. `tenant:migrate` and
+`tenant:run migrate` (also with `--path` or `--database`) leave out the migrations of Pulse and
+Telescope, which name the central connection; run them with `php artisan migrate`.
 
 Horizon and Telescope stay central as before. Cashier's webhook is a tenant route
 (`/acme/stripe/webhook`), where the tenant's customers are: register one endpoint per tenant in

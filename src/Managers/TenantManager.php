@@ -15,6 +15,7 @@ use Illuminate\Cache\FailoverStore;
 use Illuminate\Cache\FileStore;
 use Illuminate\Cache\NullStore;
 use Illuminate\Cache\SessionStore;
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Filesystem\Filesystem as Files;
@@ -53,12 +54,14 @@ class TenantManager
     protected array $snapshot = [];
 
     /**
-     * The configuration listed in context.restored_config (the mail
-     * configuration by default) as it was before entering the tenant, put back
-     * when the tenant is left or another one is entered: a sender or mail
-     * credentials a tenant reads from its settings must not reach the next
-     * context of a process serving many (queue workers, Octane, tenant:run).
-     * The rest of the configuration is left as the app set it.
+     * The configuration a tenant changes, as it was before the tenant was
+     * entered: put back when the tenant is left or another one is entered, so
+     * a key or a sender a tenant reads from its settings does not reach the
+     * next context of a process serving many (queue workers, tenant:run, the
+     * scheduler). These are the keys the listeners of TenantIdentified and
+     * DatabaseSwitched change, and those listed in context.restored_config
+     * (the mail configuration by default), for the configuration a tenant
+     * changes later. The rest is left as the app set it.
      *
      * @var array<string, mixed>|null
      */
@@ -72,23 +75,41 @@ class TenantManager
     protected ?array $configuredDisks = null;
 
     /**
-     * That configuration as tenants left for a while had it, by tenant: put
-     * back when the work of the request or of the job comes back to the
-     * tenant (resume()). The most recent ones only.
+     * That configuration and the mail manager as tenants left for a while had
+     * them, by tenant: put back when the work of the request or of the job
+     * comes back to the tenant (resume()). The most recent ones only.
      *
-     * @var array<string, array<string, mixed>>
+     * @var array<string, array{config: array<string, mixed>, mail: array{0: MailManager, 1: array<string, mixed>}|null}>
      */
     protected array $suspended = [];
 
     /**
-     * The custom transports registered on the mail managers (Mail::extend()),
-     * given to the manager built again for each context.
+     * The custom transports registered outside tenants (Mail::extend()),
+     * given to the mail manager built again for each context.
      *
      * @var array<string, Closure>
      */
     protected array $mailTransports = [];
 
-    protected bool $extendsMailManager = false;
+    /**
+     * The container extender giving them to the mail managers.
+     */
+    protected ?Closure $mailExtender = null;
+
+    /**
+     * The tenants entered while watched (watchEntries()), or null.
+     *
+     * @var array<string, true>|null
+     */
+    protected ?array $entries = null;
+
+    /**
+     * The scopes begun (beginScope()): the instances the container had, and
+     * the scoped instances set aside.
+     *
+     * @var array<int, array{instances: array<string, true>, scoped: array<string, mixed>}>
+     */
+    protected array $scopes = [];
 
     /**
      * The users the guards had when a tenant was left, with that tenant.
@@ -96,11 +117,6 @@ class TenantManager
      * @var WeakMap<object, array{0: string, 1: mixed}>|null
      */
     protected ?WeakMap $usersOfTenants = null;
-
-    /**
-     * How many times a tenant was left (forgotten, or replaced by another).
-     */
-    protected int $departures = 0;
 
     /**
      * Disks replaced with Storage::fake(), by name: the folder of the fake, the
@@ -170,16 +186,22 @@ class TenantManager
             $this->currentTenant = $tenant;
             $this->currentDatabase = $database;
 
+            if ($this->entries !== null) {
+                $this->entries[$tenant] = true;
+            }
+
             if ($previous !== $tenant) {
+                if ($previous !== null) {
+                    $this->suspend($previous);
+                }
+
                 $this->leaveContextState(fromCentral: $previous === null);
 
                 // Entered from another tenant: start from the configuration
                 // from before it, as when entered from the central context.
                 if ($previous !== null) {
-                    $this->suspend($previous);
                     $this->restoreConfiguration();
                     $this->rememberUsersOf($previous);
-                    $this->departures++;
                 }
 
                 // A user authenticated in another tenant (a job or a command
@@ -190,11 +212,13 @@ class TenantManager
             $this->switchDatabase($tenant, $database);
 
             if ($this->announce) {
-                foreach ($this->identifiedCallbacks as $callback) {
-                    $callback($tenant);
-                }
+                $this->announcing(function () use ($tenant, $database) {
+                    foreach ($this->identifiedCallbacks as $callback) {
+                        $callback($tenant);
+                    }
 
-                event(new TenantIdentified($tenant, $database));
+                    event(new TenantIdentified($tenant, $database));
+                });
             }
         } catch (\Throwable $e) {
             // Never leave a half-applied tenant context behind.
@@ -256,25 +280,93 @@ class TenantManager
         $this->refreshUnstartedSession();
 
         if ($this->announce) {
-            event(new DatabaseSwitched($tenant, $database, $connection));
+            $this->announcing(fn () => event(new DatabaseSwitched($tenant, $database, $connection)));
         }
     }
 
     /**
-     * Enter a tenant left for a while again, with the configuration it had
-     * when it was left (what its listeners and the request set, which leaving
-     * put back). Without its events by default: its listeners ran when it was
-     * entered. Used for the work a request leaves for after its response, and
-     * when a job run synchronously comes back to the tenant of the request.
+     * Announce the tenant entered, remembering the configuration its listeners
+     * change: put back when the tenant is left. A key of the first level
+     * appearing meanwhile is left: the configuration of a provider loaded for
+     * the first time, merged once for the process.
+     */
+    protected function announcing(Closure $announce): void
+    {
+        $before = Config::all();
+
+        try {
+            $announce();
+        } finally {
+            if ($this->configuration !== null) {
+                foreach ($this->changedKeys($before, Config::all()) as $key) {
+                    if (! array_key_exists($key, $this->configuration)) {
+                        $this->configuration[$key] = Arr::get($before, $key);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The keys of the configuration changed, in dot notation: the key changed,
+     * or the one holding a key added or removed.
+     *
+     * @param  array<array-key, mixed>  $before
+     * @param  array<array-key, mixed>  $after
+     * @return array<int, string>
+     */
+    protected function changedKeys(array $before, array $after, string $parent = ''): array
+    {
+        $keys = [];
+
+        foreach (array_keys($before + $after) as $key) {
+            $had = array_key_exists($key, $before);
+            $has = array_key_exists($key, $after);
+
+            if ($had && $has && $before[$key] === $after[$key]) {
+                continue;
+            }
+
+            $path = $parent === '' ? (string) $key : $parent.'.'.$key;
+
+            if ($parent === '' && ! $had) {
+                continue;
+            }
+
+            if ($had && $has && is_array($before[$key]) && is_array($after[$key]) && ! array_is_list($before[$key]) && ! str_contains((string) $key, '.')) {
+                array_push($keys, ...$this->changedKeys($before[$key], $after[$key], $path));
+            } else {
+                // Added or removed: the key holding it is put back whole.
+                $keys[] = $parent === '' || ($had && $has && ! str_contains((string) $key, '.')) ? $path : $parent;
+            }
+        }
+
+        return array_values(array_unique($keys));
+    }
+
+    /**
+     * Enter a tenant left for a while again as it was left: with the
+     * configuration its listeners and the request set, and its mail manager
+     * (what the listeners set on its mailers). Without its events: its
+     * listeners ran when it was entered. A tenant not left for a while (or
+     * left long ago) is identified. Used for the work a request leaves for
+     * after its response, and to come back to the tenant of a request or of a
+     * job from a job run synchronously or from tenant:run.
      *
      * @internal
      */
-    public function resume(string $tenant, bool $announce = false): void
+    public function resume(string $tenant): void
     {
-        $configuration = $this->suspended[$tenant] ?? null;
+        $suspended = $this->suspended[$tenant] ?? null;
         unset($this->suspended[$tenant]);
 
-        $this->announce = $announce;
+        if ($suspended === null) {
+            $this->identify($tenant);
+
+            return;
+        }
+
+        $this->announce = false;
 
         try {
             $this->identify($tenant);
@@ -282,13 +374,57 @@ class TenantManager
             $this->announce = true;
         }
 
-        foreach ($configuration ?? [] as $key => $value) {
-            Config::set($key, $value);
+        foreach (array_keys($suspended['config']) as $key) {
+            if ($this->configuration !== null && ! array_key_exists($key, $this->configuration)) {
+                $this->configuration[$key] = config($key);
+            }
+        }
+
+        $this->applyConfiguration($suspended['config']);
+
+        if ($suspended['mail'] !== null && ! $this->resolvedInstance('mail.manager') instanceof Fake) {
+            [$manager, $mailers] = $suspended['mail'];
+
+            (fn () => $this->mailers = $mailers)->call($manager);
+            app()->instance('mail.manager', $manager);
+            Facade::clearResolvedInstance('mail.manager');
         }
     }
 
     /**
-     * Keep the configuration a tenant being left has, for resume().
+     * Leave the current tenant for a while, keeping its transaction open:
+     * the closure returned gives it back as it was, even if the work done
+     * meanwhile entered and left it again (tenant:run, schedule:run called
+     * from a tenant).
+     *
+     * @internal
+     *
+     * @return Closure(): void
+     */
+    public function leaveForAWhile(): Closure
+    {
+        if (($tenant = $this->currentTenant) === null) {
+            return function () {
+            };
+        }
+
+        $this->forget(keepOpenTransaction: true);
+
+        $suspended = $this->suspended[$tenant] ?? null;
+        unset($this->suspended[$tenant]);
+
+        return function () use ($tenant, $suspended) {
+            if ($suspended !== null) {
+                $this->suspended[$tenant] = $suspended;
+            }
+
+            $this->resume($tenant);
+        };
+    }
+
+    /**
+     * Keep the configuration and the mail manager of a tenant being left,
+     * for resume().
      */
     protected function suspend(string $tenant): void
     {
@@ -298,10 +434,15 @@ class TenantManager
 
         unset($this->suspended[$tenant]);
 
-        $this->suspended[$tenant] = array_combine(
-            array_keys($this->configuration),
-            array_map(fn (string $key) => config($key), array_keys($this->configuration)),
-        );
+        $manager = $this->resolvedInstance('mail.manager');
+
+        $this->suspended[$tenant] = [
+            'config' => array_combine(
+                array_keys($this->configuration),
+                array_map(fn (string $key) => config($key), array_keys($this->configuration)),
+            ),
+            'mail' => $manager instanceof MailManager ? [$manager, (fn () => $this->mailers)->call($manager)] : null,
+        ];
 
         // Work comes back to the tenants left last: keep a few.
         if (count($this->suspended) > 8) {
@@ -310,21 +451,61 @@ class TenantManager
     }
 
     /**
-     * How many times a tenant was left: forgotten (not for a while, as around
-     * a job run synchronously) or replaced by another tenant.
+     * Watch the tenants entered from now on, until enteredTenants().
      *
      * @internal Used by the scheduler to find the tasks entering the tenants themselves.
      */
-    public function departures(): int
+    public function watchEntries(): void
     {
-        return $this->departures;
+        $this->entries = [];
     }
 
     /**
-     * End the work a process serving many tenants in turn (tenant:run,
-     * scheduled callbacks) did in one of them, as a queue worker ends a job:
-     * run what it deferred with defer(), then drop the scoped instances it
-     * resolved, which belong to that tenant.
+     * The tenants entered since watchEntries(), ending the watch.
+     *
+     * @internal
+     *
+     * @return array<int, string>
+     */
+    public function enteredTenants(): array
+    {
+        $entries = array_keys($this->entries ?? []);
+        $this->entries = null;
+
+        return array_map('strval', $entries);
+    }
+
+    /**
+     * Begin the work a process serving many tenants in turn (tenant:run,
+     * scheduled callbacks) does in one of them, as Octane begins a request:
+     * the scoped instances of the caller (a request calling schedule:run,
+     * their defer() callbacks) are set aside for endScope() to put back.
+     *
+     * @internal
+     */
+    public function beginScope(): void
+    {
+        $app = app();
+        $instances = (fn () => $this->instances)->call($app);
+
+        $app->forgetScopedInstances();
+
+        $kept = (fn () => $this->instances)->call($app);
+
+        $this->scopes[] = [
+            'instances' => array_fill_keys(array_map('strval', array_keys($kept)), true),
+            'scoped' => array_diff_key($instances, $kept),
+        ];
+
+        Facade::clearResolvedInstances();
+    }
+
+    /**
+     * End the work begun with beginScope(), as a queue worker ends a job and
+     * Octane a request: run what it deferred with defer(), then drop the
+     * scoped instances it resolved and the instances of the app's own
+     * singletons it resolved first (settings read from the database of the
+     * tenant), and put back the scoped instances of the caller.
      *
      * @internal
      */
@@ -337,7 +518,46 @@ class TenantManager
         }
 
         $app->forgetScopedInstances();
+
+        $scope = array_pop($this->scopes);
+
+        if ($scope !== null) {
+            foreach ((fn () => $this->instances)->call($app) as $abstract => $instance) {
+                if (! isset($scope['instances'][$abstract]) && $this->isOfTheApp((string) $abstract, $instance)) {
+                    $app->forgetInstance((string) $abstract);
+                }
+            }
+
+            (function () use ($scope) {
+                $this->instances = array_merge($this->instances, $scope['scoped']);
+            })->call($app);
+        }
+
         Facade::clearResolvedInstances();
+    }
+
+    /**
+     * Whether an instance is one of the app's own: the closure binding it is
+     * not in vendor/ (a client of a library the app builds from the settings
+     * of the tenant), or, bound by class name, its class is not: those of the
+     * framework and of the packages are left.
+     */
+    protected function isOfTheApp(string $abstract, mixed $instance): bool
+    {
+        if (! is_object($instance) || str_starts_with($instance::class, 'Bit16\\EasyMultitenancy\\')) {
+            return false;
+        }
+
+        $vendor = dirname((string) (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName(), 2).DIRECTORY_SEPARATOR;
+        $concrete = (fn () => $this->bindings[$abstract]['concrete'] ?? null)->call(app());
+        // A class bound by name is built by a closure of the container.
+        $file = $concrete instanceof Closure ? (new \ReflectionFunction($concrete))->getFileName() : false;
+
+        if ($file === false || $file === (new \ReflectionClass(Container::class))->getFileName()) {
+            $file = (new \ReflectionClass($instance))->getFileName();
+        }
+
+        return is_string($file) && ! str_starts_with($file, $vendor);
     }
 
     /**
@@ -369,11 +589,12 @@ class TenantManager
         $manager = $this->resolvedInstance('mail.manager');
 
         if ($manager instanceof MailManager) {
+            // A transport registered in a tenant (with its own key) is its own.
             if ($fromCentral) {
                 $this->keepGlobalAddresses($manager);
+                $this->mailTransports = array_merge($this->mailTransports, (fn () => $this->customCreators)->call($manager));
             }
 
-            $this->mailTransports = array_merge($this->mailTransports, (fn () => $this->customCreators)->call($manager));
             $this->extendMailManager();
 
             // Code holding this manager builds its mailers again too.
@@ -392,18 +613,13 @@ class TenantManager
     }
 
     /**
-     * Give the transports registered on the previous mail managers to the
-     * manager built for the new context, before the app's own callbacks run.
+     * Give the transports registered outside tenants to the manager built for
+     * the new context, before the app's own callbacks run. Once for each
+     * container: Octane serves each request with a copy of the application.
      */
     protected function extendMailManager(): void
     {
-        if ($this->extendsMailManager) {
-            return;
-        }
-
-        $this->extendsMailManager = true;
-
-        $extender = function ($manager) {
+        $extender = $this->mailExtender ??= function ($manager) {
             if ($manager instanceof MailManager) {
                 foreach ($this->mailTransports as $driver => $creator) {
                     $manager->extend($driver, $creator);
@@ -416,7 +632,11 @@ class TenantManager
         // Kept for the managers resolved from now on: Container::extend()
         // would apply it to the manager being dropped only, or resolve a
         // new one right away (before the context it is for).
-        (fn () => $this->extenders['mail.manager'][] = $extender)->call(app());
+        (function () use ($extender) {
+            if (! in_array($extender, $this->extenders['mail.manager'] ?? [], true)) {
+                $this->extenders['mail.manager'][] = $extender;
+            }
+        })->call(app());
     }
 
     /**
@@ -466,6 +686,23 @@ class TenantManager
     }
 
     /**
+     * The tenant a user the guards have was authenticated in, once the
+     * tenant was left (the work after the response of its request).
+     *
+     * @internal Used for the users of Laravel Pulse.
+     */
+    public function tenantOfUser(object $user): ?string
+    {
+        foreach ($this->usersOfTenants ?? [] as [$tenant, $known]) {
+            if ($known === $user) {
+                return $tenant;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Forget the users the guards still have from another tenant (their
      * session stays with the session store of that tenant). A user set
      * outside tenants (actingAs() in tests) is kept.
@@ -506,8 +743,24 @@ class TenantManager
      */
     protected function restoreConfiguration(): void
     {
-        foreach ($this->configuration ?? [] as $key => $value) {
+        $this->applyConfiguration($this->configuration ?? []);
+    }
+
+    /**
+     * Set configuration keys, giving the translator the locale they set.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    protected function applyConfiguration(array $values): void
+    {
+        $locale = config('app.locale');
+
+        foreach ($values as $key => $value) {
             Config::set($key, $value);
+        }
+
+        if (is_string($current = config('app.locale')) && $current !== $locale && app()->resolved('translator')) {
+            app()->setLocale($current);
         }
     }
 
@@ -1562,11 +1815,11 @@ class TenantManager
     protected function leave(bool $keepOpenTransaction, bool $restoreConfiguration): void
     {
         if ($this->currentTenant !== null) {
-            $this->leaveContextState();
-
-            if (! $keepOpenTransaction) {
-                $this->departures++;
+            if ($restoreConfiguration) {
+                $this->suspend($this->currentTenant);
             }
+
+            $this->leaveContextState();
         }
 
         if (! empty($this->snapshot)) {
@@ -1577,10 +1830,6 @@ class TenantManager
             }
 
             if ($restoreConfiguration) {
-                if ($this->currentTenant !== null) {
-                    $this->suspend($this->currentTenant);
-                }
-
                 $this->restoreConfiguration();
             }
 

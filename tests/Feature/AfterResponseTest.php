@@ -115,4 +115,39 @@ describe('configuration of the tenant in the work after the response', function 
 
         expect($this->seen)->toBe(['status@acme.example']);
     });
+
+    // R7-22: what a listener set on the mailer, not in the configuration.
+    it('sends the mail of the work after the response with the sender a listener set on the mailer', function () {
+        config()->set('mail.default', 'array');
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => Mail::alwaysFrom("status@{$event->tenant}.example"));
+        Event::listen(MessageSent::class, fn (MessageSent $event) => $this->seen[] = $event->message->getFrom()[0]->getAddress());
+
+        app('router')->middleware(['web', 'tenant'])->get('{tenant}/mailer-after-response', function () {
+            Mail::raw('now', fn ($m) => $m->to('user@example.com')->subject('x'));
+            defer(fn () => Mail::raw('later', fn ($m) => $m->to('user@example.com')->subject('x')));
+
+            return 'ok';
+        });
+
+        $this->get('/acme/mailer-after-response')->assertOk();
+        Mail::raw('central', fn ($m) => $m->to('user@example.com')->subject('x'));
+
+        expect($this->seen)->toBe(['status@acme.example', 'status@acme.example', 'central@example.com']);
+    });
+
+    it('keeps the configuration a listener set outside "mail", and puts it back after', function () {
+        config()->set('services.stripe.secret', 'sk_platform');
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => config()->set('services.stripe.secret', "sk_live_{$event->tenant}"));
+
+        app('router')->middleware(['web', 'tenant'])->get('{tenant}/key-after-response', function () {
+            defer(fn () => $this->seen[] = 'deferred '.config('services.stripe.secret'));
+
+            return 'ok';
+        });
+
+        $this->get('/acme/key-after-response')->assertOk();
+
+        expect($this->seen)->toBe(['deferred sk_live_acme'])
+            ->and(config('services.stripe.secret'))->toBe('sk_platform');
+    });
 });

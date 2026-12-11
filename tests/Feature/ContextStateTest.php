@@ -298,3 +298,402 @@ it('does not keep the user authenticated in a tenant for another tenant served b
     expect(Auth::user())->toBeNull();
     Tenant::forget();
 });
+
+/*
+ * Configuration set for each tenant by the listeners of TenantIdentified, as
+ * the README shows for the mail sender, with keys other than "mail": put back
+ * when the tenant is left, without listing them in context.restored_config.
+ */
+describe('configuration set by the listeners of a tenant', function () {
+    it('does not serve it to the next tenant', function () {
+        config()->set('services.stripe.secret', 'sk_platform');
+        config()->set('app.name', 'Platform');
+
+        $settings = [
+            'acme' => ['stripe' => 'sk_live_ACME', 'name' => 'Acme Inc.'],
+            'globex' => [], // no settings of its own: the app's defaults
+        ];
+
+        Event::listen(TenantIdentified::class, function (TenantIdentified $event) use ($settings) {
+            if (isset($settings[$event->tenant]['stripe'])) {
+                config()->set('services.stripe.secret', $settings[$event->tenant]['stripe']);
+            }
+
+            if (isset($settings[$event->tenant]['name'])) {
+                config()->set('app.name', $settings[$event->tenant]['name']);
+            }
+        });
+
+        // A queue worker: a job of acme, then a job of globex.
+        Tenant::identify('acme');
+        expect(config('services.stripe.secret'))->toBe('sk_live_ACME');
+        Tenant::forget();
+
+        Tenant::identify('globex');
+        $inGlobex = [config('services.stripe.secret'), config('app.name')];
+        Tenant::forget();
+
+        expect($inGlobex)->toBe(['sk_platform', 'Platform']);
+    });
+
+    it('does not serve it to the next tenant entered directly', function () {
+        config()->set('services.stripe.secret', 'sk_platform');
+
+        Event::listen(TenantIdentified::class, function (TenantIdentified $event) {
+            if ($event->tenant === 'acme') {
+                config()->set('services.stripe.secret', 'sk_live_ACME');
+            }
+        });
+
+        Tenant::identify('acme');
+        Tenant::identify('globex');
+
+        expect(config('services.stripe.secret'))->toBe('sk_platform');
+    });
+
+    it('does not serve it to the central context', function () {
+        config()->set('services.stripe.secret', 'sk_platform');
+
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => config()->set('services.stripe.secret', 'sk_live_'.$event->tenant));
+
+        Tenant::identify('acme');
+        expect(config('services.stripe.secret'))->toBe('sk_live_acme');
+        Tenant::forget();
+
+        // A global job (the platform's own billing) run by the same worker.
+        expect(config('services.stripe.secret'))->toBe('sk_platform');
+    });
+
+    it('removes the keys it added to the configuration of the app', function () {
+        config()->set('services.stripe', ['key' => 'pk_platform']);
+
+        Event::listen(TenantIdentified::class, function (TenantIdentified $event) {
+            if ($event->tenant === 'acme') {
+                config()->set('services.stripe.account', 'acct_ACME');
+                config()->set('services.acme-erp.token', 'secret');
+            }
+        });
+
+        Tenant::identify('acme');
+        Tenant::identify('globex');
+        $inGlobex = [config('services.stripe'), config('services.acme-erp')];
+        Tenant::forget();
+
+        expect($inGlobex)->toBe([['key' => 'pk_platform'], null])
+            ->and(config('services.stripe'))->toBe(['key' => 'pk_platform']);
+    });
+
+    it('puts back what the listeners of DatabaseSwitched set too', function () {
+        config()->set('filesystems.disks.exports.root', '/exports');
+
+        Event::listen(Bit16\EasyMultitenancy\Events\DatabaseSwitched::class, fn ($event) => config()->set('filesystems.disks.exports.root', "/exports/{$event->tenant}"));
+
+        Tenant::identify('acme');
+        expect(config('filesystems.disks.exports.root'))->toBe('/exports/acme');
+        Tenant::forget();
+
+        expect(config('filesystems.disks.exports.root'))->toBe('/exports');
+    });
+
+    it('puts back the value of the app when listeners of both events set the same key', function () {
+        config()->set('services.stripe.secret', 'sk_platform');
+
+        Event::listen(Bit16\EasyMultitenancy\Events\DatabaseSwitched::class, fn ($event) => config()->set('services.stripe.secret', "sk_test_{$event->tenant}"));
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => config()->set('services.stripe.secret', "sk_live_{$event->tenant}"));
+
+        Tenant::identify('acme');
+        Tenant::forget();
+
+        expect(config('services.stripe.secret'))->toBe('sk_platform');
+    });
+
+    it('gives the translator the locale of the app back with the configuration', function () {
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => $event->tenant === 'acme' ? app()->setLocale('it') : null);
+
+        Tenant::identify('acme');
+        expect(app()->getLocale())->toBe('it');
+        Tenant::forget();
+
+        expect(app()->getLocale())->toBe('en')
+            ->and(app('translator')->getLocale())->toBe('en');
+    });
+
+    // R6-8: a provider loaded for the first time by a listener (a package
+    // resolved there) merges its configuration once for the process.
+    it('keeps the configuration merged by a provider first loaded by a listener', function () {
+        $provider = new class ($this->app) extends Illuminate\Support\ServiceProvider {
+            public function register(): void
+            {
+                config()->set('lazy-package', array_merge(['driver' => 'default'], config('lazy-package', [])));
+            }
+        };
+
+        Event::listen(TenantIdentified::class, fn () => $this->app->register($provider));
+
+        Tenant::identify('acme');
+        Tenant::forget();
+
+        expect(config('lazy-package.driver'))->toBe('default');
+    });
+
+    // R6-4, R6-7: the tenant left for a while comes back as it was.
+    it('gives it back to a tenant resumed', function () {
+        config()->set('services.stripe.secret', 'sk_platform');
+
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => config()->set('services.stripe.secret', 'sk_live_'.$event->tenant));
+
+        Tenant::identify('acme');
+        Tenant::forget(keepOpenTransaction: true);
+        expect(config('services.stripe.secret'))->toBe('sk_platform');
+
+        Tenant::resume('acme');
+        expect(config('services.stripe.secret'))->toBe('sk_live_acme');
+
+        Tenant::forget();
+        expect(config('services.stripe.secret'))->toBe('sk_platform');
+    });
+});
+
+// An app upgrading with the configuration file of 1.x published: the mail
+// configuration is still put back.
+it('puts the mail configuration back when the published configuration has no context section', function () {
+    config()->set('easy-multitenancy.context', null);
+    config()->set('mail.from.address', 'central@example.com');
+
+    Tenant::identify('acme');
+    config()->set('mail.from.address', 'status@acme.example');
+    Tenant::forget();
+
+    expect(config('mail.from.address'))->toBe('central@example.com');
+});
+
+it('resumes a tenant with the configuration of this request only', function () {
+    // First request of acme: sets a sender.
+    Tenant::identify('acme');
+    config()->set('mail.from.address', 'first-request@acme.example');
+    Tenant::forget();
+
+    // Second request of acme, with the default sender, leaving for a global
+    // sync job and coming back.
+    Tenant::identify('acme');
+    $default = config('mail.from.address');
+    Tenant::forget(keepOpenTransaction: true);
+    Tenant::resume('acme');
+    $resumed = config('mail.from.address');
+    Tenant::forget();
+
+    expect($resumed)->toBe($default);
+});
+
+it('resumes a tenant left long ago, or never, as it identifies it', function () {
+    $identified = [];
+    Event::listen(TenantIdentified::class, function (TenantIdentified $event) use (&$identified) {
+        $identified[] = $event->tenant;
+    });
+
+    // Never entered by this process.
+    touch(Tenant::getDatabasePath('initech'));
+    Tenant::resume('initech');
+    Tenant::forget();
+
+    Tenant::identify('globex');
+    Tenant::forget();
+    Tenant::resume('globex');
+    Tenant::forget();
+
+    expect($identified)->toBe(['initech', 'globex']);
+});
+
+it('keeps the configuration of a few tenants left for a while only', function () {
+    foreach (range(1, 9) as $i) {
+        $this->createTenant("tenant{$i}");
+    }
+
+    $identified = [];
+    Event::listen(TenantIdentified::class, function (TenantIdentified $event) use (&$identified) {
+        $identified[] = $event->tenant;
+    });
+
+    foreach (range(1, 9) as $i) {
+        Tenant::identify("tenant{$i}");
+    }
+    Tenant::forget();
+    $identified = [];
+
+    // The most recent ones come back as they were, the oldest is entered again.
+    Tenant::resume('tenant9');
+    Tenant::resume('tenant2');
+    Tenant::resume('tenant1');
+    Tenant::forget();
+
+    expect($identified)->toBe(['tenant1']);
+});
+
+describe('mail manager of the tenants', function () {
+    it('still sends mail in a tenant when the app set Mail::alwaysReturnPath() while booting', function () {
+        config()->set('mail.default', 'array');
+        Mail::alwaysReturnPath('bounces@example.com');
+
+        Tenant::identify('acme');
+        Mail::raw('tenant', fn ($m) => $m->to('customer@example.com')->subject('x'));
+        Tenant::forget();
+
+        expect(true)->toBeTrue();
+    });
+
+    it('keeps the four global addresses of the app in tenants and outside them', function () {
+        config()->set('mail.default', 'array');
+        Mail::alwaysFrom('noreply@example.com', 'App');
+        Mail::alwaysTo('staging-inbox@example.com');
+        Mail::alwaysReplyTo('support@example.com');
+        Mail::alwaysReturnPath('bounces@example.com');
+
+        $seen = [];
+        Event::listen(MessageSent::class, function (MessageSent $event) use (&$seen) {
+            $seen[] = implode(' ', [
+                $event->message->getFrom()[0]->getAddress(),
+                $event->message->getTo()[0]->getAddress(),
+                $event->message->getReplyTo()[0]->getAddress(),
+                $event->message->getReturnPath()?->getAddress(),
+            ]);
+        });
+
+        $send = fn () => Mail::raw('x', fn ($m) => $m->to('real-customer@example.com')->subject('x'));
+
+        $send();
+        Tenant::identify('acme');
+        $send();
+        Tenant::forget();
+        Tenant::identify('globex');
+        $send();
+        Tenant::forget();
+        $send();
+
+        expect($seen)->toBe(array_fill(0, 4, 'noreply@example.com staging-inbox@example.com support@example.com bounces@example.com'));
+    });
+
+    it('does not keep for the next contexts the global addresses set in a tenant', function () {
+        config()->set('mail.default', 'array');
+        config()->set('mail.from', ['address' => 'central@example.com', 'name' => 'App']);
+
+        $seen = [];
+        Event::listen(MessageSent::class, function (MessageSent $event) use (&$seen) {
+            $seen[] = $event->message->getFrom()[0]->getAddress();
+        });
+
+        Tenant::identify('acme');
+        Mail::alwaysFrom('status@acme.example');
+        Tenant::identify('globex');
+        Mail::raw('x', fn ($m) => $m->to('customer@example.com')->subject('x'));
+        Tenant::forget();
+        Mail::raw('x', fn ($m) => $m->to('customer@example.com')->subject('x'));
+
+        expect($seen)->toBe(['central@example.com', 'central@example.com']);
+    });
+
+    // R7-20: a transport a tenant registered for itself (its own API key in
+    // the closure) is not given to the mail managers of the other tenants.
+    it('does not give the mail transport a tenant registered for itself to the other tenants', function () {
+        config()->set('mail.mailers.tenant-relay', ['transport' => 'tenant-relay']);
+
+        Event::listen(TenantIdentified::class, function (TenantIdentified $event) {
+            if ($event->tenant === 'acme') {
+                Mail::extend('tenant-relay', fn () => new ArrayTransport());
+            }
+        });
+
+        Tenant::identify('acme');
+        expect(Mail::mailer('tenant-relay')->getSymfonyTransport())->toBeInstanceOf(ArrayTransport::class);
+        Tenant::forget();
+
+        Tenant::identify('globex');
+        expect(fn () => Mail::mailer('tenant-relay'))->toThrow(InvalidArgumentException::class);
+        Tenant::forget();
+
+        expect(fn () => Mail::mailer('tenant-relay'))->toThrow(InvalidArgumentException::class);
+    });
+
+    // A sync job of another tenant dispatched from a request, then back.
+    it('gives a tenant resumed after another tenant the mail configuration it had', function () {
+        config()->set('mail.from.address', 'central@example.com');
+
+        Tenant::identify('acme');
+        config()->set('mail.from.address', 'request@acme.example');
+
+        Tenant::identify('globex');
+        $inGlobex = config('mail.from.address');
+        Tenant::resume('acme');
+        $resumed = config('mail.from.address');
+        Tenant::forget();
+
+        expect([$inGlobex, $resumed])->toBe(['central@example.com', 'request@acme.example']);
+    });
+
+    it('keeps the mail fake of a test when a tenant is resumed', function () {
+        Tenant::identify('acme');
+        Mail::mailer();
+        Tenant::forget(keepOpenTransaction: true);
+
+        Mail::fake();
+        Tenant::resume('acme');
+        $manager = app('mail.manager');
+        Tenant::forget();
+
+        expect($manager)->toBeInstanceOf(Illuminate\Support\Testing\Fakes\MailFake::class);
+    });
+
+    it('extends the mail manager once, however many tenants a worker serves', function () {
+        $extenders = fn () => count((fn () => $this->extenders['mail.manager'] ?? [])->call(app()));
+
+        Tenant::identify('acme');
+        Mail::mailer();
+        Tenant::forget();
+        $once = $extenders();
+
+        foreach (['globex', 'acme', 'globex'] as $tenant) {
+            Tenant::identify($tenant);
+            Mail::mailer();
+            Tenant::forget();
+        }
+
+        expect($extenders())->toBe($once);
+    });
+
+    // Neon V7, R7-22: a tenant resumed gets back the mail manager it had,
+    // with what its listeners set on the mailers and the configuration the
+    // mailers were built with.
+    it('gives a tenant resumed the mailers it had', function () {
+        config()->set('mail.default', 'array');
+        config()->set('mail.from', ['address' => 'central@example.com', 'name' => 'Central']);
+        config()->set('mail.reply_to', ['address' => 'central@example.com', 'name' => 'Central']);
+
+        // The sender in the configuration, the reply-to on the mailer.
+        Event::listen(TenantIdentified::class, function (TenantIdentified $event) {
+            config()->set('mail.from.address', "status@{$event->tenant}.example");
+            Mail::alwaysReplyTo("support@{$event->tenant}.example");
+        });
+
+        $seen = [];
+        Event::listen(MessageSent::class, function (MessageSent $event) use (&$seen) {
+            $seen[] = $event->message->getFrom()[0]->getAddress().' '.$event->message->getReplyTo()[0]->getAddress();
+        });
+
+        $send = fn () => Mail::raw('x', fn ($m) => $m->to('customer@example.com')->subject('x'));
+
+        Tenant::identify('acme');
+        $send();
+        Tenant::forget(keepOpenTransaction: true);
+        $send();
+        Tenant::resume('acme');
+        $send();
+        Tenant::forget();
+        $send();
+
+        expect($seen)->toBe([
+            'status@acme.example support@acme.example',
+            'central@example.com central@example.com',
+            'status@acme.example support@acme.example',
+            'central@example.com central@example.com',
+        ]);
+    });
+});

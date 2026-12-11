@@ -3,6 +3,9 @@
 namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
+use Bit16\EasyMultitenancy\Console\CommandLine;
+use Bit16\EasyMultitenancy\Events\DatabaseSwitched;
+use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Scheduling\TenantSchedule;
@@ -12,6 +15,7 @@ use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\View\FileViewFinder;
@@ -56,6 +60,7 @@ class UpgradeCheckCommand extends Command
         $this->checkApiRoutes();
         $this->checkPulseRoutes();
         $this->checkSchedule();
+        $this->checkConfigurationOfTenants();
         $this->checkSearchIndexes();
         $this->checkLocalDisks();
         $this->checkQueuedJobs();
@@ -511,6 +516,7 @@ class UpgradeCheckCommand extends Command
         $prefix = Application::formatCommandString('');
         $tasks = [];
         $libraries = [];
+        $scheduledByTheApp = $this->commandsScheduledInCode();
 
         foreach (app(Schedule::class)->events() as $event) {
             if (! $placement->runsInEveryTenant($event) || TenantSchedule::markOf($event) !== null) {
@@ -520,7 +526,11 @@ class UpgradeCheckCommand extends Command
             $summary = (string) ($event->description ?? $event->command ?? $event->getSummaryForDisplay());
             $summary = str_starts_with($summary, $prefix) ? substr($summary, strlen($prefix)) : $summary;
 
-            if ($placement->isOfLibrary($event)) {
+            // A command of a library (model:prune) the app schedules itself
+            // is a task of the app.
+            $line = is_string($event->command) && str_starts_with($event->command, $prefix) ? substr($event->command, strlen($prefix)) : '';
+
+            if ($placement->isOfLibrary($event) && ! $this->isScheduledByTheApp($line, $scheduledByTheApp)) {
                 $libraries[] = $summary;
             } else {
                 $tasks[] = $placement->entersTenants($event) ? $summary.' (enters the tenants itself: mark it ->inCentral())' : $summary;
@@ -533,6 +543,93 @@ class UpgradeCheckCommand extends Command
 
         if ($libraries !== []) {
             $this->notes[] = 'Scheduled tasks of libraries now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): '.$this->listOf($this->countedTasks($libraries)).'. Before v1.2 they ran once, on the central database. Keep a command central by adding it to schedule.central_commands.';
+        }
+    }
+
+    /**
+     * The commands scheduled in the code of the app (Schedule::command(),
+     * $schedule->command()), by name and by class name.
+     *
+     * @return array<string, true>
+     */
+    protected function commandsScheduledInCode(): array
+    {
+        $commands = [];
+
+        foreach ($this->scanPaths() as $directory) {
+            foreach (File::allFiles($directory) as $file) {
+                if ($file->getExtension() === 'php' && preg_match_all('/(?:::|->)\s*command\(\s*(?:[\'"]([^\'"\s]+)|\\\\?([\w\\\\]+)::class)/', $file->getContents(), $matches, PREG_SET_ORDER)) {
+                    foreach ($matches as $match) {
+                        $commands[($match[1] ?? '') !== '' ? $match[1] : class_basename($match[2] ?? '')] = true;
+                    }
+                }
+            }
+        }
+
+        return $commands;
+    }
+
+    /**
+     * @param  array<string, true>  $scheduled
+     */
+    protected function isScheduledByTheApp(string $line, array $scheduled): bool
+    {
+        $name = CommandLine::split($line)[0] ?? '';
+        $command = Artisan::all()[$name] ?? null;
+
+        return isset($scheduled[$name]) || ($command !== null && isset($scheduled[class_basename($command)]));
+    }
+
+    /**
+     * Before v1.2 the configuration a listener of TenantIdentified or
+     * DatabaseSwitched set for a tenant stayed when the tenant was left: the
+     * next tenant served by the same process, and the central context, got
+     * it. It is now put back.
+     */
+    protected function checkConfigurationOfTenants(): void
+    {
+        $keys = [];
+        $events = app('events');
+
+        foreach ([TenantIdentified::class, DatabaseSwitched::class] as $event) {
+            $listeners = $events->getRawListeners()[$event] ?? [];
+
+            foreach (is_array($listeners) && ! is_callable($listeners) ? $listeners : [$listeners] as $listener) {
+                $function = $this->listenerFunction($listener);
+                $file = $function?->getFileName();
+
+                if ($function === null || ! is_string($file) || ! is_file($file) || ($start = $function->getStartLine()) === false || ($end = $function->getEndLine()) === false) {
+                    continue;
+                }
+
+                $source = implode('', array_slice(file($file) ?: [], $start - 1, $end - $start + 1));
+
+                preg_match_all('/(?:Config::set|config\(\)\s*->\s*set)\(\s*[\'"]([^\'"]+)[\'"]/', $source, $set);
+                preg_match_all('/\bconfig\(\s*\[(.*?)\]\s*\)/s', $source, $arrays);
+                preg_match_all('/[\'"]([^\'"]+)[\'"]\s*=>/', implode("\n", $arrays[1]), $assigned);
+
+                array_push($keys, ...$set[1], ...$assigned[1]);
+            }
+        }
+
+        if ($keys !== []) {
+            $this->notes[] = 'The configuration the listeners of TenantIdentified and DatabaseSwitched set for a tenant ('.$this->listOf(array_values(array_unique($keys))).') is now put back when the tenant is left. Before v1.2 it stayed for the next tenant served by the same process (queue workers, tenant:run, the scheduler) and for the central context: code reading it after leaving the tenant gets the configuration of the app.';
+        }
+    }
+
+    protected function listenerFunction(mixed $listener): ?ReflectionFunctionAbstract
+    {
+        try {
+            return match (true) {
+                $listener instanceof Closure => new ReflectionFunction($listener),
+                is_string($listener) && str_contains($listener, '@') => new ReflectionMethod(...explode('@', $listener, 2)),
+                is_string($listener) && method_exists($listener, 'handle') => new ReflectionMethod($listener, 'handle'),
+                is_string($listener) && method_exists($listener, '__invoke') => new ReflectionMethod($listener, '__invoke'),
+                is_array($listener) && count($listener) === 2 && is_string($listener[1]) && (is_object($listener[0]) || is_string($listener[0])) => new ReflectionMethod($listener[0], $listener[1]),
+                default => null,
+            };
+        } catch (\ReflectionException) {
+            return null;
         }
     }
 

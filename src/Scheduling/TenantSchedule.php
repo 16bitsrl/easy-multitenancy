@@ -291,15 +291,20 @@ class TenantSchedule
         $inTenants = function (Container $container) use ($callback, $parameters, $event) {
             $result = null;
             $errors = [];
-            $previous = Tenant::current();
+
+            // Called from a tenant (schedule:run in a page of a tenant): it
+            // is left for a while, and given back as it was.
+            $giveBack = Tenant::leaveForAWhile();
 
             foreach (Tenant::all() as $tenant) {
                 $successful = false;
-                $departures = null;
+                $entered = [];
+
+                Tenant::beginScope();
 
                 try {
                     Tenant::identify($tenant);
-                    $departures = Tenant::departures();
+                    Tenant::watchEntries();
 
                     // As CallbackEvent calls it.
                     $response = is_object($callback)
@@ -314,15 +319,16 @@ class TenantSchedule
                 } catch (Throwable $e) {
                     $errors[] = $e;
                 } finally {
-                    // Left or replaced by the callback itself: a task looping
-                    // over the tenants, written before v1.2.
-                    $entered = $departures !== null && (Tenant::departures() !== $departures || Tenant::current() !== $tenant);
+                    $entered = array_diff(Tenant::enteredTenants(), [$tenant]);
 
                     Tenant::endScope($successful);
                     Tenant::forget();
                 }
 
-                if ($entered) {
+                // Entered the other tenants itself: a task looping over the
+                // tenants, written before v1.2. Marked to run in every tenant,
+                // it is run in every tenant all the same.
+                if ($entered !== [] && static::markOf($event) !== self::TENANTS) {
                     Log::warning('A scheduled task entered the tenants itself: it was run once, instead of once in every tenant. Mark it with ->inCentral() to run it outside tenants.', [
                         'task' => $event->description ?? $event->getSummaryForDisplay(),
                     ]);
@@ -331,9 +337,7 @@ class TenantSchedule
                 }
             }
 
-            if ($previous !== null) {
-                Tenant::identify($previous);
-            }
+            $giveBack();
 
             // The others are reported here, the first by the scheduler.
             foreach (array_slice($errors, 1) as $error) {

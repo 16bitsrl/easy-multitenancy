@@ -292,3 +292,196 @@ it('tells in tenant:upgrade-check to keep central the callbacks entering the ten
         ->expectsOutputToContain('digest (enters the tenants itself: mark it ->inCentral())')
         ->assertExitCode(1);
 });
+
+// R7-6: a task marked to run in every tenant, reporting to the central
+// database from each tenant (leaving its tenant for a moment).
+it('runs in every tenant a task marked everyTenant() that leaves its tenant for a moment', function () {
+    $this->createTenant('initech');
+    Illuminate\Support\Facades\Schema::create('usage', function ($table) {
+        $table->string('tenant');
+    });
+
+    schedule()->call(function () {
+        $tenant = Tenant::current();
+
+        Tenant::forget();
+        Illuminate\Support\Facades\DB::table('usage')->insert(['tenant' => $tenant]);
+        Tenant::identify($tenant);
+    })->everyMinute()->everyTenant();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect(Illuminate\Support\Facades\DB::table('usage')->pluck('tenant')->all())->toBe(['acme', 'globex', 'initech']);
+});
+
+// R7-6b: a task deleting the expired tenants, one at a time.
+it('runs in every tenant a task marked everyTenant() that deletes its tenant', function () {
+    $this->createTenant('initech');
+
+    schedule()->call(function () {
+        $this->seen[] = $tenant = Tenant::current();
+
+        if (in_array($tenant, ['acme', 'globex'], true)) {
+            Tenant::delete($tenant);
+        }
+    })->everyMinute()->everyTenant();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech'])
+        ->and(Tenant::all())->toBe(['initech']);
+});
+
+it('runs in every tenant a task marked everyTenant() that enters another tenant', function () {
+    $this->createTenant('initech');
+
+    schedule()->call(function () {
+        $this->seen[] = $tenant = Tenant::current();
+
+        // Reads the defaults of a template tenant.
+        Tenant::identify($tenant === 'acme' ? 'globex' : 'acme');
+        Tenant::identify($tenant);
+    })->everyMinute()->everyTenant();
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech']);
+});
+
+it('runs the callbacks a task deferred in a tenant, and only those marked always() where it failed', function () {
+    schedule()->call(function () {
+        $tenant = Tenant::current();
+        Illuminate\Support\defer(fn () => $this->seen[] = "{$tenant} deferred");
+        Illuminate\Support\defer(fn () => $this->seen[] = "{$tenant} always")->always();
+
+        if ($tenant === 'acme') {
+            throw new RuntimeException('failed in acme');
+        }
+    })->everyMinute();
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme always', 'globex deferred', 'globex always']);
+});
+
+// Not marked: only entering another tenant tells a task looping over the
+// tenants itself.
+it('runs in every tenant a task leaving its tenant for a moment, or deleting it', function () {
+    $this->createTenant('initech');
+
+    schedule()->call(function () {
+        $this->seen[] = $tenant = Tenant::current();
+
+        Tenant::forget();
+        Tenant::identify($tenant);
+
+        if ($tenant === 'acme') {
+            Tenant::delete($tenant);
+        }
+    })->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech']);
+});
+
+it('runs once a callback entering the other tenants without leaving its own', function () {
+    $this->createTenant('initech');
+    Log::spy();
+
+    schedule()->call(function () {
+        foreach (Tenant::all() as $tenant) {
+            Tenant::identify($tenant);
+            $this->seen[] = $tenant;
+        }
+    })->everyMinute()->name('digest');
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech']);
+    Log::shouldHaveReceived('warning')->once();
+});
+
+it('gives the scheduled callbacks the tenant they were run from back', function () {
+    schedule()->call(fn () => $this->seen[] = Tenant::current())->everyMinute();
+
+    Tenant::identify('globex');
+    $this->artisan('schedule:run');
+    $after = Tenant::current();
+    Tenant::forget();
+
+    expect($this->seen)->toBe(['acme', 'globex'])
+        ->and($after)->toBe('globex');
+});
+
+it('reports every failure of a callback, not the first one only', function () {
+    $this->createTenant('initech');
+    $handler = Mockery::mock(Illuminate\Contracts\Debug\ExceptionHandler::class)->shouldIgnoreMissing();
+    $handler->shouldReceive('report')->withArgs(fn (Throwable $e) => $e->getMessage() === 'failed in initech')->once();
+    $this->app->instance(Illuminate\Contracts\Debug\ExceptionHandler::class, $handler);
+
+    schedule()->call(function () {
+        throw_if(Tenant::current() !== 'acme', new RuntimeException('failed in '.Tenant::current()));
+    })->everyMinute()->name('flaky');
+
+    $this->artisan('schedule:run');
+});
+
+// R7-19b: a singleton of the app reading "the settings of the app" once,
+// valid in an app without tenants. Each tenant gets its own, as each request
+// does with Octane.
+it('does not serve the singletons resolved in a tenant to the next ones in scheduled callbacks', function () {
+    foreach (['acme', 'globex'] as $tenant) {
+        Tenant::identify($tenant);
+        Bit16\EasyMultitenancy\Tests\Fixtures\Post::create(['title' => "Settings of {$tenant}"]);
+        Tenant::forget();
+    }
+
+    app()->singleton('settings', fn () => (object) ['site' => Bit16\EasyMultitenancy\Tests\Fixtures\Post::query()->value('title')]);
+    app()->singleton('central.settings', fn () => (object) ['site' => 'central']);
+    app('central.settings');
+
+    schedule()->call(fn () => $this->seen[] = Tenant::current().' => '.app('settings')->site.' '.app('central.settings')->site)->everyMinute()->everyTenant();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['acme => Settings of acme central', 'globex => Settings of globex central']);
+});
+
+// Neon V6: commands of the infrastructure an app schedules itself.
+it('keeps central the monitoring commands the app schedules', function (string $command) {
+    $event = schedule()->command($command)->everyMinute();
+
+    $this->artisan('schedule:list')->assertExitCode(0);
+
+    expect($event->command)->toBe(Application::formatCommandString($command));
+})->with(['db:monitor --databases=mysql', 'health:check', 'health:schedule-check-heartbeat', 'schedule-monitor:sync', 'nightwatch:agent']);
+
+it('fails tenant:upgrade-check for the commands of libraries the app schedules itself', function () {
+    file_put_contents($this->tenantPath.'/console.php', "<?php\n\nSchedule::command(\\Illuminate\\Database\\Console\\PruneCommand::class, ['--model' => 'App\\\\Models\\\\Flight'])->hourly();\nSchedule::command('db:seed')->daily();\n");
+    schedule()->command(Illuminate\Database\Console\PruneCommand::class, ['--model' => 'App\\Models\\Flight'])->hourly();
+    schedule()->command('db:seed')->daily();
+    schedule()->command('cache:prune-stale-tags')->hourly();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('Scheduled tasks of libraries now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): cache:prune-stale-tags.')
+        ->expectsOutputToContain('Scheduled tasks of the app now run in every tenant')
+        ->expectsOutputToContain('Prune models that are no longer needed')
+        ->expectsOutputToContain('db:seed')
+        ->assertExitCode(1);
+});
+
+it('tells in tenant:upgrade-check each way a callback enters the tenants itself', function (string $code) {
+    file_put_contents($file = $this->tenantPath.'/task.php', "<?php\n\nreturn function () {\n    {$code}\n};\n");
+    schedule()->call(require $file)->daily()->name('digest');
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('digest (enters the tenants itself: mark it ->inCentral())')
+        ->assertExitCode(1);
+})->with([
+    'all' => 'foreach (\\Bit16\\EasyMultitenancy\\Facades\\Tenant::all() as $t) {}',
+    'identify' => '\\Bit16\\EasyMultitenancy\\Facades\\Tenant::identify("acme");',
+    'forget' => '\\Bit16\\EasyMultitenancy\\Facades\\Tenant::forget();',
+]);

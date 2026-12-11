@@ -126,7 +126,8 @@ return [
         'central_commands' => [
             'tenant:*', 'schedule:*', 'queue:*', 'horizon:*', 'telescope:*', 'pulse:*',
             'backup:*', 'octane:*', 'reverb:*', 'up', 'down', 'optimize*', 'config:*',
-            'route:*', 'view:*', 'event:*',
+            'route:*', 'view:*', 'event:*', 'nightwatch:*', 'db:monitor', 'health:*',
+            'schedule-monitor:*',
         ],
     ],
 
@@ -252,7 +253,10 @@ php artisan tenant:run "reports:send --daily" --tenant=acme --tenant=globex
 The command runs once per tenant, with that tenant's database, cache and disks. If it fails in a
 tenant, the others still run and `tenant:run` exits with a failure listing them. The command is read
 as a shell reads it: quote arguments with spaces or backslashes
-(`tenant:run "scout:import 'App\Models\Post'"`).
+(`tenant:run "scout:import 'App\Models\Post'"`). Each tenant gets its own instances of the app's
+singletons (what the app binds with `singleton()` or `scoped()`, clients of libraries built with the
+tenant's settings included), as in a request; the singletons libraries bind are shared. Launched from a tenant page or command, `tenant:run` gives that
+tenant back, with its configuration, when it ends.
 
 ### Scheduled Tasks
 
@@ -267,10 +271,13 @@ Schedule::command('backup:clean')->daily()->everyTenant();    // central by defa
 ```
 
 Commands of the infrastructure run once, outside tenants: those matching `schedule.central_commands`
-(`tenant:*`, `queue:*`, `horizon:*`, `backup:*`, `optimize`, `config:*`...), shell commands
-(`Schedule::exec()`) and jobs kept out of tenants (`GlobalJob`, `queue.excluded_jobs`). A task's
-filters (`when()`, `skip()`) are checked once, outside tenants. A callback that loops the tenants
-itself (`Tenant::all()`) belongs in the central context: mark it `->inCentral()`. Set
+(`tenant:*`, `queue:*`, `horizon:*`, `backup:*`, `db:monitor`, `health:*`, `optimize`,
+`config:*`...), shell commands (`Schedule::exec()`) and jobs kept out of tenants (`GlobalJob`,
+`queue.excluded_jobs`). A task's filters (`when()`, `skip()`) are checked once, outside tenants. A
+callback that loops the tenants itself (`Tenant::all()`) belongs in the central context: mark it
+`->inCentral()`. A task not marked that enters another tenant is run in the first tenant only, with
+a warning; `->everyTenant()` and `->inCentral()` always win over what the package guesses. Each
+tenant gets its own instances of the app's singletons and its own `defer()` callbacks. Set
 `TENANT_SCHEDULE_AWARE=false` to run every task in the central context only.
 
 Why every tenant by default: before the package the scheduled tasks worked on the app's database;
@@ -664,17 +671,22 @@ Streamed responses (`response()->streamDownload()`, `stream()`, `eventStream()`,
 request has left the tenant. So does the work left for after the response: `defer()`, jobs
 dispatched with `dispatchAfterResponse()`, the `terminate()` of middleware.
 
-Mail configuration changed while a tenant is active (`config(['mail.from' => ...])`, such as mail
-settings an app reads from the tenant's database) is put back when the tenant changes, values
-memoized with `once()` are forgotten, and mailers and notification channels are built again: a queue
+The configuration the listeners of `TenantIdentified` and `DatabaseSwitched` set for a tenant
+(`config(['services.stripe.secret' => ...])`) is put back when the tenant is left, so the next
+tenant, the central pages and the next request of an Octane worker never see it; new top-level keys
+(the config of a provider a listener loads) are kept. Mail configuration changed anywhere while a
+tenant is active (`config(['mail.from' => ...])`, such as mail settings an app reads from the
+tenant's database) is put back too, values memoized with `once()` are forgotten, and mailers,
+transports registered with `Mail::extend()` and notification channels are built again: a queue
 worker or an Octane process never gives one tenant the sender of the previous one. The rest of the
-configuration is left as the app sets it; list other keys the app sets per tenant in
-`context.restored_config` (`['mail', 'services.stripe']`).
+configuration set outside those listeners is left as the app sets it; list other keys the app sets
+per tenant in `context.restored_config` (`['mail', 'services.stripe']`).
 
 The package works with Filament panels, also with Filament's own tenancy (teams inside each tenant),
 and with `php artisan optimize`. Horizon, Telescope and Pulse stay central (their dashboards, and
-Pulse's entries on the central connection); `tenant:migrate` and `tenant:run migrate` leave out
-their migrations. Cashier's webhook is per tenant (`/acme/stripe/webhook`).
+Pulse's entries on the central connection, with users keyed by tenant, `acme:1`);
+`tenant:migrate` and `tenant:run migrate` leave out their migrations, also with `--path` and
+`--database`. Cashier's webhook is per tenant (`/acme/stripe/webhook`).
 
 ## Testing Your Application
 
