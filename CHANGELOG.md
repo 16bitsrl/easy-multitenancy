@@ -1,8 +1,10 @@
 # Changelog
 
-## 2.0.0 - Unreleased
+## 2.0.0 - 2026-12-11
 
 See [UPGRADE.md](UPGRADE.md#from-1x-to-20) and run `php artisan tenant:upgrade-check` to find what your app needs to change: it fails on what must be fixed and notes the rest.
+
+Read [Limitations](README.md#limitations) first: Laravel Octane is not supported, and singletons bound by libraries are shared between the tenants a queue worker, `tenant:run` or the scheduler serves in turn.
 
 ### Breaking changes
 

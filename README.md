@@ -277,6 +277,38 @@ return [
 ];
 ```
 
+## Limitations
+
+Read this before running the package in production.
+
+**Laravel Octane is not supported.** The package resets its own state between the requests, tasks
+and ticks of an Octane worker, but this has only been tested with a simulated worker, never with a
+real Octane server (Swoole, RoadRunner or FrankenPHP). Serve the app with PHP-FPM, or any server that
+starts each request from scratch. If you run it under Octane anyway, you do so at your own risk, and
+the limit below applies to every web request too.
+
+**Singletons bound by libraries are shared between tenants in processes that serve many of them.**
+Queue workers (Horizon included), `tenant:run` and the scheduler serve one tenant after the other in
+the same PHP process. Between two tenants the package rebuilds everything it knows depends on the
+tenant: database, cache, session, disks, mail, queue, the configuration set for the tenant, the
+singletons the app itself binds (`singleton()`, `scoped()` in your own code) and the permissions of
+`spatie/laravel-permission`. It cannot know what a library keeps for itself: a library that builds
+its client the first time it is used, with a setting of the tenant (an API key read from the
+tenant's database or configuration), keeps that client, and the next tenant served by the same
+worker uses the first tenant's client.
+
+Web requests under PHP-FPM serve one tenant each and are not affected; queued jobs, `tenant:run` and
+scheduled tasks are. If a library you use per tenant works this way, do one of these:
+
+```php
+// In AppServiceProvider::register(): bind it yourself, so it is rebuilt for each tenant.
+$this->app->singleton(\Vendor\Library\Client::class, fn () => new \Vendor\Library\Client(config('services.library.key')));
+
+// Or, in AppServiceProvider::boot(): forget it each time a tenant is entered.
+Event::listen(\Bit16\EasyMultitenancy\Events\TenantIdentified::class,
+    fn () => app()->forgetInstance(\Vendor\Library\Client::class));
+```
+
 ## Features
 
 - **Database-per-tenant architecture** using SQLite
@@ -782,7 +814,8 @@ php artisan vendor:publish --tag="easy-multitenancy-translations"
 ### Octane, Livewire and Redis
 
 The tenant context, the session, the logged-in user and the tenant of the URL generator are reset
-between requests, tasks and ticks, so the package works under Octane. Livewire update requests go
+between requests, tasks and ticks of Octane, but Octane is not supported: see
+[Limitations](#limitations). Livewire update requests go
 through the tenant URL (`/{tenant}/livewire-…/update`) and run in the tenant; the tenant middleware
 is one of Livewire's persistent middleware, so a page of another tenant is never updated there.
 Livewire on central pages has central update, upload and preview endpoints. With Redis as cache or
