@@ -332,6 +332,38 @@ it('runs in every tenant a task marked everyTenant() that deletes its tenant', f
         ->and(Tenant::all())->toBe(['initech']);
 });
 
+it('runs in every tenant a task marked everyTenant() that enters another tenant', function () {
+    $this->createTenant('initech');
+
+    schedule()->call(function () {
+        $this->seen[] = $tenant = Tenant::current();
+
+        // Reads the defaults of a template tenant.
+        Tenant::identify($tenant === 'acme' ? 'globex' : 'acme');
+        Tenant::identify($tenant);
+    })->everyMinute()->everyTenant();
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme', 'globex', 'initech']);
+});
+
+it('runs the callbacks a task deferred in a tenant, and only those marked always() where it failed', function () {
+    schedule()->call(function () {
+        $tenant = Tenant::current();
+        Illuminate\Support\defer(fn () => $this->seen[] = "{$tenant} deferred");
+        Illuminate\Support\defer(fn () => $this->seen[] = "{$tenant} always")->always();
+
+        if ($tenant === 'acme') {
+            throw new RuntimeException('failed in acme');
+        }
+    })->everyMinute();
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme always', 'globex deferred', 'globex always']);
+});
+
 // Not marked: only entering another tenant tells a task looping over the
 // tenants itself.
 it('runs in every tenant a task leaving its tenant for a moment, or deleting it', function () {

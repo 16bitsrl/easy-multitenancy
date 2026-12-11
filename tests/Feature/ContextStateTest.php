@@ -395,6 +395,18 @@ describe('configuration set by the listeners of a tenant', function () {
         expect(config('filesystems.disks.exports.root'))->toBe('/exports');
     });
 
+    it('puts back the value of the app when listeners of both events set the same key', function () {
+        config()->set('services.stripe.secret', 'sk_platform');
+
+        Event::listen(Bit16\EasyMultitenancy\Events\DatabaseSwitched::class, fn ($event) => config()->set('services.stripe.secret', "sk_test_{$event->tenant}"));
+        Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => config()->set('services.stripe.secret', "sk_live_{$event->tenant}"));
+
+        Tenant::identify('acme');
+        Tenant::forget();
+
+        expect(config('services.stripe.secret'))->toBe('sk_platform');
+    });
+
     it('gives the translator the locale of the app back with the configuration', function () {
         Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => $event->tenant === 'acme' ? app()->setLocale('it') : null);
 
@@ -599,6 +611,52 @@ describe('mail manager of the tenants', function () {
         Tenant::forget();
 
         expect(fn () => Mail::mailer('tenant-relay'))->toThrow(InvalidArgumentException::class);
+    });
+
+    // A sync job of another tenant dispatched from a request, then back.
+    it('gives a tenant resumed after another tenant the mail configuration it had', function () {
+        config()->set('mail.from.address', 'central@example.com');
+
+        Tenant::identify('acme');
+        config()->set('mail.from.address', 'request@acme.example');
+
+        Tenant::identify('globex');
+        $inGlobex = config('mail.from.address');
+        Tenant::resume('acme');
+        $resumed = config('mail.from.address');
+        Tenant::forget();
+
+        expect([$inGlobex, $resumed])->toBe(['central@example.com', 'request@acme.example']);
+    });
+
+    it('keeps the mail fake of a test when a tenant is resumed', function () {
+        Tenant::identify('acme');
+        Mail::mailer();
+        Tenant::forget(keepOpenTransaction: true);
+
+        Mail::fake();
+        Tenant::resume('acme');
+        $manager = app('mail.manager');
+        Tenant::forget();
+
+        expect($manager)->toBeInstanceOf(Illuminate\Support\Testing\Fakes\MailFake::class);
+    });
+
+    it('extends the mail manager once, however many tenants a worker serves', function () {
+        $extenders = fn () => count((fn () => $this->extenders['mail.manager'] ?? [])->call(app()));
+
+        Tenant::identify('acme');
+        Mail::mailer();
+        Tenant::forget();
+        $once = $extenders();
+
+        foreach (['globex', 'acme', 'globex'] as $tenant) {
+            Tenant::identify($tenant);
+            Mail::mailer();
+            Tenant::forget();
+        }
+
+        expect($extenders())->toBe($once);
     });
 
     // Neon V7, R7-22: a tenant resumed gets back the mail manager it had,

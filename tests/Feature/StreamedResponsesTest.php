@@ -70,3 +70,37 @@ it('downloads a file of the tenant', function (string $uri) {
 
     expect($content)->toBe('acme-report');
 })->with(['storage download' => '/acme/stream/file', 'file download' => '/acme/stream/binary']);
+
+// A streamed response written once the request has left its tenant gets the
+// tenant back as the request left it, without running the listeners again.
+it('streams with what the request configured, and gives the active tenant back as it was', function () {
+    $this->createTenant('globex');
+    config()->set('mail.from.address', 'central@example.com');
+
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/stream/configured', function () {
+        config()->set('mail.from.address', 'request@acme.example');
+
+        return response()->streamDownload(function () {
+            echo Tenant::current().' '.config('mail.from.address');
+        }, 'sender.txt');
+    });
+
+    $response = $this->get('/acme/stream/configured')->assertOk();
+
+    // Sent while a job of globex runs, with the sender the job set.
+    Tenant::identify('globex');
+    config()->set('mail.from.address', 'job@globex.example');
+
+    $identified = [];
+    Event::listen(TenantIdentified::class, function (TenantIdentified $event) use (&$identified) {
+        $identified[] = $event->tenant;
+    });
+
+    $content = $response->streamedContent();
+    $after = [Tenant::current(), config('mail.from.address')];
+    Tenant::forget();
+
+    expect($content)->toBe('acme request@acme.example')
+        ->and($after)->toBe(['globex', 'job@globex.example'])
+        ->and($identified)->toBe([]);
+});
