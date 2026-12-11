@@ -62,8 +62,9 @@ return [
         // left, so the next tenant served by the same process (queue
         // workers, Octane, tenant:run, the scheduler) does not inherit it.
         // What the listeners of TenantIdentified and DatabaseSwitched set is
-        // always put back (not the configuration a service provider they
-        // load merges); the rest stays as the app set it. Keys in dot
+        // put back, and the keys they add removed (but for new top-level
+        // keys while they load a service provider: its configuration,
+        // merged once); the rest stays as the app set it. Keys in dot
         // notation: add the ones the app sets for each tenant elsewhere
         // ('services.stripe'); [] puts back only what the listeners set.
         'restored_config' => ['mail'],

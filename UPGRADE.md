@@ -328,8 +328,9 @@ central data or enters the tenants itself (a callback looping `Tenant::all()`, w
 run once per tenant in every tenant). Commands of libraries the app schedules itself
 (`Schedule::command('model:prune')` in `routes/console.php`) are tasks of the app. Tasks the
 libraries register are listed without failing: keep one central with `schedule.central_commands`.
-A task not marked that enters every other tenant itself is run once anyway, with a warning in the
-log; a task leaving its tenant for a moment (to write on the central database), deleting it, or
+A task not marked that enters other tenants itself and does not come back to its own (a loop of
+1.x, also over some of the tenants or failing in one), or that enters every other tenant, is run
+once anyway, with a warning in the log; a task leaving its tenant for a moment (to write on the central database), deleting it, or
 reading another tenant and coming back is not taken for one (with two tenants, entering the other
 one is: mark such a task `->everyTenant()`), and a task marked `->everyTenant()` always runs in every tenant. Jobs that are not tenant
 aware (`public $tenantAware = false`) run once, outside tenants, as `GlobalJob` ones.
@@ -375,8 +376,9 @@ Configuration a tenant changes is put back when the tenant is left or another te
 
 - the keys the listeners of `TenantIdentified` and `DatabaseSwitched` change, as the README shows
   (`config(['services.stripe.secret' => $settings->stripe_secret])`, `App::setLocale()`), without
-  listing them anywhere, also keys of its own (`config(['branding.color' => ...])`). The configuration
-  a service provider merges when a listener loads it for the first time stays;
+  listing them anywhere, also keys of its own (`config(['branding.color' => ...])`), which are
+  removed. The configuration a service provider merges when a listener loads it for the first time
+  stays, with any new top-level key set while it is loaded;
 - the keys listed in `context.restored_config`, by default `mail`: the mail configuration changed
   later in the tenant (Cachet reads the sender from the tenant's settings when the mail manager is
   resolved).
@@ -454,7 +456,8 @@ in Stripe. Each event is handled in the tenant of its object:
 - the tenant named in the metadata, when no tenant has the customer;
 - events of no tenant (of the account, of customers created outside the app) are handled outside
   tenants, after looking in every tenant database (for unsigned events, without
-  `STRIPE_WEBHOOK_SECRET`, at most once every 10 seconds for the same customer).
+  `STRIPE_WEBHOOK_SECRET`, at most once every 10 seconds for the same customer, unless the event
+  is its `customer.created`, which may arrive before the app saved the customer).
 
 With many tenants, put the tenant in the metadata of the customers and subscriptions the app
 creates (`createAsStripeCustomer(['metadata' => ['tenant' => Tenant::current()]])`,
@@ -472,9 +475,13 @@ A process serving many tenants in turn no longer carries state of one tenant to 
 - the users kept by the authentication guards in one tenant are forgotten in the next one
   (`auth()->user()` gave the user of the previous tenant); a user set outside tenants is kept;
 - the instances of the app's own singletons a job resolved in its tenant are dropped at the end of
-  the job, as `tenant:run` and the scheduled callbacks do (see Scheduled tasks), with the event
-  listeners they registered on themselves (a singleton listening to events from its constructor is
-  built, and listens, once per job of a tenant);
+  the job, as `tenant:run` and the scheduled callbacks do (see Scheduled tasks). Their event
+  listeners (closures bound to them, `[$this, 'method']`, the instance itself) are then called on
+  the singleton built again: a singleton listening to events from its constructor hears each event
+  once, and a listener registered once for the process (`static::created([app(Recorder::class),
+  'record'])` in the `booted()` of a model) keeps working. What such a singleton collects goes with
+  it: one keeping lines to write when the worker stops (`WorkerStopping`) writes none. Resolve it
+  before the first tenant (in the `boot()` of a service provider) to keep it for the process;
 - the permissions of `spatie/laravel-permission` (its `PermissionRegistrar`) are read again in each
   tenant: a worker judged a tenant with the roles of the previous one.
 
@@ -497,7 +504,8 @@ Methods an app class may override changed:
 
 The broadcast manager is now `TenantBroadcastManager`: an app binding its own subclass of
 `BroadcastManager` extends `TenantBroadcastManager` instead, or the package replaces it.
-`tenant:upgrade-check` flags the overridden methods.
+`tenant:upgrade-check` flags the overrides whose signature PHP refuses against the one of 2.0 (it
+declares each of those classes in a PHP process of its own).
 
 ## From 0.x to 1.0
 

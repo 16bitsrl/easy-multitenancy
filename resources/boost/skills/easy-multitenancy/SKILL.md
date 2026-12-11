@@ -134,7 +134,8 @@ Tenant::centralRoutes(function () {
 - Laravel Scout indexes are per tenant (`scout.prefix` gets `acme_`): import with
   `php artisan tenant:run "scout:import 'App\Models\Post'"`.
 - Configuration set by listeners of `TenantIdentified` or `DatabaseSwitched` is put back when the tenant
-  is left (new top-level keys stay). Mail configuration changed anywhere in a tenant is put back too, and
+  is left, and the keys they add are removed (not the configuration of a service provider they load).
+  Mail configuration changed anywhere in a tenant is put back too, and
   mailers and `Mail::extend()` transports are rebuilt per tenant: set tenant-specific mail config inside
   the tenant, not once at boot. Other keys set per tenant outside those listeners are put back only when
   listed in `context.restored_config`.
@@ -160,7 +161,8 @@ Tenant::centralRoutes(function () {
   `->inCentral()`. `->everyTenant()` runs a central-listed command in every tenant.
   `TENANT_SCHEDULE_AWARE=false` turns it off.
 - Mark callbacks that loop `Tenant::all()` themselves, or work on central data, with `->inCentral()`.
-  An unmarked task that enters every other tenant runs in the first tenant only, with a warning; a
+  An unmarked task that enters other tenants and does not come back to its own (or enters all of them)
+  runs in the first tenant only, with a warning; a
   mark always wins.
 
 ## Running code for a tenant outside a request

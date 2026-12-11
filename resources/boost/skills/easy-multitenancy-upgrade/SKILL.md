@@ -109,7 +109,8 @@ Flagged by the check (fix them):
   tenants themselves.
 - App classes overriding package methods that changed (`TenantManager::forget()`,
   `setCachePrefix()`, `QueueTenantInjector::leaveTenant()`, `TenantUrlGenerator::resolveTenant()`,
-  `prefixGeneratedUrl()`, `CreateTenantCommand::createDefaultUser()`): align the signature.
+  `prefixGeneratedUrl()`, `CreateTenantCommand::createDefaultUser()`): align the signature (the
+  check asks PHP whether it is compatible with the 2.0 one).
 - Direct calls to `QueueTenantInjector::beginJob()`: call `failJobWithoutTenant()` right after.
 
 Noted by the check (review them):

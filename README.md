@@ -131,8 +131,9 @@ return [
         // left, so the next tenant served by the same process (queue
         // workers, Octane, tenant:run, the scheduler) does not inherit it.
         // What the listeners of TenantIdentified and DatabaseSwitched set is
-        // always put back (not the configuration a service provider they
-        // load merges); the rest stays as the app set it. Keys in dot
+        // put back, and the keys they add removed (but for new top-level
+        // keys while they load a service provider: its configuration,
+        // merged once); the rest stays as the app set it. Keys in dot
         // notation: add the ones the app sets for each tenant elsewhere
         // ('services.stripe'); [] puts back only what the listeners set.
         'restored_config' => ['mail'],
@@ -362,8 +363,8 @@ tenant, the others still run and `tenant:run` exits with a failure listing them.
 as a shell reads it: quote arguments with spaces or backslashes
 (`tenant:run "scout:import 'App\Models\Post'"`). Each tenant gets its own instances of the app's
 singletons (what the app binds with `singleton()` or `scoped()`, clients of libraries built with the
-tenant's settings included), as in a request, and the listeners those instances registered on
-themselves go with them; the singletons libraries bind are shared, except the permissions of
+tenant's settings included), as in a request, and their event listeners are called on the
+instance built again; the singletons libraries bind are shared, except the permissions of
 `spatie/laravel-permission`, read again in each tenant. Launched from a tenant page, job or command
 (also inside a transaction, which stays open), `tenant:run` gives that tenant back, with its
 configuration, when it ends.
@@ -386,8 +387,9 @@ Commands of the infrastructure run once, outside tenants: those matching `schedu
 `config:*`...), shell commands (`Schedule::exec()`) and jobs kept out of tenants (`GlobalJob`,
 `queue.excluded_jobs`). A task's filters (`when()`, `skip()`) are checked once, outside tenants. A
 callback that loops the tenants itself (`Tenant::all()`) belongs in the central context: mark it
-`->inCentral()`. A task not marked that enters every other tenant is run in the first tenant only,
-with a warning (one reading another tenant and coming back runs in every tenant); `->everyTenant()` and `->inCentral()` always win over what the package guesses. Each
+`->inCentral()`. A task not marked that enters other tenants and does not come back to its own,
+or enters all of them, is run in the first tenant only, with a warning (one reading another tenant
+and coming back runs in every tenant); `->everyTenant()` and `->inCentral()` always win over what the package guesses. Each
 tenant gets its own instances of the app's singletons and its own `defer()` callbacks. Set
 `TENANT_SCHEDULE_AWARE=false` to run every task in the central context only.
 
@@ -795,8 +797,10 @@ dispatched with `dispatchAfterResponse()`, the `terminate()` of middleware.
 
 The configuration the listeners of `TenantIdentified` and `DatabaseSwitched` set for a tenant
 (`config(['services.stripe.secret' => ...])`) is put back when the tenant is left, so the next
-tenant, the central pages and the next request of an Octane worker never see it; new top-level keys
-(the config of a provider a listener loads) are kept. Mail configuration changed anywhere while a
+tenant, the central pages and the next request of an Octane worker never see it, and the keys a
+listener adds (`config(['branding.color' => ...])`) are removed; only the configuration a service
+provider merges when a listener loads it stays, with any new top-level key set meanwhile. Mail
+configuration changed anywhere while a
 tenant is active (`config(['mail.from' => ...])`, such as mail settings an app reads from the
 tenant's database) is put back too, values memoized with `once()` are forgotten, and mailers,
 transports registered with `Mail::extend()` and notification channels are built again: a queue
@@ -825,7 +829,8 @@ serves every tenant. Each event is handled in the tenant of its object:
 Events of customers of no tenant (created outside the app) look in every tenant database, and are
 then handled outside tenants, as the account's own events. Without a webhook secret
 (`STRIPE_WEBHOOK_SECRET`) anyone can post them: an unknown customer is then looked for again only
-after 10 seconds. Set the secret: the signature is then checked before any tenant database is read.
+after 10 seconds (not after its `customer.created`, which may arrive before the app saved the
+customer). Set the secret: the signature is then checked before any tenant database is read.
 
 With more than a few tenants, put the tenant in the metadata of what the app creates in Stripe, so
 that its events are routed opening only the database of their tenant:
