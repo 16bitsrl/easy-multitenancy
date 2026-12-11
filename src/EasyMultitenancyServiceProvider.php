@@ -680,9 +680,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
             fn ($middleware) => ! in_array($middleware, ['tenant', IdentifyTenant::class, TrackRecentTenant::class], true),
         ));
 
-        $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/#', '', $route->uri());
-
-        return $router->addRoute($route->methods(), $uri, $action)
+        return $router->addRoute($route->methods(), (string) TenantParameter::uriWithout($route), $action)
             ->setWheres(array_diff_key($route->wheres, [$parameter => true]))
             ->name($name);
     }

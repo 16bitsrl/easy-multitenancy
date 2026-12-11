@@ -255,11 +255,7 @@ class UpgradeCheckCommand extends Command
 
         foreach (app('router')->getRoutes()->getRoutes() as $route) {
             $parameter = TenantParameter::of($route);
-            $uri = trim($route->uri(), '/');
-
-            if ($parameter !== null) {
-                $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/?#', '', $uri);
-            }
+            $uri = TenantParameter::uriWithout($route) ?? trim($route->uri(), '/');
 
             foreach ($patterns as $pattern) {
                 $pattern = trim($pattern, '/');
@@ -503,11 +499,9 @@ class UpgradeCheckCommand extends Command
 
         foreach (app('router')->getRoutes()->getRoutes() as $route) {
             $uri = ltrim($route->uri(), '/');
-            $parameter = TenantParameter::of($route);
+            $rest = TenantParameter::uriWithout($route);
 
-            if ($parameter !== null) {
-                $rest = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/?#', '', $uri);
-
+            if ($rest !== null) {
                 if ($rest === 'api' || str_starts_with($rest, 'api/')) {
                     $tenant[] = '/'.$uri;
                 }

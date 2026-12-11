@@ -211,10 +211,9 @@ class WayfinderIntegration
     {
         $route = clone $route;
         $placeholder = '{'.$parameter.'}';
-        $uri = ltrim($route->uri(), '/');
-        $uri = $uri === $placeholder ? '/' : substr($uri, strlen($placeholder) + 1);
+        $uri = (string) TenantParameter::uriWithout($route);
 
-        RouteUri::set($route, $uri);
+        RouteUri::set($route, $uri === '' ? '/' : $uri);
 
         // The route cache rebuilds the URI of grouped routes from the prefix.
         $action = $route->getAction();

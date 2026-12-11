@@ -91,14 +91,10 @@ class TenantBroadcaster extends Broadcaster
         $paths = ['/broadcasting/auth', '/broadcasting/user-auth'];
 
         foreach ($routes->getRoutes() as $route) {
-            $parameter = TenantParameter::of($route);
-            $uri = ltrim($route->uri(), '/');
-            $start = '{'.$parameter.'}/';
+            $rest = (string) TenantParameter::uriWithout($route);
 
-            if ($parameter !== null
-                && str_starts_with(ltrim($route->getActionName(), '\\'), BroadcastController::class.'@')
-                && str_starts_with($uri, $start)
-                && ! str_contains($rest = substr($uri, strlen($start)), '{')) {
+            if ($rest !== '' && ! str_contains($rest, '{')
+                && str_starts_with(ltrim($route->getActionName(), '\\'), BroadcastController::class.'@')) {
                 $paths[] = '/'.$rest;
             }
         }

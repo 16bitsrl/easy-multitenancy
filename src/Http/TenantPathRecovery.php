@@ -197,8 +197,7 @@ class TenantPathRecovery
      */
     protected function isApi(Route $route): bool
     {
-        $parameter = (string) TenantParameter::of($route);
-        $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/?#', '', ltrim($route->uri(), '/'));
+        $uri = TenantParameter::uriWithout($route) ?? ltrim($route->uri(), '/');
 
         return $uri === 'api' || str_starts_with($uri, 'api/') || in_array('api', (array) $route->getAction('middleware'), true);
     }

@@ -73,4 +73,21 @@ final class TenantParameter
 
         return null;
     }
+
+    /**
+     * The URI of a tenant route without its tenant segment ("" for the root
+     * of the tenant), or null for the other routes.
+     */
+    public static function uriWithout(Route $route): ?string
+    {
+        $parameter = self::of($route);
+
+        if ($parameter === null) {
+            return null;
+        }
+
+        $uri = ltrim($route->uri(), '/');
+
+        return $uri === '{'.$parameter.'}' ? '' : substr($uri, strlen($parameter) + 3);
+    }
 }
