@@ -294,15 +294,22 @@ class WayfinderIntegration
         }
     }
 
+    /**
+     * Each patch starts again from the file as Wayfinder wrote it, which
+     * Wayfinder leaves alone when its own part did not change: what the
+     * package adds may have (the folder of the app). Written only when it
+     * changes, so that the dev server does not reload for nothing.
+     */
     protected function patchHelper(string $file, string $basePath): void
     {
-        $content = $this->files->get($file);
+        $this->putChanged($file, self::unpatched($this->files->get($file))."\n\n".$this->helperSource($basePath));
+    }
 
-        if (str_contains($content, self::MARKER)) {
-            return;
+    protected function putChanged(string $file, string $content): void
+    {
+        if ($this->files->get($file) !== $content) {
+            $this->files->put($file, $content);
         }
-
-        $this->files->put($file, $content."\n\n".$this->helperSource($basePath));
     }
 
     /**
@@ -310,7 +317,8 @@ class WayfinderIntegration
      */
     protected function patchRouteFile(string $file, string $root, string $basePath): array
     {
-        $content = $this->files->get($file);
+        // As Wayfinder wrote it: a route may have left the tenants since.
+        $content = self::unpatched($this->files->get($file));
 
         // name.definition = {
         //     methods: ["get","head"],
@@ -338,7 +346,9 @@ class WayfinderIntegration
             }
         }
 
-        if ($wrapped === [] || str_contains($content, self::MARKER)) {
+        if ($wrapped === []) {
+            $this->putChanged($file, $content);
+
             return [count($matches), count($wrapped)];
         }
 
@@ -355,7 +365,7 @@ class WayfinderIntegration
             $lines[] = "{$name}.url = __emWithTenantUrl({$name}.url)";
         }
 
-        $this->files->put($file, $content."\n\n".implode("\n", $lines)."\n");
+        $this->putChanged($file, $content."\n\n".implode("\n", $lines)."\n");
 
         return [count($matches), count($wrapped)];
     }

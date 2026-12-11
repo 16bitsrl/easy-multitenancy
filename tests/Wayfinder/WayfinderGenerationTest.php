@@ -302,3 +302,20 @@ it('fails loudly when Wayfinder writes no route of a tenant, unless asked to ski
     expect(fn () => app(WayfinderIntegration::class)->patch($this->generatedPath, config('app.url')))
         ->toThrow(WayfinderPatchException::class, 'could not add the tenant');
 });
+
+it('updates what it added when a route leaves the tenants or the app moves to a folder', function () {
+    generateWayfinder($this->generatedPath);
+
+    expect(File::get($this->generatedPath.'/routes/index.ts'))->toContain('login.url = __emWithTenantUrl(login.url)');
+
+    // "login" becomes a central route, the app is served from a folder.
+    $login = app(Router::class)->getRoutes()->getByName('login');
+    $login->setUri('login');
+    $login->setAction(array_diff_key([...$login->getAction(), 'central' => true], ['tenant_parameter' => true]));
+    config()->set('app.url', 'http://localhost/shop');
+
+    generateAgainAsANewProcess($this->generatedPath);
+
+    expect(File::get($this->generatedPath.'/routes/index.ts'))->not->toContain('login.url = __emWithTenantUrl(login.url)')
+        ->and(File::get($this->generatedPath.'/wayfinder/index.ts'))->toContain('const __emBasePath: string = "/shop"');
+});
