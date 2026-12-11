@@ -367,8 +367,9 @@ A GET request to a tenant page without the tenant (`/dashboard`) coming from a t
 redirected to that tenant's page; other GET requests go to the tenant picker (an Inertia visit loads
 it in full). API paths (`/api/...`) are not sent to the picker: they answer 404 unless a tenant page
 sent them. Files of `public/` requested under a tenant (`/acme/sw.js`) are served when they are
-static files of a known type (scripts, styles, source maps, JSON, manifests, images, fonts,
-WebAssembly, text); other files, hidden ones and folders with their own `.htaccess` are not. Nothing
+static files of a known type (scripts, styles, JSON, manifests, images, fonts, audio, video,
+subtitles, PDF, WebAssembly, text); other files (source maps too), hidden ones and folders with their
+own `.htaccess` are not. Nothing
 to change, but forms posted to a fixed path still need `url()` or `route()`.
 
 ### Laravel Pulse and other tools

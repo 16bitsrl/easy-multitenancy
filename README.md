@@ -422,8 +422,9 @@ names per minute from one client (`central.picker_attempts`, `0` for no limit).
 
 Links written as fixed paths (`<a href="/dashboard">` in a tenant page) are recovered: a GET to a
 tenant page without the tenant, coming from a tenant page, is redirected to that tenant's page, other
-GET requests to the tenant picker. Files of `public/` requested under a tenant (`/acme/sw.js`) are
-served. Forms posted to a fixed path cannot be recovered: build their URL with `url()` or `route()`.
+GET requests to the tenant picker. Static files of `public/` requested under a tenant
+(`/acme/sw.js`, `/acme/docs/guide.pdf`) are served; source maps, hidden files and files of an unknown
+type are not. Forms posted to a fixed path cannot be recovered: build their URL with `url()` or `route()`.
 
 Livewire components work on central pages too: their updates go to a central endpoint.
 
