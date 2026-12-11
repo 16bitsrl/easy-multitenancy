@@ -38,6 +38,32 @@ it('records the entries of Pulse in the central database from the requests of te
     Tenant::forget();
 });
 
+// Only the mail configuration is put back between tenants
+// (context.restored_config): what the package sets in a tenant is undone by
+// the package itself, as for the queue connections.
+it('gives Pulse back the connection of the app when the tenant is left', function () {
+    config()->set('pulse.storage.database.connection', null);
+    $central = DB::getDefaultConnection();
+    $this->createTenant('acme');
+    $this->createTenant('globex');
+    Tenant::forget();
+
+    Tenant::identify('acme');
+    Tenant::identify('globex');
+
+    expect(config('pulse.storage.database.connection'))->toBe($central);
+
+    Tenant::forget();
+
+    expect(config('pulse.storage.database.connection'))->toBeNull();
+
+    Tenant::identify('acme');
+
+    expect(config('pulse.storage.database.connection'))->toBe($central);
+
+    Tenant::forget();
+});
+
 it('leaves the connection the app gave to Pulse', function () {
     config()->set('pulse.storage.database.connection', 'pulse');
     $this->createTenant('acme');

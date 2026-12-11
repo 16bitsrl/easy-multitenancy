@@ -759,6 +759,9 @@ class TenantManager
     protected function pinPulseToCentral(): void
     {
         if (is_array(config('pulse.storage.database')) && empty(config('pulse.storage.database.connection'))) {
+            // Given back when the tenant is left.
+            $this->snapshot['pulse.storage.database.connection'] = config('pulse.storage.database.connection');
+
             Config::set('pulse.storage.database.connection', $this->snapshot['database.default']);
         }
     }

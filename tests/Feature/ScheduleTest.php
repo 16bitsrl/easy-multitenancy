@@ -199,6 +199,23 @@ it('runs a command of the infrastructure in every tenant when marked', function 
         ->and($central->command)->toBe(Application::formatCommandString('queue:prune-batches'));
 });
 
+// Pulse records the tasks run in each tenant on the central connection, and
+// its own commands (pulse:check, pulse:work, pulse:clear) stay central.
+it('keeps the commands and the entries of Pulse central', function () {
+    config()->set('pulse.storage.database', ['connection' => null]);
+    $central = app('db')->getDefaultConnection();
+    $check = schedule()->command('pulse:check')->everyMinute()->skip(fn () => true);
+    $clear = schedule()->command('pulse:clear --force')->everyMinute()->skip(fn () => true);
+    schedule()->call(fn () => $this->seen[] = (Tenant::current() ?? 'central').' '.config('pulse.storage.database.connection'))->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($check->command)->toBe(Application::formatCommandString('pulse:check'))
+        ->and($clear->command)->toBe(Application::formatCommandString('pulse:clear --force'))
+        ->and($this->seen)->toBe(["acme {$central}", "globex {$central}"])
+        ->and(config('pulse.storage.database.connection'))->toBeNull();
+});
+
 it('leaves the schedule as it is when tenant scheduling is turned off', function () {
     config()->set('easy-multitenancy.schedule.tenant_aware', false);
     schedule()->call(fn () => $this->seen[] = Tenant::current() ?? 'central')->everyMinute();
