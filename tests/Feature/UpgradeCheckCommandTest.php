@@ -409,3 +409,12 @@ it('flags the dashboard of Pulse served in each tenant by a published config', f
         ->expectsOutputToContain("add 'pulse' and 'pulse/*' to routes.excluded_patterns")
         ->assertExitCode(1);
 });
+
+it('flags the removed option sharing the channels of every tenant', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    config()->set('easy-multitenancy.broadcasting.tenant_channels', false);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('broadcasting.tenant_channels (TENANT_BROADCASTING_CHANNELS) is set to false')
+        ->assertExitCode(1);
+});

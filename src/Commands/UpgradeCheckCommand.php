@@ -381,7 +381,14 @@ class UpgradeCheckCommand extends Command
      */
     protected function checkBroadcastChannels(): void
     {
-        if (! file_exists(base_path('routes/channels.php')) || ! config('easy-multitenancy.broadcasting.tenant_channels', true)) {
+        // The option sharing the channels of every tenant is gone: it opened
+        // the private channels of a tenant to the users of the others.
+        if (config('easy-multitenancy.broadcasting.tenant_channels') === false) {
+            $this->findings['Configuration that no longer applies'][] =
+                'broadcasting.tenant_channels (TENANT_BROADCASTING_CHANNELS) is set to false, which no longer shares the channels of every tenant: each tenant broadcasts on its own channels. Remove it from config/easy-multitenancy.php and .env; broadcast what every tenant shares from outside tenants (a job marked as global), on central channels.';
+        }
+
+        if (! file_exists(base_path('routes/channels.php'))) {
             return;
         }
 
@@ -396,7 +403,7 @@ class UpgradeCheckCommand extends Command
      */
     protected function checkEcho(): void
     {
-        if (! config('easy-multitenancy.broadcasting.tenant_channels', true) || ($packages = $this->echoPackages()) === []) {
+        if (($packages = $this->echoPackages()) === []) {
             return;
         }
 
