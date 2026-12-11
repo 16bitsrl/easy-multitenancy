@@ -127,7 +127,7 @@ return [
             'tenant:*', 'schedule:*', 'queue:*', 'horizon:*', 'telescope:*', 'pulse:*',
             'backup:*', 'octane:*', 'reverb:*', 'up', 'down', 'optimize*', 'config:*',
             'route:*', 'view:*', 'event:*', 'nightwatch:*', 'db:monitor', 'health:*',
-            'schedule-monitor:*',
+            'schedule-monitor:*', 'cashier:*',
         ],
     ],
 

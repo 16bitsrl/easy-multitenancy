@@ -114,6 +114,18 @@ it('runs scheduled callbacks with the Stripe key of each tenant', function () {
     ])->and(config('cashier.secret'))->toBe('sk_test_fake');
 });
 
+// cashier:webhook creates the endpoint of the account at Stripe, which now
+// is the central /stripe/webhook: run in every tenant, it would create one
+// endpoint per tenant, all with the same URL.
+it('keeps cashier:webhook central when the app schedules it', function () {
+    app(Illuminate\Contracts\Console\Kernel::class)->rerouteSymfonyCommandEvents();
+    $event = app(Illuminate\Console\Scheduling\Schedule::class)->command('cashier:webhook --disabled')->daily();
+
+    $this->artisan('schedule:list')->assertExitCode(0);
+
+    expect($event->command)->toBe(Illuminate\Console\Application::formatCommandString('cashier:webhook --disabled'));
+});
+
 class StripeKeysSeen
 {
     /** @var array<int, string> */

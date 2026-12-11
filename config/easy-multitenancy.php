@@ -119,6 +119,9 @@ return [
             'horizon:*',
             'telescope:*',
             'pulse:*',
+            // cashier:webhook creates the endpoint of the account, the
+            // central /stripe/webhook.
+            'cashier:*',
             'backup:*',
             'octane:*',
             'reverb:*',
