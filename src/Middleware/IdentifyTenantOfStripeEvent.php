@@ -17,11 +17,12 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * The central webhook of Laravel Cashier (/stripe/webhook): Stripe sends the
  * events of every tenant there, since an account has at most 16 webhook
- * endpoints. Each event is handled in the tenant of its object: the one named
- * by its metadata (the tenant parameter, e.g. "tenant" => "acme"), or the one
- * whose billable model has its Stripe customer. The other events (those of
- * the account, of customers of no tenant) are handled outside tenants, as the
- * app without tenants handles them.
+ * endpoints. Each event is handled in the tenant of its object: the one whose
+ * billable model has its Stripe customer, or the one named by its metadata
+ * (the tenant parameter, e.g. "tenant" => "acme") when no other tenant has
+ * the customer. The other events (those of the account, of customers of no
+ * tenant) are handled outside tenants, as the app without tenants handles
+ * them.
  *
  * Runs before IdentifyTenant, which identifies the tenant it finds.
  *
@@ -29,26 +30,33 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class IdentifyTenantOfStripeEvent
 {
+    /**
+     * How long a customer of no tenant is remembered for the unsigned events:
+     * anyone can post them, and each one of an unknown customer opens every
+     * tenant database.
+     */
+    protected const UNKNOWN_CUSTOMER_SECONDS = 10;
+
     public function handle(Request $request, Closure $next): Response
     {
-        // A tenant is looked for only in an event sent by Stripe, when the
-        // app checks the signature of its webhook: Cashier checks it again.
+        // When the app checks the signature of its webhook, it is checked
+        // before any tenant database is read: Cashier checks it again.
         if (config('cashier.webhook.secret') && class_exists('Laravel\Cashier\Http\Middleware\VerifyWebhookSignature')) {
             return app('Laravel\Cashier\Http\Middleware\VerifyWebhookSignature')->handle(
                 $request,
-                fn (Request $request) => $this->identify($request, $next),
+                fn (Request $request) => $this->identify($request, $next, signed: true),
             );
         }
 
-        return $this->identify($request, $next);
+        return $this->identify($request, $next, signed: false);
     }
 
-    protected function identify(Request $request, Closure $next): Response
+    protected function identify(Request $request, Closure $next, bool $signed): Response
     {
         $route = $request->route();
         $payload = json_decode((string) $request->getContent(), true);
         $object = is_array($payload) ? ($payload['data']['object'] ?? null) : null;
-        $tenant = is_array($object) && $route instanceof Route && Tenant::current() === null ? $this->tenantOf($object) : null;
+        $tenant = is_array($object) && $route instanceof Route ? $this->tenantOf($object, $signed) : null;
 
         if ($tenant !== null) {
             $route->setParameter(TenantParameter::name(), $tenant);
@@ -58,38 +66,49 @@ class IdentifyTenantOfStripeEvent
     }
 
     /**
+     * The tenant of the object of an event. The customer is a fact, the
+     * metadata a hint: written once, it may name a tenant renamed since and
+     * whose name another tenant took, or come from a visitor.
+     *
      * @param  array<mixed>  $object
      */
-    protected function tenantOf(array $object): ?string
+    protected function tenantOf(array $object, bool $signed): ?string
     {
         $named = $object['metadata'][TenantParameter::name()] ?? null;
-
-        if (is_string($named) && Tenant::exists($named)) {
-            return $named;
-        }
+        $named = is_string($named) && Tenant::exists($named) ? $named : null;
 
         $customer = ($object['object'] ?? null) === 'customer' ? ($object['id'] ?? null) : ($object['customer'] ?? null);
         $customer = is_array($customer) ? ($customer['id'] ?? null) : $customer;
 
-        return is_string($customer) && $customer !== '' ? $this->tenantOfCustomer($customer) : null;
+        // Billable models on a connection of their own (a central database)
+        // are found by Cashier outside tenants.
+        $model = $this->customerModel();
+        $model = $model?->getConnectionName() === null ? $model : null;
+
+        if (! is_string($customer) || $customer === '' || $model === null) {
+            return $named;
+        }
+
+        if ($named !== null && $this->hasCustomer($named, $model, $customer)) {
+            return $named;
+        }
+
+        return $this->tenantOfCustomer($customer, $model, $signed) ?? $named;
     }
 
     /**
      * The tenant whose billable model has the Stripe customer: the one found
      * last time, while it still has it, or else the first of all the tenants.
      */
-    protected function tenantOfCustomer(string $customer): ?string
+    protected function tenantOfCustomer(string $customer, Model $model, bool $signed): ?string
     {
-        $model = $this->customerModel();
-
-        // Billable models on a connection of their own (a central database)
-        // are found by Cashier outside tenants.
-        if ($model === null || $model->getConnectionName() !== null) {
-            return null;
-        }
-
         $key = 'easy-multitenancy:stripe-customer:'.$customer;
         $known = Cache::get($key);
+
+        // A customer of no tenant a moment ago, for an unsigned event.
+        if ($known === false && ! $signed) {
+            return null;
+        }
 
         if (is_string($known) && Tenant::exists($known) && $this->hasCustomer($known, $model, $customer)) {
             return $known;
@@ -103,7 +122,11 @@ class IdentifyTenantOfStripeEvent
             }
         }
 
-        Cache::forget($key);
+        if ($signed) {
+            Cache::forget($key);
+        } else {
+            Cache::put($key, false, static::UNKNOWN_CUSTOMER_SECONDS);
+        }
 
         return null;
     }

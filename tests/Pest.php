@@ -2,6 +2,7 @@
 
 use Bit16\EasyMultitenancy\Tests\AppTestCase;
 use Bit16\EasyMultitenancy\Tests\BroadcastingTestCase;
+use Bit16\EasyMultitenancy\Tests\CashierAppTestCase;
 use Bit16\EasyMultitenancy\Tests\CashierTestCase;
 use Bit16\EasyMultitenancy\Tests\CentralTestCase;
 use Bit16\EasyMultitenancy\Tests\CustomParameterTestCase;
@@ -43,3 +44,4 @@ uses(CashierTestCase::class)->in(__DIR__.'/Cashier');
 uses(TestCase::class)->in(__DIR__.'/Feature');
 uses(OctaneTestCase::class)->in(__DIR__.'/Octane');
 uses(PulseTestCase::class)->in(__DIR__.'/Pulse');
+uses(CashierAppTestCase::class)->in(__DIR__.'/CashierApp');
