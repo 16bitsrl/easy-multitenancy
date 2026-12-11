@@ -214,6 +214,19 @@ it('gives the caller fresh scoped services and facades, not those of the last te
         ->and(RunCommandSettings::getFacadeRoot()->tenant)->toBe('central');
 });
 
+it('gives the caller its scoped services of libraries through their facades too', function () {
+    $this->app->scoped(Illuminate\Support\Fluent::class);
+    $caller = RunCommandFluent::getFacadeRoot();
+
+    Artisan::command('report:fluent', function () {
+        RunCommandFluent::getFacadeRoot();
+    });
+
+    $this->artisan('tenant:run', ['artisan' => 'report:fluent'])->assertExitCode(0);
+
+    expect(RunCommandFluent::getFacadeRoot())->toBe($caller)->toBe(app(Illuminate\Support\Fluent::class));
+});
+
 // R7-7: tenant:run called by the app from a tenant (a job, a page).
 it('gives the tenant it was called from back, as it was', function () {
     Artisan::command('noop', fn () => 0);
@@ -320,6 +333,14 @@ class RunCommandSettings extends Illuminate\Support\Facades\Facade
     protected static function getFacadeAccessor(): string
     {
         return 'settings';
+    }
+}
+
+class RunCommandFluent extends Illuminate\Support\Facades\Facade
+{
+    protected static function getFacadeAccessor(): string
+    {
+        return Illuminate\Support\Fluent::class;
     }
 }
 

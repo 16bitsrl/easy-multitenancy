@@ -129,3 +129,43 @@ it('keeps a disk faked in a parallel test process in the requests of its tenant'
     $this->get('/acme/files/import.csv')->assertOk()->assertSee('rows');
     expect(is_dir($this->tenantTestPath.'/real'))->toBeFalse();
 });
+
+it('keeps the files of each context of a persistent fake when faked again', function () {
+    Storage::persistentFake('local');
+    $this->actingAsTenant('acme');
+    Storage::disk('local')->put('kept.txt', 'kept');
+    Tenant::forget();
+
+    Storage::persistentFake('local');
+    Tenant::identify('acme');
+
+    Storage::disk('local')->assertExists('kept.txt');
+
+    Tenant::forget();
+    (new Illuminate\Filesystem\Filesystem())->deleteDirectory(storage_path('framework/testing/disks/local__contexts'));
+});
+
+it('keeps a faked disk wrapping a disk of the tenants', function () {
+    config()->set('filesystems.disks.reports', ['driver' => 'scoped', 'disk' => 'local', 'prefix' => 'reports']);
+    Storage::fake('reports');
+    Storage::disk('reports')->put('summary.txt', 'central');
+
+    $this->actingAsTenant('acme');
+
+    Storage::disk('reports')->assertExists('summary.txt');
+    expect(is_dir($this->tenantTestPath.'/real'))->toBeFalse();
+});
+
+it('deletes the folder of a tenant from a faked disk, also from another tenant', function () {
+    Storage::fake('local');
+    Storage::fake('public');
+    Storage::disk('local')->put('tenants/acme/report.txt', 'acme');
+
+    $this->actingAsTenant('globex');
+    $this->createTenant('acme');
+    Tenant::delete('acme', withFiles: true);
+    Tenant::forget();
+
+    Storage::disk('local')->assertMissing('tenants/acme/report.txt');
+    expect(is_dir($this->tenantTestPath.'/real'))->toBeFalse();
+});

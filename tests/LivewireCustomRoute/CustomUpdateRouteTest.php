@@ -60,3 +60,33 @@ it('updates the pages of tenants with the route of the app Livewire kept while b
     expect(customUpdateUri($html))->toBe('/acme/custom-livewire/update');
     saveThrough($this, $html)->assertOk();
 });
+
+// With routes cached, the route Livewire kept while booting has no tenant
+// segment: in a tenant, the tenant route of the same endpoint is given.
+function urlOfKeptRoute(string $uri, string $name): string
+{
+    return app('url')->toRoute((new Illuminate\Routing\Route(['POST'], $uri, fn () => null))->name($name), [], false);
+}
+
+it('gives in a tenant the tenant route of the endpoint Livewire kept, of the same name, with the routes cached', function () {
+    $router = app('router');
+    $router->middleware(['web', 'tenant'])->post('{tenant}/admin-livewire/update', fn () => 'ok')->name('admin.livewire.update');
+    $router->middleware('web')->post('central-livewire/update', fn () => 'ok')->name('central.livewire.update');
+    $router->getRoutes()->refreshNameLookups();
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+
+    Bit16\EasyMultitenancy\Facades\Tenant::identify('acme');
+
+    expect(urlOfKeptRoute('admin-livewire/update', 'admin.livewire.update'))->toBe('/acme/admin-livewire/update')
+        ->and(urlOfKeptRoute('custom-livewire/update', 'custom.livewire.update'))->toBe('/acme/custom-livewire/update')
+        ->and(parse_url(urlOfKeptRoute('livewire/update', 'default-livewire.update'), PHP_URL_PATH))->toStartWith('/acme/livewire-')
+        // A route of that name outside tenants is not an endpoint of the tenant.
+        ->and(urlOfKeptRoute('central-livewire/update', 'central.livewire.update'))->toBe('/acme/custom-livewire/update');
+});
+
+it('gives in a tenant the tenant routes of the uploads of Livewire for their central copies', function () {
+    Bit16\EasyMultitenancy\Facades\Tenant::identify('acme');
+
+    expect(parse_url(route('easy-multitenancy.central-livewire-upload-file'), PHP_URL_PATH))->toStartWith('/acme/livewire-')->toEndWith('/upload-file')
+        ->and(parse_url(route('easy-multitenancy.central-livewire-preview-file', ['filename' => 'photo.png']), PHP_URL_PATH))->toStartWith('/acme/livewire-')->toEndWith('/preview-file/photo.png');
+});

@@ -81,6 +81,30 @@ it('dispatches once the jobs kept out of tenants with $tenantAware = false', fun
     expect(RecordOptedOutJob::$seen)->toBe([null]);
 });
 
+it('dispatches once the jobs given by class with $tenantAware = false', function () {
+    config()->set('queue.default', 'sync');
+    RecordOptedOutJob::$seen = [];
+    schedule()->job(RecordOptedOutJob::class)->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect(RecordOptedOutJob::$seen)->toBe([null]);
+});
+
+it('dispatches once the jobs of queue.excluded_jobs and queue.excluded_patterns', function (string $key, string $value) {
+    config()->set('queue.default', 'sync');
+    config()->set('easy-multitenancy.queue.'.$key, [$value]);
+    schedule()->job(new RecordTenantJob())->everyMinute();
+    schedule()->job(RecordTenantJob::class)->everyMinute()->name('by class');
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect(RecordTenantJob::$seen)->toBe([null, null]);
+})->with([
+    'class name' => ['excluded_jobs', RecordTenantJob::class],
+    'pattern' => ['excluded_patterns', 'Bit16\\EasyMultitenancy\\Tests\\Fixtures\\Record*'],
+]);
+
 // A task written for the previous releases, looping over the tenants itself
 // (the only way to run a callback in tenants before 1.2).
 it('runs once a callback entering the tenants itself, and warns', function () {

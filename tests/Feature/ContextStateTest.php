@@ -572,6 +572,50 @@ describe('mail manager of the tenants', function () {
         expect($seen)->toBe(array_fill(0, 4, 'noreply@example.com staging-inbox@example.com support@example.com bounces@example.com'));
     });
 
+    it('sends with the sender a tenant configures once the app sent mail outside tenants', function () {
+        config()->set('mail.default', 'array');
+        config()->set('mail.from', ['address' => 'central@example.com', 'name' => 'App']);
+
+        Event::listen(TenantIdentified::class, function (TenantIdentified $event) {
+            config()->set('mail.from.address', "status@{$event->tenant}.example");
+        });
+
+        $seen = [];
+        Event::listen(MessageSent::class, function (MessageSent $event) use (&$seen) {
+            $seen[] = $event->message->getFrom()[0]->getAddress();
+        });
+
+        $send = fn () => Mail::raw('x', fn ($m) => $m->to('customer@example.com')->subject('x'));
+
+        $send();
+        Tenant::identify('acme');
+        $send();
+        Tenant::forget();
+        $send();
+
+        expect($seen)->toBe(['central@example.com', 'status@acme.example', 'central@example.com']);
+    });
+
+    it('keeps the global addresses of the app with the mail configuration of Laravel 6 (mail.driver)', function () {
+        config()->set('mail.driver', 'array');
+        config()->set('mail.from', ['address' => 'central@example.com', 'name' => 'App']);
+        Mail::alwaysTo('staging-inbox@example.com');
+
+        $seen = [];
+        Event::listen(MessageSent::class, function (MessageSent $event) use (&$seen) {
+            $seen[] = $event->message->getTo()[0]->getAddress();
+        });
+
+        $send = fn () => Mail::raw('x', fn ($m) => $m->to('real-customer@example.com')->subject('x'));
+
+        $send();
+        Tenant::identify('acme');
+        $send();
+        Tenant::forget();
+
+        expect($seen)->toBe(['staging-inbox@example.com', 'staging-inbox@example.com']);
+    });
+
     it('does not keep for the next contexts the global addresses set in a tenant', function () {
         config()->set('mail.default', 'array');
         config()->set('mail.from', ['address' => 'central@example.com', 'name' => 'App']);

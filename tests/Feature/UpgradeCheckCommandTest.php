@@ -458,3 +458,44 @@ class StripeKeyOfTenant
         ]);
     }
 }
+
+it('lists five routes and counts the others', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    foreach (range(1, 7) as $i) {
+        app('router')->middleware('tenant')->get("{tenant}/api/listed{$i}", fn () => 'ok');
+    }
+
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('/{tenant}/api/listed1, /{tenant}/api/listed2')
+        ->doesntExpectOutputToContain('/{tenant}/api/listed7')
+        ->expectsOutputToContain(' more. API clients')
+        ->assertExitCode(0);
+});
+
+it('lists five routes with their own tenant parameter and counts the others', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    foreach (range(1, 7) as $i) {
+        app('router')->get("{_tenant}/panel{$i}/{tenant}", fn () => 'ok')->setAction([
+            'uses' => fn () => 'ok',
+            Bit16\EasyMultitenancy\Routing\TenantParameter::ACTION_KEY => '_tenant',
+        ]);
+    }
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('/{_tenant}/panel1/{tenant}, /{_tenant}/panel2/{tenant}')
+        ->doesntExpectOutputToContain('/{_tenant}/panel7/{tenant}')
+        ->expectsOutputToContain('/{_tenant}/panel5/{tenant} and 2 more')
+        ->assertExitCode(0);
+});
+
+it('gives the paths of the app relative to its folder', function () {
+    $this->app->setBasePath(dirname(__DIR__, 2));
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('{tenant}/legacy/{item} → closure in tests/TestCase.php:')
+        ->assertExitCode(1);
+});

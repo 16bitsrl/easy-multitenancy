@@ -102,6 +102,13 @@ it('answers 404 to an api endpoint asked without the tenant, also by a client no
     $this->get('/api/items', ['Referer' => 'http://localhost/acme/links'])->assertRedirect('http://localhost/acme/api/items');
 });
 
+it('answers 404 to a path of the api asked without the tenant, also on a tenant route of the web group', function () {
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/api/reports', fn () => ['reports' => []]);
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->get('/api/reports')->assertNotFound();
+});
+
 it('recognizes the tenant pages of a domain', function () {
     app('router')->domain('app.example.test')->middleware(['web', 'tenant'])->get('{tenant}/reports', fn () => 'reports:'.Bit16\EasyMultitenancy\Facades\Tenant::current());
     app('router')->getRoutes()->refreshNameLookups();

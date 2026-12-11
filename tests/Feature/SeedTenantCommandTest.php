@@ -35,3 +35,11 @@ it('reports a failed seeding and what it left in the tenant database', function 
 
     expect(Tenant::current())->toBeNull();
 })->with(['tenant:seed', 'tenant:seed-all']);
+
+it('gives the file of the failed seeder relative to the folder of the app', function () {
+    $this->app->setBasePath(dirname(__DIR__, 2));
+
+    $this->artisan('tenant:seed', ['tenant' => 'acme', '--class' => FailingPostSeeder::class])
+        ->expectsOutputToContain('  at tests/Fixtures/Seeders/FailingPostSeeder.php:15')
+        ->assertExitCode(1);
+});

@@ -70,6 +70,16 @@ it('does not inject jobs excluded by class name', function () {
     expect($this->injector->shouldInjectTenant(payloadFor(new SampleTenantJob())))->toBeFalse();
 });
 
+it('does not inject jobs excluded by a pattern', function () {
+    config()->set('easy-multitenancy.queue.excluded_patterns', ['Sample*Job']);
+
+    $this->createTenant('acme');
+    Tenant::identify('acme');
+
+    expect($this->injector->shouldInjectTenant(payloadFor(new SampleTenantJob())))->toBeFalse()
+        ->and($this->injector->shouldInjectTenant(payloadFor(new SampleMailable())))->toBeTrue();
+});
+
 it('does not inject jobs opting out through the tenantAware property', function () {
     $this->createTenant('acme');
     Tenant::identify('acme');
