@@ -56,7 +56,7 @@ it('broadcasts queued events on the channels of their tenant, from a worker', fu
 
     expect($this->broadcastChannels())->toBe([]);
 
-    Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0]);
+    Artisan::call('queue:work', ['connection' => 'database', '--stop-when-empty' => true, '--sleep' => 0, '--memory' => 4096]);
 
     expect($this->broadcastChannels())->toBe(['private-tenant@acme.orders.1', 'private-tenant@globex.orders.2']);
 });
