@@ -410,6 +410,21 @@ it('flags the dashboard of Pulse served in each tenant by a published config', f
         ->assertExitCode(1);
 });
 
+// Merge of round 8: a listener giving a tenant the removed option is not
+// configuration put back when the tenant is left, but an option gone.
+it('flags the removed option sharing the channels when a listener of a tenant sets it', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    Illuminate\Support\Facades\Event::listen(Bit16\EasyMultitenancy\Events\TenantIdentified::class, function () {
+        config(['easy-multitenancy.broadcasting.tenant_channels' => false]);
+        config(['services.stripe.secret' => 'sk_tenant']);
+    });
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('broadcasting.tenant_channels (TENANT_BROADCASTING_CHANNELS) is set by a listener of TenantIdentified or DatabaseSwitched, but the option is gone')
+        ->expectsOutputToContain('set for a tenant (services.stripe.secret) is now put back')
+        ->assertExitCode(1);
+});
+
 it('flags the removed option sharing the channels of every tenant', function () {
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
     config()->set('easy-multitenancy.broadcasting.tenant_channels', false);

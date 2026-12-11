@@ -389,8 +389,7 @@ class UpgradeCheckCommand extends Command
         // The option sharing the channels of every tenant is gone: it opened
         // the private channels of a tenant to the users of the others.
         if (config('easy-multitenancy.broadcasting.tenant_channels') === false) {
-            $this->findings['Configuration that no longer applies'][] =
-                'broadcasting.tenant_channels (TENANT_BROADCASTING_CHANNELS) is set to false, which no longer shares the channels of every tenant: each tenant broadcasts on its own channels. Remove it from config/easy-multitenancy.php and .env; broadcast what every tenant shares from outside tenants (a job marked as global), on central channels.';
+            $this->flagTenantChannels('is set to false, which no longer shares the channels of every tenant', 'config/easy-multitenancy.php and .env');
         }
 
         if (! file_exists(base_path('routes/channels.php'))) {
@@ -398,6 +397,12 @@ class UpgradeCheckCommand extends Command
         }
 
         $this->notes[] = 'Events broadcast in a tenant now go to the channels of that tenant ("private-orders.1" becomes "'.TenantBroadcaster::channelOf('acme', 'private-orders.1').'"), authorized at /{tenant}/broadcasting/auth only. Clients other than the pages of the app (mobile apps, other services) subscribe to the name given by Tenant::channel(\'orders.1\'), with the authorization endpoint of the tenant.';
+    }
+
+    protected function flagTenantChannels(string $how, string $where): void
+    {
+        $this->findings['Configuration that no longer applies'][] =
+            "broadcasting.tenant_channels (TENANT_BROADCASTING_CHANNELS) {$how}: each tenant broadcasts on its own channels. Remove it from {$where}; broadcast what every tenant shares from outside tenants (a job marked as global), on central channels.";
     }
 
     /**
@@ -662,6 +667,15 @@ class UpgradeCheckCommand extends Command
                 array_push($keys, ...$set[1], ...$assigned[1]);
             }
         }
+
+        // Not configuration put back: an option that is gone.
+        $removed = array_filter($keys, fn (string $key) => str_starts_with($key, 'easy-multitenancy.broadcasting.tenant_channels'));
+
+        if ($removed !== [] && config('easy-multitenancy.broadcasting.tenant_channels') !== false) {
+            $this->flagTenantChannels('is set by a listener of TenantIdentified or DatabaseSwitched, but the option is gone and no longer shares the channels of a tenant', 'the listeners');
+        }
+
+        $keys = array_diff($keys, $removed);
 
         if ($keys !== []) {
             $this->notes[] = 'The configuration the listeners of TenantIdentified and DatabaseSwitched set for a tenant ('.$this->listOf(array_values(array_unique($keys))).') is now put back when the tenant is left. Before v1.2 it stayed for the next tenant served by the same process (queue workers, tenant:run, the scheduler) and for the central context: code reading it after leaving the tenant gets the configuration of the app.';
