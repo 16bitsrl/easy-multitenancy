@@ -24,6 +24,7 @@ use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGatewayWithOptions;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
+use Bit16\EasyMultitenancy\Middleware\IdentifyTenantOfStripeEvent;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
 use Bit16\EasyMultitenancy\Routing\RouteUri;
@@ -209,6 +210,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->registerCentralLivewireUpdateRoute();
 
+        $this->registerCentralStripeWebhook();
+
         $this->reindexRoutesAfterRewrite();
 
         if (config('easy-multitenancy.queue.tenant_aware', true)) {
@@ -371,6 +374,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->rewriteRouteCollection($this->app->make(Router::class)->getRoutes());
         $this->addDefaultCentralHome();
         $this->addCentralLivewireUpdateRoute();
+        $this->addCentralStripeWebhook();
         $this->reindexRoutes();
     }
 
@@ -604,7 +608,54 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
     }
 
     /**
-     * A central copy of an endpoint of Livewire, outside tenants.
+     * Keep the webhook of Laravel Cashier at /stripe/webhook, the URL Stripe
+     * calls (cashier:webhook registers it): an account has at most 16 webhook
+     * endpoints, not one per tenant. It handles each event in the tenant of
+     * its customer (see IdentifyTenantOfStripeEvent). The webhook of each
+     * tenant stays, named cashier.webhook.tenant, for an account per tenant.
+     * Baked into the route cache.
+     */
+    protected function registerCentralStripeWebhook(): void
+    {
+        if ($this->app->routesAreCached()) {
+            return;
+        }
+
+        $this->app->booted(function () {
+            if (! $this->tenantRoutesDeferred) {
+                $this->addCentralStripeWebhook();
+            }
+        });
+    }
+
+    protected function addCentralStripeWebhook(): void
+    {
+        $router = $this->app->make(Router::class);
+        $routes = $router->getRoutes();
+        $webhook = $routes->getByName('cashier.webhook');
+
+        if ($webhook === null || TenantParameter::of($webhook) === null) {
+            return;
+        }
+
+        $webhook->setAction(['as' => 'cashier.webhook.tenant'] + $webhook->getAction());
+
+        $central = null;
+
+        $this->app->make('tenant')->centralRoutes(function () use ($router, $webhook, &$central) {
+            $central = $this->centralCopyOf($router, $webhook, 'cashier.webhook');
+        });
+
+        /** @var Route $central */
+        $central->middleware([IdentifyTenantOfStripeEvent::class, IdentifyTenant::class]);
+        $this->processCentralRoute($central);
+
+        $routes->refreshNameLookups();
+        $routes->refreshActionLookups();
+    }
+
+    /**
+     * A central copy of a tenant route, outside tenants.
      */
     protected function centralCopyOf(Router $router, Route $route, string $name, ?string $controller = null): Route
     {

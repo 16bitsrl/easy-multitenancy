@@ -2,6 +2,7 @@
 
 use Bit16\EasyMultitenancy\Tests\AppTestCase;
 use Bit16\EasyMultitenancy\Tests\BroadcastingTestCase;
+use Bit16\EasyMultitenancy\Tests\CashierTestCase;
 use Bit16\EasyMultitenancy\Tests\CentralTestCase;
 use Bit16\EasyMultitenancy\Tests\CustomParameterTestCase;
 use Bit16\EasyMultitenancy\Tests\InertiaTestCase;
@@ -36,4 +37,5 @@ uses(PasskeysTestCase::class)->in(__DIR__.'/Passkeys');
 uses(PickerWithoutLimitTestCase::class)->in(__DIR__.'/PickerWithoutLimit');
 uses(SanctumTestCase::class)->in(__DIR__.'/Sanctum');
 uses(ScoutTestCase::class)->in(__DIR__.'/Scout');
+uses(CashierTestCase::class)->in(__DIR__.'/Cashier');
 uses(TestCase::class)->in(__DIR__.'/Feature');
