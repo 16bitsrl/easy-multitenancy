@@ -364,7 +364,7 @@ as a shell reads it: quote arguments with spaces or backslashes
 (`tenant:run "scout:import 'App\Models\Post'"`). Each tenant gets its own instances of the app's
 singletons (what the app binds with `singleton()` or `scoped()`, clients of libraries built with the
 tenant's settings included), as in a request, and their event listeners are called on the
-instance built again; the singletons libraries bind are shared, except the permissions of
+instance of the tenant; the singletons libraries bind are shared, except the permissions of
 `spatie/laravel-permission`, read again in each tenant. Launched from a tenant page, job or command
 (also inside a transaction, which stays open), `tenant:run` gives that tenant back, with its
 configuration, when it ends.

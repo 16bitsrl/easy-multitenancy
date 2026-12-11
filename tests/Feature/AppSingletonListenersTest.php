@@ -69,21 +69,38 @@ it('does not pile up the listeners of a singleton of the app built again in ever
     expect(ListeningAuditor::$heard)->toBe(['acme', 'globex', 'acme']);
 });
 
-// After the jobs, an event of the central context is heard once, by the
-// singleton built again for it, and once more when it is built already.
+// After the jobs, an event in a tenant is heard once, by the singleton built
+// again for it, and once more when it is built already.
 it('hears the events of a singleton of the app once after the tenant jobs', function () {
     workInTenants(ListeningAuditJob::class);
     ListeningAuditor::$heard = [];
     ListeningAuditor::$by = [];
     $listeners = count(app('events')->getRawListeners()['listening.audited']);
 
+    Tenant::identify('globex');
     event('listening.audited');
     $auditor = spl_object_id(app(ListeningAuditor::class));
     event('listening.audited');
+    Tenant::forget();
 
-    expect(ListeningAuditor::$heard)->toBe(['central', 'central'])
+    expect(ListeningAuditor::$heard)->toBe(['globex', 'globex'])
         ->and(ListeningAuditor::$by)->toBe([$auditor, $auditor])
         ->and($listeners)->toBe(1);
+});
+
+// Outside tenants (a worker between two jobs, its own events) the singleton
+// is not built for its listeners: built there, it would stay for the process
+// and serve the tenants that follow. It hears them once the app resolves it.
+it('does not build a singleton of the app outside tenants for its listeners', function () {
+    workInTenants(ListeningAuditJob::class);
+    ListeningAuditor::$heard = [];
+
+    event('listening.audited');
+    $built = (fn () => isset($this->instances[ListeningAuditor::class]))->call(app());
+    app(ListeningAuditor::class);
+    event('listening.audited');
+
+    expect([$built, ListeningAuditor::$heard])->toBe([false, ['central']]);
 });
 
 it('does not pile up the listeners [$this, method] of a singleton of the app', function () {
@@ -104,10 +121,12 @@ it('keeps the listeners of two singletons of the app listening with methods of t
     OtherMethodAuditor::$heard = [];
 
     workInTenants(BothMethodAuditorsJob::class, ['acme', 'globex']);
+    Tenant::identify('acme');
     event('listening.method-audited');
+    Tenant::forget();
 
-    expect(ListeningMethodAuditor::$heard)->toBe(['acme', 'globex', 'central'])
-        ->and(OtherMethodAuditor::$heard)->toBe(['acme', 'globex', 'central']);
+    expect(ListeningMethodAuditor::$heard)->toBe(['acme', 'globex', 'acme'])
+        ->and(OtherMethodAuditor::$heard)->toBe(['acme', 'globex', 'acme']);
 });
 
 // A singleton listening to one event in several ways keeps each listener.
@@ -117,7 +136,9 @@ it('keeps each listener of a singleton of the app listening to an event in sever
 
     workInTenants(ManyWaysAuditJob::class, ['acme', 'globex']);
     ManyWaysAuditor::$heard = [];
+    Tenant::identify('acme');
     event('listening.many-ways');
+    Tenant::forget();
 
     expect(ManyWaysAuditor::$heard)->toBe(['first closure', 'second closure', 'first method', 'second method']);
 });
@@ -146,9 +167,11 @@ it('keeps the listener of a kept instance of the class of a dropped one', functi
 
     workInTenants(AuditorOfJobsJob::class, ['acme']);
     ListeningMethodAuditor::$heard = [];
+    Tenant::identify('globex');
     event('listening.method-audited');
+    Tenant::forget();
 
-    expect(ListeningMethodAuditor::$heard)->toBe(['central', 'central']);
+    expect(ListeningMethodAuditor::$heard)->toBe(['globex', 'globex']);
 });
 
 // A singleton registering one listener itself, and given another one once

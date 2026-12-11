@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Managers;
 
+use Bit16\EasyMultitenancy\Facades\Tenant;
 use Closure;
 use Illuminate\Container\Container;
 use Illuminate\Events\Dispatcher;
@@ -10,9 +11,10 @@ use Illuminate\Events\Dispatcher;
  * Stands in for an event listener of a singleton of the app that
  * ContainerScopes dropped (a closure bound to it, [instance, method], or the
  * instance itself, invokable): calls it on the singleton of the moment, built
- * again when needed. Unless that singleton registered the listener itself, as
- * one registering its listeners in its constructor does: then it is left to
- * hear the event, once.
+ * again when needed in a tenant (outside tenants, built by the stand-in, it
+ * would stay for the process and serve the tenants that follow). Unless that
+ * singleton registered the listener itself, as one registering its listeners
+ * in its constructor does: then it is left to hear the event, once.
  *
  * @internal
  */
@@ -40,6 +42,10 @@ final class ListenerStandIn
 
         if (is_object($instance)) {
             return $this->registeredBy($instance) ? null : ($this->call)($instance, $arguments);
+        }
+
+        if (Tenant::current() === null) {
+            return null;
         }
 
         // Built now: the listeners it registers are heard from the next

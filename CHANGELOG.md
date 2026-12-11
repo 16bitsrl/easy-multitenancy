@@ -29,7 +29,7 @@ Data of the tenants
 State of a process serving many tenants (queue workers, Octane, `tenant:run`, the scheduler)
 - Configuration a tenant changes (what the listeners of `TenantIdentified` and `DatabaseSwitched` set, and the keys of `context.restored_config`, by default `mail`) is put back when the tenant is left. The mailers, the Markdown renderer and the notification channels are built again in each context.
 - Values of `once()` are forgotten when the tenant changes, and so are the users kept by the authentication guards and the permissions `spatie/laravel-permission` keeps in memory.
-- The instances of the app's own singletons a job or `tenant:run` resolved in a tenant are dropped at its end; their event listeners are called on the singleton built again, once even when its constructor registers them again; `tenant:run` gives each tenant a fresh command object and fresh scoped services.
+- The instances of the app's own singletons a job or `tenant:run` resolved in a tenant are dropped at its end; their event listeners are called on the singleton of the tenant, built again if needed (outside tenants, once the app resolves it again), once even when its constructor registers them again; `tenant:run` gives each tenant a fresh command object and fresh scoped services.
 - Callbacks of `defer()`, jobs dispatched after the response, the `terminate()` of middleware and streamed responses run in the tenant of the request.
 - Switching to another tenant inside a transaction throws a `LogicException`.
 

@@ -477,11 +477,12 @@ A process serving many tenants in turn no longer carries state of one tenant to 
 - the instances of the app's own singletons a job resolved in its tenant are dropped at the end of
   the job, as `tenant:run` and the scheduled callbacks do (see Scheduled tasks). Their event
   listeners (closures bound to them, `[$this, 'method']`, the instance itself) are then called on
-  the singleton built again: a singleton listening to events from its constructor hears each event
-  once, and a listener registered once for the process (`static::created([app(Recorder::class),
-  'record'])` in the `booted()` of a model) keeps working. What such a singleton collects goes with
-  it: one keeping lines to write when the worker stops (`WorkerStopping`) writes none. Resolve it
-  before the first tenant (in the `boot()` of a service provider) to keep it for the process;
+  the singleton of the tenant, built again if needed (outside tenants, only once the app resolves
+  it again): a singleton listening to events from its constructor hears each event once, and a
+  listener registered once for the process (`static::created([app(Recorder::class), 'record'])` in
+  the `booted()` of a model) keeps working. What such a singleton collects goes with it: one keeping
+  lines to write when the worker stops (`WorkerStopping`) writes none. Resolve it before the first
+  tenant (in the `boot()` of a service provider) to keep it for the process;
 - the permissions of `spatie/laravel-permission` (its `PermissionRegistrar`) are read again in each
   tenant: a worker judged a tenant with the roles of the previous one.
 
