@@ -210,18 +210,45 @@ it('leaves the schedule as it is when tenant scheduling is turned off', function
         ->and($command->command)->toBe(Application::formatCommandString('reports:send'));
 });
 
-it('notes in tenant:upgrade-check where the scheduled tasks run', function () {
+it('fails tenant:upgrade-check until the tasks of the app now run in every tenant are marked', function () {
     schedule()->command('reports:send')->daily();
     schedule()->command('queue:prune-failed')->daily();
     schedule()->call(fn () => null)->daily()->name('cleanup')->inCentral();
+    schedule()->call(fn () => null)->daily()->name('refresh-stats');
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
-        ->expectsOutputToContain('Scheduled tasks now run in every tenant')
+        ->expectsOutputToContain('Scheduled tasks of the app now run in every tenant')
         ->expectsOutputToContain('reports:send')
+        ->expectsOutputToContain('refresh-stats')
+        ->expectsOutputToContain('->everyTenant()')
         ->doesntExpectOutputToContain('2>&1')
         ->doesntExpectOutputToContain('queue:prune-failed')
         ->doesntExpectOutputToContain('cleanup')
+        ->assertExitCode(1);
+});
+
+it('passes tenant:upgrade-check once the tasks of the app are marked', function () {
+    schedule()->command('reports:send')->daily()->everyTenant();
+    schedule()->call(fn () => null)->daily()->name('cleanup')->inCentral();
+    schedule()->job(new RecordTenantJob())->daily()->everyTenant();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->doesntExpectOutputToContain('Scheduled tasks')
+        ->assertExitCode(0);
+});
+
+// Libraries register their own tasks (Cachet's notifications, the
+// framework's model:prune): the app cannot mark them, and they work on the
+// data the app had, now in each tenant.
+it('only notes in tenant:upgrade-check the tasks of libraries now run in every tenant', function () {
+    schedule()->command('model:prune')->daily();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('Scheduled tasks of libraries now run in every tenant')
+        ->expectsOutputToContain('model:prune')
         ->assertExitCode(0);
 });
 
@@ -232,5 +259,19 @@ it('names once in tenant:upgrade-check the scheduled jobs of the same class', fu
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
         ->expectsOutputToContain(RecordTenantJob::class.' (2 tasks)')
-        ->assertExitCode(0);
+        ->assertExitCode(1);
+});
+
+it('tells in tenant:upgrade-check to keep central the callbacks entering the tenants themselves', function () {
+    schedule()->call(function () {
+        foreach (Tenant::all() as $tenant) {
+            Tenant::identify($tenant);
+            Tenant::forget();
+        }
+    })->daily()->name('digest');
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('digest (enters the tenants itself: mark it ->inCentral())')
+        ->assertExitCode(1);
 });
