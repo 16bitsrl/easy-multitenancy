@@ -18,8 +18,8 @@ compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
   (`api/*`) is a tenant route: `/{tenant}/api/...`, Sanctum tokens stored in the tenant database.
 - In a tenant the request path includes the tenant (`acme/api/users`): `$request->is('api/*')` does not
   match; use `expectsJson()`, route names or `is('*/api/*')`. SPAs on the session
-  (`statefulApi()`) use the tenant's session at `/{tenant}/api/...`; `config/cors.php` paths also
-  match under a tenant.
+  (`statefulApi()`) use the tenant's session at `/{tenant}/api/...`; `config/cors.php` paths and CSRF
+  exceptions (`validateCsrfTokens(except: ...)`) also hold right after the tenant segment.
 - Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`); Pulse writes on the central
   connection and `tenant:migrate` (and `tenant:run migrate`) skips migrations naming another connection than the tenant one.
   Cashier's webhook is per tenant (`/{tenant}/stripe/webhook`).

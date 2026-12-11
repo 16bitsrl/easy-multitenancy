@@ -434,8 +434,9 @@ database, as the pages calling it do. A frontend building its API URL from the p
 calls its own tenant. Sanctum's personal access tokens are stored in the tenant database, so a token
 issued in acme only works under `/acme/api/...`. SPAs on the session (`$middleware->statefulApi()`)
 use the session of the tenant: a page of acme logs in and calls `/acme/api/...` with its cookies.
-Cross-origin requests are answered with `config/cors.php`, whose paths (`api/*`) also match under
-a tenant.
+Cross-origin requests are answered with `config/cors.php`, whose paths (`api/*`) also hold right
+after the segment of a tenant (`/acme/api/...`); so do the paths left out of the CSRF check
+(`validateCsrfTokens(except: ['webhooks/*'])` covers `/acme/webhooks/...`).
 
 To keep an API central (a landlord API, webhooks of a payment provider), declare it with
 `Tenant::centralRoutes()`, or add `'api/*'` to `routes.excluded_patterns`.

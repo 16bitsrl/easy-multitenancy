@@ -269,8 +269,9 @@ from the page (`url('/api')`, a base URL read from the page) needs no change. Cl
 - **SPAs on the session** (`$middleware->statefulApi()`): the API of a tenant uses the session of the
   tenant, so a page of `acme` calls `/acme/api/...` (and `/acme/sanctum/csrf-cookie`). Nothing to
   change when the URLs come from the page.
-- **CORS.** The paths of `config/cors.php` also match under a tenant (`api/*` covers `acme/api/...`):
-  nothing to change.
+- **CORS and CSRF.** The paths of `config/cors.php` and the paths left out of the CSRF check
+  (`validateCsrfTokens(except: [...])`) also hold right after the segment of a tenant (`api/*` covers
+  `acme/api/...`, not `anything/api/...`): nothing to change.
 
 ### Scheduled tasks (breaking)
 
