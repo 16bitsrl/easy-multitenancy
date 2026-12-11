@@ -54,6 +54,7 @@ class UpgradeCheckCommand extends Command
         $this->checkTenantAppRoot();
         $this->checkBroadcastChannels();
         $this->checkApiRoutes();
+        $this->checkPulseRoutes();
         $this->checkSchedule();
         $this->checkSearchIndexes();
         $this->checkLocalDisks();
@@ -462,6 +463,32 @@ class UpgradeCheckCommand extends Command
 
         if ($central !== [] && array_intersect(['api/*', 'api*'], $patterns) !== []) {
             $this->notes[] = 'routes.excluded_patterns keeps "api/*" central (the default before v1.2): '.$this->listOf($central).' read the central database, also when a tenant page calls them, and url(\'/\') in a tenant page has the tenant (/acme/api/... answers 404). Remove \'api/*\' from config/easy-multitenancy.php to serve the API in each tenant.';
+        }
+    }
+
+    /**
+     * The default config keeps the dashboard of Laravel Pulse central since
+     * v1.2. A config published before serves it in each tenant, where it
+     * reads the tenant database, which has none of the tables of Pulse.
+     */
+    protected function checkPulseRoutes(): void
+    {
+        $path = trim((string) config('pulse.path', 'pulse'), '/');
+        $prefixed = [];
+
+        foreach (app('router')->getRoutes()->getRoutes() as $route) {
+            $parameter = TenantParameter::of($route);
+
+            if ($parameter === null || $route->getName() !== 'pulse') {
+                continue;
+            }
+
+            $prefixed[] = '/'.ltrim($route->uri(), '/');
+        }
+
+        if ($prefixed !== []) {
+            $this->findings['Routes kept central by the default config'][] =
+                'The dashboard of Laravel Pulse is served in each tenant ('.$this->listOf($prefixed)."), where it reads the tenant database: add '{$path}' and '{$path}/*' to routes.excluded_patterns in config/easy-multitenancy.php to keep it at /{$path}.";
         }
     }
 

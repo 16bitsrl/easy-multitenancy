@@ -358,3 +358,12 @@ it('starts each run afresh', function () {
         ->doesntExpectOutputToContain('{tenant}/legacy/{item}')
         ->assertExitCode(0);
 });
+
+it('flags the dashboard of Pulse served in each tenant by a published config', function () {
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/pulse', fn () => 'pulse')->name('pulse');
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain("add 'pulse' and 'pulse/*' to routes.excluded_patterns")
+        ->assertExitCode(1);
+});
