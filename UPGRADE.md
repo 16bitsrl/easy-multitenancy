@@ -263,7 +263,8 @@ from the page (`url('/api')`, a base URL read from the page) needs no change. Cl
 - **Request path checks.** In a tenant the request path starts with the tenant: `$request->is('api/*')`
   (used to render JSON errors, for example) no longer matches `acme/api/users`. Use
   `$request->is('*/api/*', 'api/*')`, `$request->expectsJson()` or the route name.
-  `tenant:upgrade-check` flags these comparisons, and notes the API routes that moved.
+  `tenant:upgrade-check` flags the comparisons with the paths of tenant routes, notes those with
+  patterns of no route, and notes the API routes that moved.
 - `api` stays a reserved tenant name when the app has API routes (the first segment of an app route).
 - **SPAs on the session** (`$middleware->statefulApi()`): the API of a tenant uses the session of the
   tenant, so a page of `acme` calls `/acme/api/...` (and `/acme/sanctum/csrf-cookie`). Nothing to
