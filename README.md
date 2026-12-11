@@ -254,8 +254,8 @@ The command runs once per tenant, with that tenant's database, cache and disks. 
 tenant, the others still run and `tenant:run` exits with a failure listing them. The command is read
 as a shell reads it: quote arguments with spaces or backslashes
 (`tenant:run "scout:import 'App\Models\Post'"`). Each tenant gets its own instances of the app's
-singletons (the services of `app/` bound with `singleton()` or `scoped()`), as in a request; the
-singletons of libraries are shared. Launched from a tenant page or command, `tenant:run` gives that
+singletons (what the app binds with `singleton()` or `scoped()`, clients of libraries built with the
+tenant's settings included), as in a request; the singletons libraries bind are shared. Launched from a tenant page or command, `tenant:run` gives that
 tenant back, with its configuration, when it ends.
 
 ### Scheduled Tasks
