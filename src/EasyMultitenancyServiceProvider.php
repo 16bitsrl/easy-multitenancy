@@ -16,7 +16,9 @@ use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
+use Bit16\EasyMultitenancy\Http\Middleware\HandleTenantCors;
 use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
+use Bit16\EasyMultitenancy\Http\TenantPaths;
 use Bit16\EasyMultitenancy\Inertia\TenantResponseFactory;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGatewayWithOptions;
@@ -40,6 +42,8 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
@@ -218,42 +222,30 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->registerTenantPathRecovery();
 
-        $this->registerTenantCorsPaths();
+        $this->registerTenantPaths();
     }
 
     /**
-     * Laravel answers cross-origin requests on the paths of config/cors.php
-     * ("api/*", "sanctum/csrf-cookie"), compared with the path of the request
-     * before any route is known: the API of a tenant is at "acme/api/...".
-     * Each path also matches under a tenant segment: "api/*" gets a variant
-     * starting with a wildcard segment.
+     * The paths an app compares with the path of the request, written for
+     * the app without tenants, also hold under the segment of a tenant (see
+     * TenantPaths): the paths of config/cors.php ("api/*", compared by
+     * Laravel's CORS middleware before any route is known) and the
+     * exceptions of the CSRF check ($middleware->validateCsrfTokens(except:
+     * ['webhooks/*']), or the $except of the app's own middleware).
      */
-    protected function registerTenantCorsPaths(): void
+    protected function registerTenantPaths(): void
     {
-        $this->app->booted(function () {
-            if (! config('easy-multitenancy.routes.auto_prefix', true) || ! is_array($paths = config('cors.paths'))) {
-                return;
+        $this->app->extend(HandleCors::class, fn (HandleCors $cors, $app) => $cors::class === HandleCors::class
+            ? $app->make(HandleTenantCors::class)
+            : $cors);
+
+        // Built for each request, by the container.
+        $this->app->afterResolving(PreventRequestForgery::class, function (PreventRequestForgery $middleware, $app) {
+            $paths = TenantPaths::under($app->make('request'), $middleware->getExcludedPaths());
+
+            if ($paths !== []) {
+                (fn () => $this->except = [...(array) $this->except, ...$paths])->call($middleware);
             }
-
-            $withTenants = function (array $paths): array {
-                foreach ($paths as $path) {
-                    if (is_string($path) && ($trimmed = trim($path, '/')) !== '' && ! str_starts_with($trimmed, '*')
-                        && ! str_contains($trimmed, '://') && ! in_array('*/'.$trimmed, $paths, true)) {
-                        $paths[] = '*/'.$trimmed;
-                    }
-                }
-
-                return $paths;
-            };
-
-            // Paths may be listed for each host.
-            $hosts = array_filter($paths, fn ($value, $key) => is_string($key) && is_array($value), ARRAY_FILTER_USE_BOTH);
-
-            foreach ($hosts as $host => $list) {
-                $paths[$host] = $withTenants($list);
-            }
-
-            config(['cors.paths' => [...$withTenants(array_diff_key($paths, $hosts)), ...array_intersect_key($paths, $hosts)]]);
         });
     }
 
