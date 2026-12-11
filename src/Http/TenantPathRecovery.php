@@ -20,19 +20,51 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  *   of the page that linked it (the Referer, on this site), or, for a page
  *   opened in the browser, to the tenant picker, which continues to it once
  *   a tenant is chosen;
- * - a file of public/ asked under the segment of a tenant ("/acme/sw.js") is
- *   served as the web server serves it at the root. Service workers cannot be
- *   redirected, and are scoped to the tenant this way. PHP files and hidden
- *   files are never served.
+ * - a static file of the frontend in public/ asked under the segment of a
+ *   tenant ("/acme/sw.js") is served as the web server serves it at the root.
+ *   Service workers cannot be redirected, and are scoped to the tenant this
+ *   way. Only the files of the frontend (scripts, styles, images, fonts,
+ *   manifests), inside public/ or a storage link of the app, outside hidden
+ *   files and folders and folders with rules of their own (.htaccess).
  *
- * Other requests (forms, central pages, pages inside a tenant) keep their 404.
- * An Inertia visit sent to the picker loads it in full (409 with
- * X-Inertia-Location); one continuing in the tenant of its page stays a visit.
- * A catch-all route of a tenant (a single page app) answering 404 to a file of
- * public/ under the tenant segment gets the file too.
+ * Other requests (forms, central pages, pages inside a tenant, API endpoints
+ * asked without a tenant page calling them) keep their 404. An Inertia visit
+ * sent to the picker loads it in full (409 with X-Inertia-Location); one
+ * continuing in the tenant of its page stays a visit. A catch-all route of a
+ * tenant (a single page app) gets the files of public/ under the tenant
+ * segment before its action runs.
  */
 class TenantPathRecovery
 {
+    /**
+     * The files of the frontend, by extension, with the type they are sent
+     * with (guessed from the content, a script would be "text/plain", which
+     * browsers refuse for a service worker or a module).
+     */
+    protected const TYPES = [
+        'js' => 'text/javascript', 'mjs' => 'text/javascript', 'css' => 'text/css', 'map' => 'application/json',
+        'json' => 'application/json', 'webmanifest' => 'application/manifest+json', 'txt' => 'text/plain', 'xml' => 'application/xml',
+        'ico' => 'image/vnd.microsoft.icon', 'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif',
+        'svg' => 'image/svg+xml', 'webp' => 'image/webp', 'avif' => 'image/avif',
+        'woff' => 'font/woff', 'woff2' => 'font/woff2', 'ttf' => 'font/ttf', 'otf' => 'font/otf', 'wasm' => 'application/wasm',
+    ];
+
+    /**
+     * The file of public/ a catch-all route of a tenant (a single page app
+     * answering every path) is asked for: served before its action, as the
+     * web server serves it at the root.
+     */
+    public function publicFileOfCatchAll(Request $request, Route $route, string $tenant): ?Response
+    {
+        if (! in_array($request->getMethod(), ['GET', 'HEAD'], true) || ! $this->isCatchAll($route)) {
+            return null;
+        }
+
+        [$first, $rest] = array_pad(explode('/', trim($request->path(), '/'), 2), 2, '');
+
+        return $first === $tenant && $rest !== '' ? $this->publicFile($rest) : null;
+    }
+
     public function recover(Request $request): ?Response
     {
         if (! in_array($request->getMethod(), ['GET', 'HEAD'], true)) {
@@ -47,7 +79,7 @@ class TenantPathRecovery
         if (($current = Tenant::current()) !== null) {
             $route = $request->route();
 
-            return $first === $current && $rest !== '' && $route instanceof Route && $route->isFallback
+            return $first === $current && $rest !== '' && $route instanceof Route && $this->isCatchAll($route)
                 ? $this->publicFile($rest)
                 : null;
         }
@@ -67,13 +99,14 @@ class TenantPathRecovery
         $target = '/'.$path.($query !== null ? '?'.$query : '');
 
         if (($tenant = $this->tenantOfReferer($request)) !== null) {
-            return $this->isTenantPage('/'.$tenant.'/'.$path) ? redirect()->to(url('/'.$tenant.$target)) : null;
+            return $this->tenantPage($request, '/'.$tenant.'/'.$path) !== null ? redirect()->to(url('/'.$tenant.$target)) : null;
         }
 
         // An API client gets its 404: the picker is a page for people.
         $picker = $request->expectsJson() ? null : app('router')->getRoutes()->getByAction(CentralHomeController::class.'@show');
+        $page = $picker !== null ? $this->tenantPage($request, '/tenant-placeholder/'.$path) : null;
 
-        if ($picker === null || ! $this->isTenantPage('/tenant-placeholder/'.$path)) {
+        if ($page === null || $this->isApi($page)) {
             return null;
         }
 
@@ -109,7 +142,12 @@ class TenantPathRecovery
         $path = $parts['path'] ?? '/';
         $base = $request->getBaseUrl();
 
-        if ($base !== '' && str_starts_with($path, $base.'/')) {
+        if ($base !== '') {
+            // Another app of the site.
+            if (! str_starts_with($path, $base.'/')) {
+                return null;
+            }
+
             $path = substr($path, strlen($base));
         }
 
@@ -119,44 +157,108 @@ class TenantPathRecovery
     }
 
     /**
-     * Whether a GET of the path reaches a page of a tenant (not a catch-all).
+     * The page of a tenant a GET of the path reaches (not a catch-all), on
+     * the host of the request (routes of a domain).
      */
-    protected function isTenantPage(string $path): bool
+    protected function tenantPage(Request $request, string $path): ?Route
     {
         try {
-            $route = app('router')->getRoutes()->match(Request::create($path, 'GET'));
+            $route = app('router')->getRoutes()->match(Request::create($request->getSchemeAndHttpHost().$request->getBaseUrl().$path, 'GET'));
         } catch (HttpException) {
+            return null;
+        }
+
+        return TenantParameter::of($route) !== null && ! $this->isCatchAll($route) ? $route : null;
+    }
+
+    /**
+     * An endpoint of the API, for programs rather than people.
+     */
+    protected function isApi(Route $route): bool
+    {
+        $parameter = (string) TenantParameter::of($route);
+        $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/?#', '', ltrim($route->uri(), '/'));
+
+        return $uri === 'api' || str_starts_with($uri, 'api/') || in_array('api', (array) $route->getAction('middleware'), true);
+    }
+
+    /**
+     * A route answering every path below it: a fallback, or a last
+     * parameter allowed to hold slashes ("{any}" with ".*").
+     */
+    protected function isCatchAll(Route $route): bool
+    {
+        if ($route->isFallback) {
+            return true;
+        }
+
+        if (! preg_match('#\{(\w+)\??\}$#', $route->uri(), $match) || ! isset($route->wheres[$match[1]])) {
             return false;
         }
 
-        return TenantParameter::of($route) !== null && ! $route->isFallback;
+        return @preg_match('#^(?:'.str_replace('#', '\#', (string) $route->wheres[$match[1]]).')$#', 'any/file.js') === 1;
     }
 
     protected function publicFile(string $path): ?Response
     {
+        $type = self::TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? null;
+
+        if ($type === null) {
+            return null;
+        }
+
+        // Hidden files and folders, "..", and what a system may read as a
+        // separator or a stream.
         foreach (explode('/', $path) as $segment) {
-            if ($segment === '' || str_starts_with($segment, '.')) {
+            if ($segment === '' || str_starts_with($segment, '.') || strpbrk($segment, "\\:\0") !== false) {
                 return null;
             }
         }
 
-        $file = public_path($path);
+        $public = realpath(public_path());
+        $file = realpath(public_path($path));
 
-        if (strtolower(pathinfo($file, PATHINFO_EXTENSION)) === 'php' || ! is_file($file)) {
+        if ($public === false || $file === false || ! is_file($file) || ! $this->isServedFrom($file, $public, $path)) {
             return null;
         }
 
         $response = new BinaryFileResponse($file);
-
-        // Guessed from the content, a script would be "text/plain": browsers
-        // refuse such a service worker or module.
-        $types = ['js' => 'text/javascript', 'mjs' => 'text/javascript', 'css' => 'text/css', 'json' => 'application/json', 'webmanifest' => 'application/manifest+json', 'svg' => 'image/svg+xml', 'map' => 'application/json'];
-        $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
-
-        if (isset($types[$extension])) {
-            $response->headers->set('Content-Type', $types[$extension]);
-        }
+        $response->headers->set('Content-Type', $type);
 
         return $response;
+    }
+
+    /**
+     * Whether the file is in public/, or in a folder the app links there
+     * (filesystems.links: public/storage), outside the folders with rules of
+     * their own for the web server.
+     */
+    protected function isServedFrom(string $file, string $public, string $path): bool
+    {
+        $roots = [$public];
+
+        foreach ((array) config('filesystems.links', []) as $link => $target) {
+            if (is_string($link) && is_string($target) && ($linked = realpath($link)) !== false && str_starts_with($link, public_path().DIRECTORY_SEPARATOR)) {
+                $roots[] = $linked;
+            }
+        }
+
+        if (array_filter($roots, fn (string $root) => str_starts_with($file, $root.DIRECTORY_SEPARATOR)) === []) {
+            return false;
+        }
+
+        // The folders of the path below public/, each of which may have its
+        // own rules (Apache's .htaccess, IIS's web.config).
+        $folder = public_path();
+
+        foreach (array_slice(explode('/', $path), 0, -1) as $segment) {
+            $folder .= DIRECTORY_SEPARATOR.$segment;
+
+            if (is_file($folder.DIRECTORY_SEPARATOR.'.htaccess') || is_file($folder.DIRECTORY_SEPARATOR.'web.config')) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
