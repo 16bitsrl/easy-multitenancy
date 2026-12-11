@@ -604,11 +604,12 @@ refused.
 - **Echo works as it is** with a Pusher or Reverb connection: tenant pages get a small script that,
   on the WebSocket of the app's key only (Vite's HMR and other sockets are left alone), adds the
   tenant to the channels Echo subscribes to, removes it from the messages received and sends the
-  authorizations posted to `/broadcasting/auth` to the tenant. `Echo.private('orders.1')` and
+  authorizations posted to `/broadcasting/auth` (or to the app's own authorization endpoint of
+  tenants, such as `/api/broadcasting/auth`) to the tenant. `Echo.private('orders.1')` and
   `useEcho('orders.1')` listen to the channel of the tenant of the page. With a Content Security
   Policy, call `Vite::useCspNonce()`. `TENANT_BROADCASTING_ECHO_SCRIPT=false` leaves it out.
 - **Other clients** use the names of the tenant: Echo with another connection, an `authEndpoint` or
-  authorizer on another path (`/api/broadcasting/auth`), Pusher's transports other than WebSocket,
+  authorizer on a path that is not a tenant route, Pusher's transports other than WebSocket,
   mobile apps, server-side clients. `Tenant::channel('orders.1')` gives `tenant@acme.orders.1`
   (`Echo.private()` adds `private-`), and the authorization goes to `/{tenant}/broadcasting/auth`:
 
@@ -620,7 +621,7 @@ refused.
   from central pages, or turn the script off and name the channels yourself.
 - **Public channels are public.** They get the tenant prefix too, but anyone who knows the name can
   listen: never send tenant data on them.
-- Authorizations refused for a name without the tenant, or sent to `/broadcasting/auth` outside
+- Authorizations refused for a name without the tenant, or sent to an authorization endpoint outside
   tenants, are logged as warnings.
 - `TENANT_BROADCASTING_CHANNEL_PREFIX` changes the start of the names (`tenant@`); outside tenants,
   channels starting with it are refused. `TENANT_BROADCASTING_CHANNELS=false` keeps the channels

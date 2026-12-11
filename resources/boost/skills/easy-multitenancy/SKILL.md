@@ -80,10 +80,10 @@ A route that already has its own `{tenant}` parameter, such as a Filament panel 
   tenant and are reached through `/{tenant}/broadcasting/auth`, which refuses other tenants' channels
   and names without the tenant (logged as a warning).
 - Echo in the browser with Pusher or Reverb: keep the unprefixed names (`Echo.private('orders.1')`,
-  `useEcho('orders.1')`) and the default `authEndpoint`; a script of the package on tenant pages adds
+  `useEcho('orders.1')`) and the default `authEndpoint` (or the app's API one, a tenant route); a script of the package on tenant pages adds
   the tenant on the app's WebSocket and sends authorizations to the tenant. Do not add the tenant
   yourself (names already with the tenant are left as they are, so it is harmless).
-- Other clients (another connection, an authorizer on `/api/...`, mobile or server clients) subscribe
+- Other clients (another connection, an authorizer on a central path, mobile or server clients) subscribe
   to `Tenant::channel('orders.1')` (pass it from the server) and authorize at
   `/{tenant}/broadcasting/auth`. Central channels must be listened to from central pages.
 - Public channels are prefixed but public: never broadcast tenant data on them.

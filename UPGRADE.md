@@ -200,11 +200,13 @@ those guards.
 - **Echo with Pusher or Reverb in the browser: nothing to change.** Tenant pages get a small script
   that, on the WebSocket of the app's key only, adds the tenant to the channels Echo subscribes to
   (`Echo.private('orders.1')`, `useEcho('orders.1')`), removes it from the messages received and
-  sends the authorizations posted to `/broadcasting/auth` to `/{tenant}/broadcasting/auth`. With a
+  sends the authorizations posted to `/broadcasting/auth` to `/{tenant}/broadcasting/auth` (and those
+  posted to the app's own authorization endpoint when it is a tenant route, such as
+  `/api/broadcasting/auth` registered with the API, to `/{tenant}/api/broadcasting/auth`). With a
   Content Security Policy, call `Vite::useCspNonce()`: the script carries the nonce. Turn it off with
   `TENANT_BROADCASTING_ECHO_SCRIPT=false`.
 - **Everything else uses the names of the tenant:** Echo with another connection (Ably, a custom
-  broadcaster), an `authEndpoint` or authorizer on another path (`/api/broadcasting/auth`), Pusher's
+  broadcaster), an `authEndpoint` or authorizer on a path that is not a tenant route (kept central), Pusher's
   transports other than WebSocket, mobile apps and server-side clients. Give them the name from the
   server and authorize at the tenant:
 
@@ -224,7 +226,8 @@ those guards.
 - **Public channels** get the prefix too, but stay public: anyone who knows the name can listen.
 
 What goes wrong is logged as a warning: an authorization in a tenant for a name without the tenant
-(refused with 403), and an authorization sent to `/broadcasting/auth` outside tenants (404).
+(refused with 403), and an authorization sent without the tenant to `/broadcasting/auth`, or to the
+app's own authorization endpoint of tenants (404).
 `tenant:upgrade-check` notes the change when the app has `routes/channels.php`, and, when
 `package.json` requires Echo or pusher-js, says whether the script covers it; it fails when nothing
 gives the tenant to Echo's channels.
@@ -327,7 +330,8 @@ installing, or retry them per tenant. `tenant:upgrade-check` counts the jobs wit
 ### Links without the tenant
 
 A GET request to a tenant page without the tenant (`/dashboard`) coming from a tenant page is now
-redirected to that tenant's page; other GET requests go to the tenant picker. Files of `public/`
+redirected to that tenant's page; other GET requests go to the tenant picker (an Inertia visit loads
+it in full). Files of `public/`
 requested under a tenant (`/acme/sw.js`) are served. Nothing to change, but forms posted to a fixed
 path still need `url()` or `route()`.
 

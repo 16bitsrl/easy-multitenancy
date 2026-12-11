@@ -96,7 +96,7 @@ otherwise port the customisations onto the current package view.
 - Broadcasting (breaking, security: tenants shared channels before): channels of a tenant get the
   `tenant@{tenant}.` prefix. Echo in the browser with Pusher or Reverb needs no change (a script of the
   package renames its channels on tenant pages). Other clients (another connection, an authorizer on
-  `/api/...`, mobile or server clients) must subscribe to `Tenant::channel(...)` names and authorize at
+  a central path, mobile or server clients) must subscribe to `Tenant::channel(...)` names and authorize at
   `/{tenant}/broadcasting/auth`; the check fails when Echo is used and nothing covers it. Setting
   `TENANT_BROADCASTING_CHANNELS=false` keeps shared channels: ask the user, it shares events across
   tenants.
