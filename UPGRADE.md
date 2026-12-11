@@ -1,8 +1,18 @@
 # Upgrade guide
 
-## From 1.1 to 1.2
+## From 1.x to 2.0
 
-Run `php artisan tenant:upgrade-check`: it flags what follows.
+Requirements do not change (Laravel 13, PHP 8.4). Update the package, then run the upgrade check:
+
+```bash
+composer require 16bit/easy-multitenancy:^2.0
+php artisan tenant:upgrade-check
+```
+
+It reads the code (`app`, `bootstrap`, `routes`, `resources/views`, or the folders given with
+`--path=`), the routes, the schedule, the configuration and the tenants, without changing anything.
+It fails on what must be fixed and notes, without failing, the changes worth a check. Every
+incompatible change is below, with what to do; the [changelog](CHANGELOG.md) lists them in short.
 
 ### The app's `/` is a tenant page
 
@@ -206,7 +216,8 @@ those guards.
   Content Security Policy, call `Vite::useCspNonce()`: the script carries the nonce. Turn it off with
   `TENANT_BROADCASTING_ECHO_SCRIPT=false`.
 - **Everything else uses the names of the tenant:** Echo with another connection (Ably, a custom
-  broadcaster), an `authEndpoint` or authorizer on a path that is not a tenant route (kept central), Pusher's
+  broadcaster), an `authEndpoint` or authorizer other than Laravel's broadcasting routes (a path that
+  is not a tenant route, or a controller of the app), Pusher's
   transports other than WebSocket, mobile apps and server-side clients. Give them the name from the
   server and authorize at the tenant:
 
@@ -258,7 +269,7 @@ from the page (`url('/api')`, a base URL read from the page) needs no change. Cl
   tenant that issued it, and tokens issued in the central database before the upgrade are not seen
   by tenants. Issue them again in each tenant.
 - **Keeping an API central.** Register it with `Tenant::centralRoutes()`, or publish the config and
-  add `'api/*'` to `routes.excluded_patterns` (a config published before 1.2 still lists it and
+  add `'api/*'` to `routes.excluded_patterns` (a config published from 1.x still lists it and
   nothing changes).
 - **Request path checks.** In a tenant the request path starts with the tenant: `$request->is('api/*')`
   (used to render JSON errors, for example) no longer matches `acme/api/users`. Use
@@ -270,15 +281,18 @@ from the page (`url('/api')`, a base URL read from the page) needs no change. Cl
   tenant, so a page of `acme` calls `/acme/api/...` (and `/acme/sanctum/csrf-cookie`). Nothing to
   change when the URLs come from the page.
 - **CORS and CSRF.** The paths of `config/cors.php` and the paths left out of the CSRF check
-  (`validateCsrfTokens(except: [...])`) also hold right after the segment of a tenant (`api/*` covers
-  `acme/api/...`, not `anything/api/...`): nothing to change.
+  (`validateCsrfTokens(except: [...])`, the `$except` of the app's own middleware) also hold right
+  after the segment of a tenant (`api/*` covers `acme/api/...`, not `anything/api/...`;
+  `webhooks/*` covers `/acme/webhooks/...`). Usually nothing to change; check that no form of the
+  tenants is left out of the CSRF check by a pattern meant for central paths.
+  `tenant:upgrade-check` notes the files that leave paths out.
 
 ### Scheduled tasks (breaking)
 
 `schedule:run` now runs the app's scheduled tasks in every tenant: Artisan commands through
 `tenant:run`, callbacks and jobs in each tenant in turn. Until now they ran once on the central
 database, which in a multitenant app holds no tenant data, so they did nothing useful. Nothing to
-change in the crontab or in `routes/console.php`.
+change in the crontab; the tasks in `routes/console.php` are to be marked (see below).
 
 These still run once, outside tenants:
 
@@ -298,6 +312,11 @@ A task already written as `Schedule::command('tenant:run "reports:send"')` keeps
 is central). Filters (`when()`, `skip()`, `environments()`) and `withoutOverlapping()` apply to the
 task as a whole, checked once outside tenants. To go back to the previous behaviour, set
 `TENANT_SCHEDULE_AWARE=false` (`schedule.tenant_aware`).
+
+The Artisan commands run in every tenant become `tenant:run "..."` commands: `schedule:list`
+shows them so, and the locks of `withoutOverlapping()` and `onOneServer()`, named after the command,
+take new names. A run of the previous release still going during the deploy is not seen by the new
+one: deploy when no such task is running (`tenant:upgrade-check` lists these tasks).
 
 `tenant:upgrade-check` fails until each task of the app now run in every tenant is marked: with
 `->everyTenant()` when it works on the data of each tenant, with `->inCentral()` when it works on
@@ -329,9 +348,11 @@ the commands:
 
 ```bash
 php artisan tenant:run "scout:import 'App\Models\Post'"
+php artisan tenant:run scout:sync-index-settings   # with index settings in config/scout.php
 ```
 
-The indexes shared until now (without the tenant in their name) can then be flushed from the central
+`scout:sync-index-settings` run outside tenants syncs only the indexes without the tenant. The
+indexes shared until now (without the tenant in their name) can then be flushed from the central
 context.
 
 ### Other local disks (breaking)
@@ -402,20 +423,68 @@ to change, but forms posted to a fixed path still need `url()` or `route()`.
 
 Pulse stays central: its dashboard is at `/pulse` (`pulse` and `pulse/*` are now in
 `routes.excluded_patterns`; a dashboard moved with `PULSE_PATH` stays central at its path), and its entries go to the central connection when
-`pulse.storage.database.connection` is not set. A config published before 1.2 serves the dashboard
+`pulse.storage.database.connection` is not set. A config published from 1.x serves the dashboard
 in each tenant: add the two patterns (`tenant:upgrade-check` flags it). The users of the tenants get
 their tenant in Pulse (`acme:1`), since their ids repeat from one tenant to another: the entries
 recorded before show the users of all tenants under the bare id. `tenant:migrate` and
 `tenant:run migrate` (also with `--path` or `--database`) leave out the migrations of Pulse and
 Telescope, which name the central connection; run them with `php artisan migrate`.
 
-Horizon and Telescope stay central as before. Cashier's webhook stays at `/stripe/webhook` (nothing
-to change in Stripe): each event is handled in the tenant of its customer, found in the tenant
-databases, or in the tenant named by the object's metadata (`'tenant' => 'acme'`); the others outside
-tenants. Finding the tenant of a new customer opens the tenant databases in turn: with many tenants,
-put the tenant in the metadata of what the app creates in Stripe. With a Stripe account per tenant,
-register `/acme/stripe/webhook` (`route('cashier.webhook.tenant')`) for each. Nova was not tested: its frontend calls `/nova-api/...` from a fixed path, which misses the
-tenant. Keep it central (add `'nova*'` to `routes.excluded_patterns`).
+Horizon and Telescope stay central as before. Nova was not tested: its frontend calls
+`/nova-api/...` from a fixed path, which misses the tenant. Keep it central (add `'nova*'` to
+`routes.excluded_patterns`).
+
+### Laravel Cashier
+
+The webhook route `cashier.webhook` is central again, at `/stripe/webhook`, the URL Stripe already
+calls and the one `cashier:webhook` registers (in 1.x it was moved into the tenants, answered 404 at
+`/stripe/webhook`, and `route('cashier.webhook')` gave the webhook of the tenant). Nothing to change
+in Stripe. Each event is handled in the tenant of its object:
+
+- the tenant named in the metadata of the object (`'tenant' => 'acme'`, under the name of the
+  tenant parameter): customers in `customer.*` events, subscriptions in `customer.subscription.*`;
+- or else the tenant whose billable model has the customer (`stripe_id`): the tenant databases are
+  opened one after the other until one has it, and the answer is remembered in the central cache.
+  Invoices and payment intents are found this way, by their customer;
+- events of no tenant (of the account, of customers created outside the app) are handled outside
+  tenants, after looking in every tenant database, at each event.
+
+With many tenants, put the tenant in the metadata of the customers and subscriptions the app
+creates (`createAsStripeCustomer(['metadata' => ['tenant' => Tenant::current()]])`,
+`newSubscription(...)->withMetadata(['tenant' => Tenant::current()])`): those events are then routed without opening any database. With a
+Stripe account per tenant, register `/acme/stripe/webhook` (`route('cashier.webhook.tenant')`) for
+each and set the `cashier.webhook.secret` of each tenant in a listener of `TenantIdentified`. Code
+linking `route('cashier.webhook')` now gets the central URL (`tenant:upgrade-check` notes it).
+
+### State between tenants in workers, Octane and `tenant:run`
+
+A process serving many tenants in turn no longer carries state of one tenant to the next:
+
+- values memoized with `once()` are forgotten when the tenant changes;
+- the users kept by the authentication guards in one tenant are forgotten in the next one
+  (`auth()->user()` gave the user of the previous tenant); a user set outside tenants is kept;
+- the instances of the app's own singletons a job resolved in its tenant are dropped at the end of
+  the job, as `tenant:run` and the scheduled callbacks do (see Scheduled tasks).
+
+Code that counted on these values surviving a change of tenant (a value computed once per worker,
+read in every tenant) computes them again in each tenant: keep such values outside tenants, in a
+singleton bound by a package or resolved before the first tenant. `tenant:upgrade-check` notes the
+files using `once()`.
+
+### Classes of the package extended by the app
+
+Methods an app class may override changed:
+
+- `TenantManager::forget(bool $keepOpenTransaction = false)`; `TenantManager::setCachePrefix()` is
+  gone (every cache store is scoped by the package);
+- `QueueTenantInjector::leaveTenant(bool $keepOpenTransaction = false)`;
+- `TenantUrlGenerator::resolveTenant()` takes no argument;
+  `TenantUrlGenerator::prefixGeneratedUrl(string $url, string $tenant, bool $absolute)`;
+- `CreateTenantCommand::createDefaultUser()` returns `array|string` (the user created, or why not).
+
+The broadcast manager is now `TenantBroadcastManager`: an app binding its own subclass of
+`BroadcastManager` extends `TenantBroadcastManager` instead, or the package replaces it.
+`tenant:upgrade-check` flags the overridden methods.
 
 ## From 0.x to 1.0
 
@@ -427,7 +496,8 @@ in CI):
 php artisan tenant:upgrade-check
 ```
 
-Use `--path=` (repeatable) to scan directories other than `app`, `routes` and `resources/views`.
+Use `--path=` (repeatable) to scan directories other than `app`, `bootstrap`, `routes` and
+`resources/views`.
 
 ### Requirements
 

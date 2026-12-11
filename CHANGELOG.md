@@ -1,6 +1,49 @@
 # Changelog
 
-## Unreleased
+## 2.0.0 - Unreleased
+
+See [UPGRADE.md](UPGRADE.md#from-1x-to-20) and run `php artisan tenant:upgrade-check` to find what your app needs to change: it fails on what must be fixed and notes the rest.
+
+### Breaking changes
+
+Routes and URLs
+- The route named `home` is no longer kept central by default: the app's `/` is each tenant's root page and `/` shows the tenant picker.
+- `api/*` is no longer kept central by default: the app's API answers at `/{tenant}/api/...`, on the tenant database, with the Sanctum tokens of that tenant. In a tenant `$request->is('api/*')` no longer matches.
+- `pulse`, `pulse/*` (or the path of `pulse.path`) and `.well-known/*` are kept central by default. A published config keeps the previous lists.
+- `route()` to a tenant page (a GET route) outside tenants links the tenant picker (`/?to=%2Flogin`) instead of throwing. The picker limits the tenant names one client can try (`central.picker_attempts`, 20 per minute), and a published `central-home` view needs the new hidden `to` field.
+- A GET request to a tenant page without the tenant is redirected to the tenant of the page it comes from, or to the tenant picker, instead of answering 404. Static files of `public/` requested under a tenant (`/acme/build/app.js`) are served.
+- Routes with their own parameter named like the tenant one get the tenant segment as `{_tenant}`.
+- The package no longer sets the URL default of the `tenant` parameter (`URL::defaults()`); `route()` still fills it.
+- The paths left out of the CSRF check (`validateCsrfTokens(except: [...])`) and the paths of `config/cors.php` also hold right after the segment of a tenant (`webhooks/*` also covers `/acme/webhooks/...`).
+- Ziggy's `url` no longer contains the tenant inside a tenant.
+- Laravel Cashier: `cashier.webhook` is the central `/stripe/webhook`, which handles each event in the tenant of its customer; the webhook of a tenant is named `cashier.webhook.tenant`.
+
+Data of the tenants
+- Broadcasting (security): in a tenant, events go to the channels of that tenant (`private-tenant@acme.orders.1`) and `/{tenant}/broadcasting/auth` authorizes only those. Clients that are not Echo on Pusher or Reverb in a tenant page use the names given by `Tenant::channel()`. With Pusher's user authentication the id of a user gets the tenant (`tenant@acme.1`), also in presence channels.
+- `schedule:run` runs the app's scheduled tasks in every tenant (Artisan commands through `tenant:run`, so `schedule:list` shows them as `tenant:run "..."` and the locks of `withoutOverlapping()` and `onOneServer()` take new names). Mark tasks with `->inCentral()` or `->everyTenant()`.
+- Laravel Scout: each tenant has its own indexes (`scout.prefix` followed by `acme_`). Import them, and run `scout:sync-index-settings`, in each tenant.
+- The app's other local disks (root in `storage/`, or with a `url`) get a tenant folder.
+- Every cache store is the tenant's, not only the default one; file stores keep each tenant under `tenants/`; the throttle middleware on Redis counts per tenant.
+- Laravel Pulse records the users of a tenant as `acme:1`; `tenant:migrate` and `tenant:run migrate` leave out the migrations that name another connection (Pulse, Telescope).
+
+State of a process serving many tenants (queue workers, Octane, `tenant:run`, the scheduler)
+- Configuration a tenant changes (what the listeners of `TenantIdentified` and `DatabaseSwitched` set, and the keys of `context.restored_config`, by default `mail`) is put back when the tenant is left. The mailers, the Markdown renderer and the notification channels are built again in each context.
+- Values of `once()` are forgotten when the tenant changes, and so are the users kept by the authentication guards.
+- The instances of the app's own singletons a job or `tenant:run` resolved in a tenant are dropped at its end; `tenant:run` gives each tenant a fresh command object and fresh scoped services.
+- Callbacks of `defer()`, jobs dispatched after the response, the `terminate()` of middleware and streamed responses run in the tenant of the request.
+- Switching to another tenant inside a transaction throws a `LogicException`.
+
+Other
+- `tenant:create`, `tenant:rename` and `Tenant::rename()` refuse names taken by the first segment of an app route, by an unprefixed route or by a file or folder of `public/`; `tenant:upgrade-check` fails while existing tenants have such a name.
+- Tests that do not use `InteractsWithTenants` see the app without tenant routes (`testing.tenants_only_with_trait`).
+- Session, `XSRF-TOKEN` and remember-me cookies of a tenant have the tenant's path; the recent tenants cookie has the app's base path.
+- Inertia: the asset version carries the tenant, so a visit to another tenant loads the page in full (409); tests sending `X-Inertia` themselves to a tenant page also send the version.
+- Tenant pages get small scripts (Echo channels, passkeys) and a meta tag: with a Content Security Policy call `Vite::useCspNonce()`.
+- Livewire: the tenant middleware is persistent; an update of a tenant carrying the snapshot of another tenant's page answers 404.
+- `tenant:seed`, `tenant:seed-all` and `tenant:migrate --seed` report a failed seeder and exit with a failure code instead of throwing.
+- `QueueTenantInjector::beginJob()` no longer fails a job whose tenant is gone: `failJobWithoutTenant()` does.
+- Wayfinder: only laravel/wayfinder 0.1 is supported; `wayfinder:generate` fails with an unknown version.
+- Methods of the package classes changed, for apps extending them: `TenantManager::forget(bool $keepOpenTransaction = false)`, `TenantManager::setCachePrefix()` removed, `QueueTenantInjector::leaveTenant(bool $keepOpenTransaction = false)`, `TenantUrlGenerator::resolveTenant()` without arguments, `TenantUrlGenerator::prefixGeneratedUrl(string $url, string $tenant, bool $absolute)`, `CreateTenantCommand::createDefaultUser()` returning `array|string`. The broadcast manager is replaced by `TenantBroadcastManager`: an app binding its own subclass of `BroadcastManager` extends `TenantBroadcastManager` instead.
 
 ### Changed
 - The route named `home` is no longer excluded from tenant prefixing by default. Laravel's starter kits name their `/` welcome page `home` and link it to `login`, `register` and `dashboard`: it answered 500 outside a tenant, and `/{tenant}` (where logout redirects) answered 404. Now the app's `/` is each tenant's root page (`/acme`) and `/` shows the package's tenant picker. A published config that still lists `home` keeps the old behaviour; `tenant:upgrade-check` flags it.
@@ -21,6 +64,8 @@
 - `broadcasting.channel_prefix` set to an empty string falls back to `tenant@`: the channels of a tenant would have had the names of the app's own channels.
 - **Security.** Files of `public/` requested under a tenant (`/acme/build/app.js`) are served only when they are static files of a known type (scripts, styles, JSON, manifests, images, fonts, audio, video, subtitles, PDF, WebAssembly, text), with their content type, also when their name has spaces or accents (`/acme/docs/Price%20list.pdf`). Source maps are not served under a tenant: they give the sources of the app. Any other file was sent, PHP sources included (`.phtml`, `.php5`, `.phar`, as text), and so were hidden files and folders, files in folders with their own `.htaccess` or `web.config`, and files reached through a link out of `public/`. Links of `filesystems.links` (`public/storage`) are followed.
 
+- A queued listener with `public $tenantAware = false` is kept out of tenants, as jobs are (the scheduler already read the property from the class).
+
 ### Added
 - Laravel's Inertia starter kits (React and Vue) work without changes, frontend included:
   - Wayfinder: `wayfinder:generate` (run by `npm run build` and `npm run dev`) writes the routes without the tenant segment, and the generated files add the tenant of the page at runtime, read from a `<meta name="easy-multitenancy-tenant">` tag the package adds to the `<head>` of tenant pages (unless it is already there). Works with cached routes. A central route and a tenant route with the same methods and path (a central and a tenant `/pricing`) both stay in the generated files, each with its own URL; if Wayfinder could not tell them apart (the tenant route has its own domain), the command fails with an explicit error. Generated files whose content does not change are left as they are, so `npm run dev` does not reload the page at each generation. If the generated files have a layout the package does not know (laravel/wayfinder 1.0 / `next`), the command fails with an explicit error instead of producing URLs without the tenant. Supported: laravel/wayfinder 0.1.
@@ -38,6 +83,8 @@
 - `->inCentral()` and `->everyTenant()` on scheduled tasks (see above).
 - A tenant page linked without the tenant (a fixed `href="/dashboard"` in a tenant page, as Cachet's header has) no longer answers 404: a GET from a page of a tenant of the same site is redirected to that tenant's page (`/acme/dashboard`), JSON requests included, other GET requests to the tenant picker, which continues to the page (`/?to=%2Fdashboard`; an Inertia visit loads it in full); JSON requests from elsewhere get 404. Also for an app served from a folder (`/myapp/dashboard`). Files of `public/` requested under a tenant (`/acme/sw.js`, `/acme/manifest.webmanifest`, from a frontend whose base URL is the tenant's) are served, also when a catch-all route of the tenant (a single page app's, as Koel's) answers 404 to them. Forms posted to a path without the tenant still fail: build their URL with `url()` or `route()`.
 - `tenant:upgrade-check` notes (without failing) the API routes now in tenants, the scheduled tasks of libraries now run in every tenant, the configuration the listeners of a tenant set (now put back), the search indexes to import in each tenant, the local disks given a tenant folder and those left shared, and the jobs waiting in a `database` queue without a tenant (queued before installing the package, they run in the central context). It flags code comparing the request path with `is()` against the path of a tenant route (`$request->is('api/*')` when the API is in tenants), also written over several lines, and only notes the comparisons with patterns of no route.
+
+- `tenant:upgrade-check` speaks the language of the app (English and Italian included) and also finds: app classes overriding methods of the package that changed, calls to `beginJob()` without `failJobWithoutTenant()`, well-known URLs served in each tenant; it notes the uses of `once()`, the paths left out of the CSRF check, links to `route('cashier.webhook')`, a Content Security Policy without `Vite::useCspNonce()`, scheduled commands whose locks take new names and tests using tenants without the testing trait.
 
 ### Fixed
 - Ziggy (`@routes`, `new Ziggy()`): inside a tenant its `url` no longer contains the tenant, so the URLs it builds from tenant routes (`/{tenant}/...`) have the tenant once.

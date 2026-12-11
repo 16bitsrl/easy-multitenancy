@@ -16,7 +16,7 @@ If the app's `composer.json` pins an older PHP in `config.platform.php` (to stay
 PHP 8.3, as Koel does), `composer require` refuses the package: raise the pin to 8.4 once the
 servers run it.
 
-Upgrading from 0.x? See [UPGRADE.md](UPGRADE.md) and run `php artisan tenant:upgrade-check`.
+Upgrading from 1.x or 0.x? See [UPGRADE.md](UPGRADE.md) and run `php artisan tenant:upgrade-check`.
 
 ## Installation
 
@@ -34,7 +34,7 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
 - **Routes.** Every web route gets the `{tenant}` prefix, including the app's `/`, which becomes each
   tenant's root page (`/acme`). `/` itself serves the package's tenant picker, unless you declare a
   central `/` with `Tenant::centralRoutes()`. The API is a tenant route too (`/acme/api/...`), so
-  it works on the tenant's data. `up`, Horizon, Telescope, `/.well-known/*` and asset URLs (`*.js`,
+  it works on the tenant's data. `up`, Horizon, Telescope, Pulse, `/.well-known/*` and asset URLs (`*.js`,
   `*.css`) stay central. A route that already has its own
   `{tenant}` parameter, such as a Filament panel with tenancy (`app/{tenant}`), keeps it and gets the
   tenant segment as `{_tenant}` (`/acme/app/{team}`).
@@ -43,7 +43,7 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
   once the tenant is chosen (`/?to=%2Flogin`); `route('login', 'acme')` links acme's page.
 - **Data.** Each tenant has a SQLite database in `database/tenants`, migrated with the app's
   migrations. Sessions, every cache store, the `local` and `public` disks (and the app's other local
-  disks in `storage/`), Sanctum tokens and Scout indexes are scoped to the tenant. Queued jobs run in
+  disks in `storage/` or with a `url`), Sanctum tokens and Scout indexes are scoped to the tenant. Queued jobs run in
   the tenant that dispatched them, scheduled tasks in every tenant.
 - **Paths.** In a tenant the request path starts with the tenant (`acme/api/users`):
   `$request->is('api/*')` no longer matches; `tenant:upgrade-check` flags these checks.
@@ -70,19 +70,31 @@ This is the contents of the published config file:
 
 ```php
 return [
+
     'database' => [
         'path' => env('TENANT_DB_PATH', database_path('tenants')),
         'connection' => env('TENANT_DB_CONNECTION', 'tenant'),
         'extension' => '.sqlite',
     ],
 
-    // Optional central (landlord) connection, reachable even while a tenant is active.
+    /*
+     * Optional "central" (landlord) connection. When enabled, a stable
+     * connection name is registered pointing at the application's default
+     * connection as it was at boot time. Models using the
+     * `UsesCentralConnection` trait (or `$connection = 'central'`) always
+     * query the central database, even while a tenant is active.
+     */
     'central' => [
         'enabled' => env('TENANT_CENTRAL_ENABLED', false),
         'connection' => env('TENANT_CENTRAL_CONNECTION', 'central'),
-        // Tenant picker at "/" when the app has no central "/", and the tenant
-        // names one client can try on it per minute.
+
+        // Serve a default central home (tenant picker) at "/" when the app
+        // has not defined its own root route. Publish the view to customize it.
         'default_home' => env('TENANT_CENTRAL_DEFAULT_HOME', true),
+
+        // Tenant names one client (IP address) can try on the default central
+        // home per minute: each answer tells whether a tenant exists. 0 turns
+        // the limit off.
         'picker_attempts' => (int) env('TENANT_PICKER_ATTEMPTS', 20),
     ],
 
@@ -92,54 +104,130 @@ return [
 
     'session' => [
         'suffix_enabled' => env('TENANT_SESSION_SUFFIX', true),
+
+        // Store database sessions in the tenant database instead of the central one
+        // (each tenant database then needs the sessions table).
         'use_tenant_db' => env('TENANT_SESSION_USE_DB', false),
     ],
 
     'storage' => [
+        // Give each tenant its own folder inside the disks below: a directory
+        // for local disks, an object prefix for remote ones such as S3.
         'suffix_enabled' => env('TENANT_STORAGE_SUFFIX', true),
         'path' => env('TENANT_STORAGE_PATH', 'tenants'),
         'disks' => ['local', 'public'],
-        // Also the app's other local disks in storage/ or with a "url".
+
+        // Give a tenant folder to the app's other local disks too: those in
+        // storage/ and those building the URLs of their files ("url"). Local
+        // disks elsewhere (files shipped with the code, or files in public/
+        // whose URLs the app builds itself) are left shared: add them above
+        // once their URLs go through the disk.
         'other_local_disks' => env('TENANT_STORAGE_LOCAL_DISKS', true),
     ],
 
+    'context' => [
+        // Configuration a tenant may change at runtime (a sender or mail
+        // credentials read from its settings) put back when the tenant is
+        // left, so the next tenant served by the same process (queue
+        // workers, Octane, tenant:run, the scheduler) does not inherit it.
+        // What the listeners of TenantIdentified and DatabaseSwitched set is
+        // always put back; the rest stays as the app set it. Keys in dot
+        // notation: add the ones the app sets for each tenant elsewhere
+        // ('services.stripe'); [] puts back only what the listeners set.
+        'restored_config' => ['mail'],
+    ],
+
+    // Track recently visited tenants in a shared cookie (readable via Tenant::getRecentTenants()).
     'track_recent_tenants' => env('TENANT_TRACK_RECENT', false),
 
     'recent_tenants' => [
         'cookie' => env('TENANT_RECENT_COOKIE', 'em_recent_tenants'),
         'max' => (int) env('TENANT_RECENT_MAX', 5),
-        'lifetime' => (int) env('TENANT_RECENT_LIFETIME', 43200),
+        'lifetime' => (int) env('TENANT_RECENT_LIFETIME', 43200), // minutes (~30 days)
     ],
 
     'queue' => [
+        // Automatically inject the current tenant into queued jobs and restore it on processing.
         'tenant_aware' => env('TENANT_QUEUE_AWARE', true),
+
+        // Strict mode: fail jobs whose tenant no longer exists at processing time.
         'strict_mode' => env('TENANT_QUEUE_STRICT', true),
+
+        // Verbose logging for queue tenant injection.
         'debug_logging' => env('TENANT_QUEUE_DEBUG', false),
-        'excluded_jobs' => [],
-        'excluded_patterns' => [],
+
+        // Jobs that must NOT receive tenant context (exact class names).
+        'excluded_jobs' => [
+            // \App\Jobs\BackupAllTenants::class,
+        ],
+
+        // Pattern-based exclusions (Str::is wildcards against the job class).
+        'excluded_patterns' => [
+            // 'App\\Jobs\\System\\*',
+        ],
+
+        // Jobs implementing this interface are excluded from tenant injection.
         'exclusion_interface' => \Bit16\EasyMultitenancy\Contracts\GlobalJob::class,
     ],
 
     'schedule' => [
-        // Run scheduled tasks in every tenant; these commands run once, outside tenants.
+        // Run the scheduled tasks (schedule:run) in every tenant: before the
+        // package they worked on the app's database, now each tenant's.
+        // Artisan commands run through tenant:run, callbacks and jobs in each
+        // tenant in turn. Mark a task with ->inCentral() to run it once
+        // outside tenants, or with ->everyTenant() to run a command listed
+        // below in every tenant.
         'tenant_aware' => env('TENANT_SCHEDULE_AWARE', true),
+
+        // Commands of the infrastructure, run once outside tenants (Str::is
+        // patterns against the command name).
         'central_commands' => [
-            'tenant:*', 'schedule:*', 'queue:*', 'horizon:*', 'telescope:*', 'pulse:*',
-            'backup:*', 'octane:*', 'reverb:*', 'up', 'down', 'optimize*', 'config:*',
-            'route:*', 'view:*', 'event:*', 'nightwatch:*', 'db:monitor', 'health:*',
-            'schedule-monitor:*', 'cashier:*',
+            'tenant:*',
+            'schedule:*',
+            'queue:*',
+            'horizon:*',
+            'telescope:*',
+            'pulse:*',
+            // cashier:webhook creates the endpoint of the account, the
+            // central /stripe/webhook.
+            'cashier:*',
+            'backup:*',
+            'octane:*',
+            'reverb:*',
+            'nightwatch:*',
+            'db:monitor',
+            'health:*',
+            'schedule-monitor:*',
+            'up',
+            'down',
+            'optimize*',
+            'config:*',
+            'route:*',
+            'view:*',
+            'event:*',
         ],
     ],
 
     'broadcasting' => [
+        // The events of each tenant are broadcast on its own channels
+        // ("private-tenant@acme.orders.1"); in a tenant, only the channels of
+        // that tenant are authorized. Public channels stay public.
+        //
+        // The start of the channel names of every tenant, before the tenant
+        // and a dot. Outside tenants, channels starting with it are refused.
+        // An empty value falls back to 'tenant@'.
         'channel_prefix' => env('TENANT_BROADCASTING_CHANNEL_PREFIX', 'tenant@'),
+
+        // With a Pusher or Reverb connection, a small script on tenant pages
+        // lets Echo keep the names of the app without tenants: on the
+        // WebSocket of the app's key it adds the tenant to the channels, and
+        // sends the channel authorizations to the tenant.
         'echo_script' => env('TENANT_BROADCASTING_ECHO_SCRIPT', true),
     ],
 
     'seeders' => [
-        // Seeders to run when creating a new tenant
         'on_create' => [
-            //  \Database\Seeders\DatabaseSeeder::class
+            // eventual Seeder to run after new tenant database creation
         ],
     ],
 
@@ -147,15 +235,28 @@ return [
         'parameter' => 'tenant',
         'middleware' => ['web'],
         'auto_prefix' => env('TENANT_AUTO_PREFIX_ROUTES', true),
-        'excluded_routes' => [],
+        // Route names to keep central (unprefixed). The app's "/" is not one of
+        // them: it becomes each tenant's root page, "/" itself shows the
+        // tenant picker. Declare central pages with Tenant::centralRoutes().
+        'excluded_routes' => [
+            //
+        ],
+        // The app's API ("api/*") is not here: it works on the data of the
+        // tenant, at /{tenant}/api/..., like the pages calling it. Keep an API
+        // central with Tenant::centralRoutes() or by adding 'api/*' here.
         'excluded_patterns' => [
             'up',
             'horizon*',
             'telescope*',
+            'pulse',
+            'pulse/*',
             '_debugbar/*',
             '_boost/*',
-            'livewire-unit-test-endpoint/*',
+            // Well-known URLs (RFC 8615) belong to the root of the site.
             '.well-known/*',
+            // Livewire's testing harness registers a temporary route here for
+            // the initial render; prefixing it would break component tests.
+            'livewire-unit-test-endpoint/*',
             '*.js',
             '*.css',
             '*.map',
@@ -163,9 +264,14 @@ return [
     ],
 
     'testing' => [
-        // Only tests using the InteractsWithTenants trait get tenant routes.
+        // While PHPUnit or Pest runs, only tests using the
+        // Bit16\EasyMultitenancy\Testing\InteractsWithTenants trait get tenant
+        // routes. The app's other tests see the app as it was before the
+        // package was installed (no tenant segment, default database), so they
+        // keep passing unchanged. Set to false to prefix routes in every test.
         'tenants_only_with_trait' => true,
     ],
+
 ];
 ```
 
@@ -261,7 +367,8 @@ tenant back, with its configuration, when it ends.
 
 `schedule:run` runs the app's scheduled tasks in every tenant, including those registered by
 packages: Artisan commands through `tenant:run`, callbacks and jobs in each tenant in turn. Nothing
-to change in `routes/console.php` or in the crontab.
+to change in the crontab. Mark the tasks that work on central data, or that enter the tenants
+themselves, with `->inCentral()`; `tenant:upgrade-check` lists the tasks of the app not marked yet.
 
 ```php
 Schedule::command('reports:send')->dailyAt('07:00');          // in every tenant
@@ -398,8 +505,11 @@ class Organization extends Model
 
 > **Storage note:** when storage isolation is enabled, every disk listed in `storage.disks` is
 > scoped to the current tenant: local disks get a `tenants/{tenant}` folder (public URLs follow),
-> remote disks such as S3 a `tenants/{tenant}` object prefix. Add your remote disks to the list to
-> isolate them too. The default disk setting is never changed, and disks not listed are shared.
+> remote disks such as S3 a `tenants/{tenant}` object prefix. The app's other local disks are scoped
+> too when their root is in `storage/` or they build the URLs of their files (`url`), unless
+> `storage.other_local_disks` is `false`. Add your remote disks to the list to isolate them too. The
+> default disk setting is never changed; the other disks (remote ones not listed, local disks
+> elsewhere without a `url`) are shared.
 
 ### Central Routes
 
@@ -531,9 +641,10 @@ publish the config:
 ],
 ```
 
-Tenant names that collide with a path the app serves outside tenants (an excluded pattern, a route
-left unprefixed such as `flux/flux.js`, a file or folder of `public/` such as `build` or `storage`)
-are rejected by `tenant:create` and `tenant:rename`.
+Tenant names that collide with a path the app serves are rejected by `tenant:create`,
+`tenant:rename` and `Tenant::rename()`: the first segment of the app's routes, tenant ones included
+(`dashboard`, `settings`, `register`), an excluded pattern, a route left unprefixed such as
+`flux/flux.js`, a file or folder of `public/` such as `build` or `storage`.
 
 ### Generating URLs
 
@@ -623,7 +734,8 @@ refused.
   `useEcho('orders.1')` listen to the channel of the tenant of the page. With a Content Security
   Policy, call `Vite::useCspNonce()`. `TENANT_BROADCASTING_ECHO_SCRIPT=false` leaves it out.
 - **Other clients** use the names of the tenant: Echo with another connection, an `authEndpoint` or
-  authorizer on a path that is not a tenant route, Pusher's transports other than WebSocket,
+  authorizer other than Laravel's broadcasting routes (a path that is not a tenant route, or a
+  controller of the app), Pusher's transports other than WebSocket,
   mobile apps, server-side clients. `Tenant::channel('orders.1')` gives `tenant@acme.orders.1`
   (`Echo.private()` adds `private-`), and the authorization goes to `/{tenant}/broadcasting/auth`:
 
@@ -647,7 +759,7 @@ refused.
 
 The package ships a [Laravel Boost](https://github.com/laravel/boost) guideline and two skills:
 `easy-multitenancy` (how to build features in a multi-tenant app) and `easy-multitenancy-upgrade`
-(upgrading from 0.x). Run `php artisan boost:install` (or `boost:update`) in your app to add them.
+(upgrading from 1.x or 0.x to 2.0). Run `php artisan boost:install` (or `boost:update`) in your app to add them.
 
 ### Translations
 
@@ -689,9 +801,36 @@ The package works with Filament panels, also with Filament's own tenancy (teams 
 and with `php artisan optimize`. Horizon, Telescope and Pulse stay central (their dashboards, and
 Pulse's entries on the central connection, with users keyed by tenant, `acme:1`);
 `tenant:migrate` and `tenant:run migrate` leave out their migrations, also with `--path` and
-`--database`. Cashier's webhook stays at `/stripe/webhook` and handles each event in the tenant of
-its Stripe customer (or of `metadata.tenant`); `/acme/stripe/webhook` serves apps with a Stripe
-account per tenant.
+`--database`. Laravel Cashier: see [Stripe](#stripe-laravel-cashier) below.
+
+### Stripe (Laravel Cashier)
+
+Cashier's webhook stays central, at `/stripe/webhook` (route `cashier.webhook`), the URL
+`cashier:webhook` registers: a Stripe account has at most 16 webhook endpoints, so one endpoint
+serves every tenant. Each event is handled in the tenant of its object:
+
+- the tenant named in the metadata of the object (`'tenant' => 'acme'`, under the name of the
+  tenant parameter);
+- or else the tenant whose billable model has the customer (`stripe_id`). Finding it opens the
+  tenant databases one after the other until one has the customer; the answer is then remembered in
+  the central cache. Events of customers of no tenant (created outside the app) look in every
+  tenant database each time, and are then handled outside tenants, as the account's own events.
+
+With more than a few tenants, put the tenant in the metadata of what the app creates in Stripe, so
+that its events are routed without opening any database:
+
+```php
+$user->createAsStripeCustomer(['metadata' => ['tenant' => Tenant::current()]]);
+
+$user->newSubscription('default', $price)
+    ->withMetadata(['tenant' => Tenant::current()])
+    ->create($paymentMethod);
+```
+
+Invoices and payment intents carry no such metadata: they are found by their customer (remembered
+after the first event). With a Stripe account per tenant, register `/acme/stripe/webhook`
+(`route('cashier.webhook.tenant')`) for each tenant and set its `cashier.webhook.secret` in a
+listener of `TenantIdentified`.
 
 ## Testing Your Application
 

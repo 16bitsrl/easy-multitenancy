@@ -5,7 +5,7 @@ description: >
   tenant from the first URL segment). Use when adding routes, controllers, Livewire components, models,
   migrations, queued jobs, file storage, cache or tests in such an app, when creating or migrating
   tenants, or when something reads or writes the wrong tenant's data.
-compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
+compatibility: Requires 16bit/easy-multitenancy ^2.0 on Laravel 13.
 ---
 
 # Easy Multitenancy
@@ -24,8 +24,10 @@ compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
   connection, with users keyed by tenant (`acme:1`), and `tenant:migrate` (and `tenant:run migrate`,
   also with `--path` or `--database`) skips migrations naming another connection than the tenant one.
   Cashier's webhook stays at `/stripe/webhook` (what `cashier:webhook` registers): each event runs in
-  the tenant whose billable model has its customer, or in `metadata.tenant` of the Stripe object; set
-  that metadata on what the app creates in Stripe when there are many tenants.
+  the tenant named by `metadata.tenant` of the Stripe object, or else in the tenant whose billable
+  model has its customer, found by opening the tenant databases in turn. Set that metadata on the
+  customers and subscriptions the app creates in Stripe (`createAsStripeCustomer()`,
+  `withMetadata()`).
   `/` serves the package's tenant picker unless the app declares a central `/`.
 - The `tenant` middleware runs before the session starts. It switches the default database connection to
   the tenant's SQLite file, scopes cache keys, the session, `XSRF-TOKEN` and remember-me cookies (tenant
@@ -48,7 +50,7 @@ route('invoices.show', ['tenant' => 'contoso', 'invoice' => 42]); // another ten
 ```
 
 Do not add `$tenant` to action signatures and do not read `$request->route('tenant')`: both are wrong in
-v1 (the action would receive the next parameter, the route value is `null`).
+since 1.0 (the action would receive the next parameter, the route value is `null`).
 
 A route that already has its own `{tenant}` parameter, such as a Filament panel with tenancy
 (`app/{tenant}/settings`), keeps it: its tenant segment is `{_tenant}`
