@@ -131,7 +131,8 @@ return [
         // left, so the next tenant served by the same process (queue
         // workers, Octane, tenant:run, the scheduler) does not inherit it.
         // What the listeners of TenantIdentified and DatabaseSwitched set is
-        // always put back; the rest stays as the app set it. Keys in dot
+        // always put back (not the configuration a service provider they
+        // load merges); the rest stays as the app set it. Keys in dot
         // notation: add the ones the app sets for each tenant elsewhere
         // ('services.stripe'); [] puts back only what the listeners set.
         'restored_config' => ['mail'],
@@ -303,7 +304,8 @@ php artisan tenant:create acme --no-user
 
 Tenant identifiers are 2-63 characters of lowercase letters, numbers and single hyphens, not
 starting or ending with a hyphen (`acme`, `acme-corp`). Names that collide with paths the app
-already serves (`api`, `up`, `horizon`, central routes) are rejected.
+already serves (`api`, `up`, `horizon`, the first segment of the app's routes, tenant ones included)
+are rejected.
 
 ### Listing Tenants
 
@@ -360,8 +362,11 @@ tenant, the others still run and `tenant:run` exits with a failure listing them.
 as a shell reads it: quote arguments with spaces or backslashes
 (`tenant:run "scout:import 'App\Models\Post'"`). Each tenant gets its own instances of the app's
 singletons (what the app binds with `singleton()` or `scoped()`, clients of libraries built with the
-tenant's settings included), as in a request; the singletons libraries bind are shared. Launched from a tenant page or command, `tenant:run` gives that
-tenant back, with its configuration, when it ends.
+tenant's settings included), as in a request, and the listeners those instances registered on
+themselves go with them; the singletons libraries bind are shared, except the permissions of
+`spatie/laravel-permission`, read again in each tenant. Launched from a tenant page, job or command
+(also inside a transaction, which stays open), `tenant:run` gives that tenant back, with its
+configuration, when it ends.
 
 ### Scheduled Tasks
 
@@ -381,8 +386,8 @@ Commands of the infrastructure run once, outside tenants: those matching `schedu
 `config:*`...), shell commands (`Schedule::exec()`) and jobs kept out of tenants (`GlobalJob`,
 `queue.excluded_jobs`). A task's filters (`when()`, `skip()`) are checked once, outside tenants. A
 callback that loops the tenants itself (`Tenant::all()`) belongs in the central context: mark it
-`->inCentral()`. A task not marked that enters another tenant is run in the first tenant only, with
-a warning; `->everyTenant()` and `->inCentral()` always win over what the package guesses. Each
+`->inCentral()`. A task not marked that enters every other tenant is run in the first tenant only,
+with a warning (one reading another tenant and coming back runs in every tenant); `->everyTenant()` and `->inCentral()` always win over what the package guesses. Each
 tenant gets its own instances of the app's singletons and its own `defer()` callbacks. Set
 `TENANT_SCHEDULE_AWARE=false` to run every task in the central context only.
 
@@ -559,8 +564,8 @@ To keep an API central (a landlord API, webhooks of a payment provider), declare
 `Tenant::centralRoutes()`, or add `'api/*'` to `routes.excluded_patterns`.
 
 In a tenant the request path starts with the tenant: `$request->path()` is `acme/api/users`, so
-`$request->is('api/*')` does not match. Use `$request->expectsJson()`, route names or
-`$request->is('*/api/*')`.
+`$request->is('api/*')` does not match. Use `$request->expectsJson()` or route names
+(`routeIs()`): a pattern such as `*/api/*` also matches central paths whose second segment is `api`.
 
 ### Recently Visited Tenants
 
@@ -633,6 +638,8 @@ publish the config:
         '_debugbar/*',
         '_boost/*',
         'livewire-unit-test-endpoint/*',
+        'pulse',
+        'pulse/*',
         '.well-known/*',
         '*.js',
         '*.css',
@@ -809,15 +816,19 @@ Cashier's webhook stays central, at `/stripe/webhook` (route `cashier.webhook`),
 `cashier:webhook` registers: a Stripe account has at most 16 webhook endpoints, so one endpoint
 serves every tenant. Each event is handled in the tenant of its object:
 
-- the tenant named in the metadata of the object (`'tenant' => 'acme'`, under the name of the
-  tenant parameter);
-- or else the tenant whose billable model has the customer (`stripe_id`). Finding it opens the
-  tenant databases one after the other until one has the customer; the answer is then remembered in
-  the central cache. Events of customers of no tenant (created outside the app) look in every
-  tenant database each time, and are then handled outside tenants, as the account's own events.
+- the tenant whose billable model has the customer (`stripe_id`): the one named in the metadata of
+  the object (`'tenant' => 'acme'`, under the name of the tenant parameter) when it has the
+  customer, or else the one found opening the tenant databases one after the other, remembered in
+  the central cache. The customer wins over the metadata, which may name a tenant renamed since;
+- the tenant named in the metadata, when no tenant has the customer (a checkout of a new customer).
+
+Events of customers of no tenant (created outside the app) look in every tenant database, and are
+then handled outside tenants, as the account's own events. Without a webhook secret
+(`STRIPE_WEBHOOK_SECRET`) anyone can post them: an unknown customer is then looked for again only
+after 10 seconds. Set the secret: the signature is then checked before any tenant database is read.
 
 With more than a few tenants, put the tenant in the metadata of what the app creates in Stripe, so
-that its events are routed without opening any database:
+that its events are routed opening only the database of their tenant:
 
 ```php
 $user->createAsStripeCustomer(['metadata' => ['tenant' => Tenant::current()]]);

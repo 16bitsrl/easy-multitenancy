@@ -17,15 +17,16 @@ compatibility: Requires 16bit/easy-multitenancy ^2.0 on Laravel 13.
   `routes.excluded_routes` / `routes.excluded_patterns` (`up`, `.well-known/*`, assets...). The API
   (`api/*`) is a tenant route: `/{tenant}/api/...`, Sanctum tokens stored in the tenant database.
 - In a tenant the request path includes the tenant (`acme/api/users`): `$request->is('api/*')` does not
-  match; use `expectsJson()`, route names or `is('*/api/*')`. SPAs on the session
+  match; use `expectsJson()` or route names (`routeIs()`). SPAs on the session
   (`statefulApi()`) use the tenant's session at `/{tenant}/api/...`; `config/cors.php` paths and CSRF
   exceptions (`validateCsrfTokens(except: ...)`) also hold right after the tenant segment.
 - Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`); Pulse writes on the central
   connection, with users keyed by tenant (`acme:1`), and `tenant:migrate` (and `tenant:run migrate`,
   also with `--path` or `--database`) skips migrations naming another connection than the tenant one.
   Cashier's webhook stays at `/stripe/webhook` (what `cashier:webhook` registers): each event runs in
-  the tenant named by `metadata.tenant` of the Stripe object, or else in the tenant whose billable
-  model has its customer, found by opening the tenant databases in turn. Set that metadata on the
+  the tenant whose billable model has its customer (the one named by `metadata.tenant` of the
+  Stripe object when it has it, or else found by opening the tenant databases in turn), or in the
+  tenant of the metadata when no tenant has the customer. Set that metadata on the
   customers and subscriptions the app creates in Stripe (`createAsStripeCustomer()`,
   `withMetadata()`).
   `/` serves the package's tenant picker unless the app declares a central `/`.
@@ -49,7 +50,7 @@ route('invoices.show', $invoice); // /acme/invoices/42 inside a tenant request
 route('invoices.show', ['tenant' => 'contoso', 'invoice' => 42]); // another tenant
 ```
 
-Do not add `$tenant` to action signatures and do not read `$request->route('tenant')`: both are wrong in
+Do not add `$tenant` to action signatures and do not read `$request->route('tenant')`: both have been wrong
 since 1.0 (the action would receive the next parameter, the route value is `null`).
 
 A route that already has its own `{tenant}` parameter, such as a Filament panel with tenancy
@@ -95,7 +96,8 @@ A route that already has its own `{tenant}` parameter, such as a Filament panel 
   yourself (names already with the tenant are sent as they are, so it is harmless).
 - Pusher's user authentication: in a tenant the user id on the socket is `tenant@acme.1`; send to
   `Tenant::channel((string) $user->id)`.
-- Other clients (another connection, an authorizer on a central path, mobile or server clients) subscribe
+- Other clients (another connection, an authorizer on a central path or in a controller of the app,
+  mobile or server clients) subscribe
   to `Tenant::channel('orders.1')` (pass it from the server) and authorize at
   `/{tenant}/broadcasting/auth`. Central channels must be listened to from central pages.
 - Public channels are prefixed but public: never broadcast tenant data on them.
@@ -158,8 +160,8 @@ Tenant::centralRoutes(function () {
   `->inCentral()`. `->everyTenant()` runs a central-listed command in every tenant.
   `TENANT_SCHEDULE_AWARE=false` turns it off.
 - Mark callbacks that loop `Tenant::all()` themselves, or work on central data, with `->inCentral()`.
-  An unmarked task that enters another tenant runs in the first tenant only, with a warning; a mark
-  always wins.
+  An unmarked task that enters every other tenant runs in the first tenant only, with a warning; a
+  mark always wins.
 
 ## Running code for a tenant outside a request
 

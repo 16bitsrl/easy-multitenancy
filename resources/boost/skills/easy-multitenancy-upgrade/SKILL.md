@@ -89,8 +89,8 @@ Flagged by the check (fix them):
   `routes.excluded_routes`. Remove it so the app's `/` becomes each tenant's root page and `/` shows
   the tenant picker; if `/` must stay central, register it with `Tenant::centralRoutes()` and make
   sure it links only to central routes.
-- **Routes kept central by the default config**: with a published config, add `'pulse'`, `'pulse/*'`
-  and `'.well-known/*'` to `routes.excluded_patterns`.
+- **Routes kept central by the default config**: with a published config, add `'.well-known/*'` to
+  `routes.excluded_patterns` (Pulse's dashboard stays central with any config).
 - A published `central-home` view needs the hidden `to` field (see UPGRADE.md).
 - Tenants named like the first segment of an app route (`settings`, `user`, `register`): in them
   `url('/settings/x')` and `redirect('/settings/x')` miss the tenant. Propose a new name to the user
@@ -103,8 +103,7 @@ Flagged by the check (fix them):
   Echo is used and nothing covers it (a `log` or `null` connection only gets a note). A published
   `broadcasting.tenant_channels` set to `false` is flagged: remove the key, there is no setting to
   share channels between tenants.
-- `$request->is('api/*')` checks of tenant routes: use `expectsJson()`, `is('*/api/*', 'api/*')` or
-  `routeIs()`.
+- `$request->is('api/*')` checks of tenant routes: use `expectsJson()` or `routeIs()`.
 - `schedule:run` runs tasks in every tenant; the check fails until each task of the app is marked:
   `->everyTenant()` for tasks on tenant data, `->inCentral()` for tasks on central data or looping the
   tenants themselves.
@@ -132,12 +131,13 @@ Noted by the check (review them):
   `tenant:run scout:sync-index-settings` when `config/scout.php` has index settings.
 - Other local disks in `storage/` or with a `url` get tenant folders: move existing files.
 - Cashier: `route('cashier.webhook')` is the central `/stripe/webhook`, which handles each event in the
-  tenant of its object (metadata `tenant`, or the tenant whose database has the customer, looked up
-  in every tenant database). Suggest putting the tenant in the metadata of customers and
+  tenant whose database has its customer (the one of metadata `tenant` when it has it, or else
+  looked up in every tenant database), or in the tenant of the metadata when none has it. Suggest putting the tenant in the metadata of customers and
   subscriptions. `cashier.webhook.tenant` is the webhook of a tenant (a Stripe account per tenant).
 - With a Content Security Policy, call `Vite::useCspNonce()`: the package adds small scripts to tenant
   pages.
-- Tests without `InteractsWithTenants` run without tenant routes: add the trait where tests need
+- Tests without `InteractsWithTenants` run without tenant routes: add the trait (with
+  `createTenant()` or `actingAsTenant()`: its tenant databases start empty) where tests need
   tenants.
 - Jobs queued before installing have no tenant: let the queue drain first.
 

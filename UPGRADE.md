@@ -102,7 +102,10 @@ database). The tenant's events (`TenantIdentified`) are not dispatched again for
 
 Tests that do not use `InteractsWithTenants` now run without tenant routes, as the app did before
 installing the package. If some of your tests relied on tenant routes without the trait, add the
-trait to them, or set `testing.tenants_only_with_trait` to `false`.
+trait to them, or set `testing.tenants_only_with_trait` to `false`. The trait keeps the tenant
+databases of the tests in a temporary folder, empty at each test: a test reading tenants created
+outside it (`Tenant::exists('acme')`, `GET /acme/login`) creates them with `$this->createTenant('acme')`
+or `$this->actingAsTenant('acme')` (which also creates it).
 
 With the trait, each context (central, each tenant) keeps its own session across the requests of a
 test, as a browser does: a central request no longer sees the session of the previous tenant
@@ -273,7 +276,8 @@ from the page (`url('/api')`, a base URL read from the page) needs no change. Cl
   nothing changes).
 - **Request path checks.** In a tenant the request path starts with the tenant: `$request->is('api/*')`
   (used to render JSON errors, for example) no longer matches `acme/api/users`. Use
-  `$request->is('*/api/*', 'api/*')`, `$request->expectsJson()` or the route name.
+  `$request->expectsJson()` or the route name (`routeIs()`); a pattern such as `*/api/*` also
+  matches central paths whose second segment is `api`.
   `tenant:upgrade-check` flags the comparisons with the paths of tenant routes, notes those with
   patterns of no route, and notes the API routes that moved.
 - `api` stays a reserved tenant name when the app has API routes (the first segment of an app route).
@@ -324,9 +328,10 @@ central data or enters the tenants itself (a callback looping `Tenant::all()`, w
 run once per tenant in every tenant). Commands of libraries the app schedules itself
 (`Schedule::command('model:prune')` in `routes/console.php`) are tasks of the app. Tasks the
 libraries register are listed without failing: keep one central with `schedule.central_commands`.
-A task not marked that enters other tenants itself is run once anyway, with a warning in the log; a
-task leaving its tenant for a moment (to write on the central database) or deleting it is not taken
-for one, and a task marked `->everyTenant()` always runs in every tenant. Jobs that are not tenant
+A task not marked that enters every other tenant itself is run once anyway, with a warning in the
+log; a task leaving its tenant for a moment (to write on the central database), deleting it, or
+reading another tenant and coming back is not taken for one (with two tenants, entering the other
+one is: mark such a task `->everyTenant()`), and a task marked `->everyTenant()` always runs in every tenant. Jobs that are not tenant
 aware (`public $tenantAware = false`) run once, outside tenants, as `GlobalJob` ones.
 `schedule:run` called from a web request (`Artisan::call('schedule:run')` on hosting without cron)
 now runs the tasks in every tenant too; called from a page of a tenant, the request gets its tenant
@@ -370,8 +375,8 @@ Configuration a tenant changes is put back when the tenant is left or another te
 
 - the keys the listeners of `TenantIdentified` and `DatabaseSwitched` change, as the README shows
   (`config(['services.stripe.secret' => $settings->stripe_secret])`, `App::setLocale()`), without
-  listing them anywhere. Keys a listener adds at the first level (the configuration of a provider
-  loaded there) stay;
+  listing them anywhere, also keys of its own (`config(['branding.color' => ...])`). The configuration
+  a service provider merges when a listener loads it for the first time stays;
 - the keys listed in `context.restored_config`, by default `mail`: the mail configuration changed
   later in the tenant (Cachet reads the sender from the tenant's settings when the mail manager is
   resolved).
@@ -423,8 +428,8 @@ to change, but forms posted to a fixed path still need `url()` or `route()`.
 
 Pulse stays central: its dashboard is at `/pulse` (`pulse` and `pulse/*` are now in
 `routes.excluded_patterns`; a dashboard moved with `PULSE_PATH` stays central at its path), and its entries go to the central connection when
-`pulse.storage.database.connection` is not set. A config published from 1.x serves the dashboard
-in each tenant: add the two patterns (`tenant:upgrade-check` flags it). The users of the tenants get
+`pulse.storage.database.connection` is not set. The path of the dashboard (`pulse.path`) stays central
+also with a config published from 1.x, which does not list the two patterns. The users of the tenants get
 their tenant in Pulse (`acme:1`), since their ids repeat from one tenant to another: the entries
 recorded before show the users of all tenants under the bare id. `tenant:migrate` and
 `tenant:run migrate` (also with `--path` or `--database`) leave out the migrations of Pulse and
@@ -441,17 +446,20 @@ calls and the one `cashier:webhook` registers (in 1.x it was moved into the tena
 `/stripe/webhook`, and `route('cashier.webhook')` gave the webhook of the tenant). Nothing to change
 in Stripe. Each event is handled in the tenant of its object:
 
-- the tenant named in the metadata of the object (`'tenant' => 'acme'`, under the name of the
-  tenant parameter): customers in `customer.*` events, subscriptions in `customer.subscription.*`;
-- or else the tenant whose billable model has the customer (`stripe_id`): the tenant databases are
-  opened one after the other until one has it, and the answer is remembered in the central cache.
-  Invoices and payment intents are found this way, by their customer;
+- the tenant whose billable model has the customer (`stripe_id`): the one named in the metadata of
+  the object (`'tenant' => 'acme'`, under the name of the tenant parameter) when it has the
+  customer, or else the one found opening the tenant databases one after the other, remembered in
+  the central cache. The customer wins over metadata naming another tenant (a tenant renamed since,
+  whose name another tenant took). Invoices and payment intents are found by their customer;
+- the tenant named in the metadata, when no tenant has the customer;
 - events of no tenant (of the account, of customers created outside the app) are handled outside
-  tenants, after looking in every tenant database, at each event.
+  tenants, after looking in every tenant database (for unsigned events, without
+  `STRIPE_WEBHOOK_SECRET`, at most once every 10 seconds for the same customer).
 
 With many tenants, put the tenant in the metadata of the customers and subscriptions the app
 creates (`createAsStripeCustomer(['metadata' => ['tenant' => Tenant::current()]])`,
-`newSubscription(...)->withMetadata(['tenant' => Tenant::current()])`): those events are then routed without opening any database. With a
+`newSubscription(...)->withMetadata(['tenant' => Tenant::current()])`): those events then open only
+the database of their tenant. With a
 Stripe account per tenant, register `/acme/stripe/webhook` (`route('cashier.webhook.tenant')`) for
 each and set the `cashier.webhook.secret` of each tenant in a listener of `TenantIdentified`. Code
 linking `route('cashier.webhook')` now gets the central URL (`tenant:upgrade-check` notes it).
@@ -464,12 +472,17 @@ A process serving many tenants in turn no longer carries state of one tenant to 
 - the users kept by the authentication guards in one tenant are forgotten in the next one
   (`auth()->user()` gave the user of the previous tenant); a user set outside tenants is kept;
 - the instances of the app's own singletons a job resolved in its tenant are dropped at the end of
-  the job, as `tenant:run` and the scheduled callbacks do (see Scheduled tasks).
+  the job, as `tenant:run` and the scheduled callbacks do (see Scheduled tasks), with the event
+  listeners they registered on themselves (a singleton listening to events from its constructor is
+  built, and listens, once per job of a tenant);
+- the permissions of `spatie/laravel-permission` (its `PermissionRegistrar`) are read again in each
+  tenant: a worker judged a tenant with the roles of the previous one.
 
 Code that counted on these values surviving a change of tenant (a value computed once per worker,
 read in every tenant) computes them again in each tenant: keep such values outside tenants, in a
-singleton bound by a package or resolved before the first tenant. `tenant:upgrade-check` notes the
-files using `once()`.
+property of a singleton bound by a package or resolved before the first tenant. Not with `once()`:
+its values are forgotten at each change of tenant wherever it is called. `tenant:upgrade-check`
+notes the files using `once()`.
 
 ### Classes of the package extended by the app
 
