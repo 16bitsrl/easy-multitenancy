@@ -23,8 +23,10 @@
     "require-dev": {
         "inertiajs/inertia-laravel": "^3.0",
         "larastan/larastan": "^3.0",
+        "laravel/octane": "^2.27",
         "laravel/passkeys": "^0.3",
         "laravel/pint": "^1.14",
+        "laravel/pulse": "^1.12",
         "laravel/sanctum": "^4.0",
         "laravel/scout": "^11.11",
         "laravel/wayfinder": "^0.1.23",
