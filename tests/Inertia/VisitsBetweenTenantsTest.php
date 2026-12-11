@@ -86,3 +86,42 @@ it('still loads in full a visit after a new build', function () {
 
     inertiaVisit($this, '/acme/settings/profile', $version)->assertStatus(409);
 });
+
+/*
+ * A link written without the tenant ("/settings/profile" in a tenant page) is
+ * recovered from the referer (see TenantPathRecovery). The Inertia visit
+ * stays in the tenant of the page, without a full load nor a loop, and
+ * without a referer it loads the tenant picker in full.
+ */
+
+it('continues an Inertia visit to a page linked without the tenant in the tenant of the page', function () {
+    $version = pageVersion($this, '/acme/settings/profile');
+    $referer = ['Referer' => 'http://localhost/acme/settings/links'];
+
+    inertiaVisit($this, '/settings/profile?tab=2', $version, $referer)
+        ->assertRedirect('http://localhost/acme/settings/profile?tab=2');
+
+    // The browser follows the redirect with the headers of the visit.
+    inertiaVisit($this, '/acme/settings/profile?tab=2', $version, $referer)
+        ->assertOk()
+        ->assertJsonPath('component', 'Profile');
+});
+
+it('loads the tenant picker in full for an Inertia visit to a page linked without the tenant, without referer', function (bool $inertiaOnWebGroup) {
+    if ($inertiaOnWebGroup) {
+        // As in the starter kits.
+        $this->app['router']->pushMiddlewareToGroup('web', HandleInertiaRequests::class);
+    }
+
+    $version = pageVersion($this, '/acme/settings/profile');
+
+    inertiaVisit($this, '/settings/profile', $version)
+        ->assertStatus(409)
+        ->assertHeader('X-Inertia-Location', 'http://localhost?to=%2Fsettings%2Fprofile');
+
+    // The picker, loaded in full, is not a loop.
+    $this->get('/?to=%2Fsettings%2Fprofile')->assertOk();
+})->with([
+    'Inertia on the pages only' => false,
+    'Inertia on the web group' => true,
+]);

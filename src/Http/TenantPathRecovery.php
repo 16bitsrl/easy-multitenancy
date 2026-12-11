@@ -26,6 +26,8 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  *   files are never served.
  *
  * Other requests (forms, central pages, pages inside a tenant) keep their 404.
+ * An Inertia visit sent to the picker loads it in full (409 with
+ * X-Inertia-Location); one continuing in the tenant of its page stays a visit.
  * A catch-all route of a tenant (a single page app) answering 404 to a file of
  * public/ under the tenant segment gets the file too.
  */
@@ -75,7 +77,15 @@ class TenantPathRecovery
             return null;
         }
 
-        return redirect()->to(url()->toRoute($picker, ['to' => $target], true));
+        $url = url()->toRoute($picker, ['to' => $target], true);
+
+        // An Inertia visit loads the picker in full, as Inertia::location()
+        // does: it is not a page of the app's frontend.
+        if ($request->headers->has('X-Inertia')) {
+            return new Response('', 409, ['X-Inertia-Location' => $url]);
+        }
+
+        return redirect()->to($url);
     }
 
     /**
