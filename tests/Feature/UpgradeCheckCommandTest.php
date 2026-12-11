@@ -142,6 +142,18 @@ it('notes Echo only when the frontend names the channels of the tenant itself', 
         ->assertExitCode(0);
 });
 
+it('notes Echo without failing in apps that broadcast nothing (log or null connection), as Koel by default', function (string $connection) {
+    appUsingEcho($this->tenantPath);
+    config()->set('broadcasting.default', $connection);
+    config()->set('broadcasting.connections.log', ['driver' => 'log']);
+    config()->set('broadcasting.connections.null', ['driver' => 'null']);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->doesntExpectOutputToContain('Echo listens to channels without the tenant')
+        ->expectsOutputToContain('broadcasts nothing')
+        ->assertExitCode(0);
+})->with(['log', 'null']);
+
 it('leaves apps without Echo alone', function () {
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
     $this->app->setBasePath($this->tenantPath);

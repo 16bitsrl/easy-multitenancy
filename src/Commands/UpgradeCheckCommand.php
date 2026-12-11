@@ -343,6 +343,14 @@ class UpgradeCheckCommand extends Command
             return;
         }
 
+        // Nothing reaches Echo while the app broadcasts with the log or null
+        // driver (Koel unless Pusher is set up): nothing breaks.
+        if (is_array($connection) && in_array($connection['driver'] ?? null, ['log', 'null'], true)) {
+            $this->notes[] = 'Echo is in package.json ('.implode(', ', $packages).'), but the app broadcasts nothing (the '.$connection['driver'].' connection). Once it broadcasts with Pusher or Reverb, a script the package adds to tenant pages gives the tenant to the channels of Echo; with another connection, listen to the names given by Tenant::channel() with authEndpoint /{tenant}/broadcasting/auth.';
+
+            return;
+        }
+
         $this->findings['Echo listens to channels without the tenant'][] =
             implode(', ', $packages).' in package.json: in a tenant, events go to the channels of the tenant ("orders.1" is "'.TenantBroadcaster::channelOf('acme', 'orders.1').'" in acme). Echo\'s private and presence channels are refused (403) and its public channels receive nothing, without errors. Broadcast with a Pusher or Reverb connection (the package then renames the channels of Echo on tenant pages), or listen to the name given by Tenant::channel(\'orders.1\') with authEndpoint /{tenant}/broadcasting/auth.';
     }
