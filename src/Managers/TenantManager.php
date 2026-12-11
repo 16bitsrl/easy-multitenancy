@@ -63,6 +63,11 @@ class TenantManager
     protected ?array $configuration = null;
 
     /**
+     * A key of the configuration that was not there: removed when put back.
+     */
+    protected const MISSING_KEY = "\0easy-multitenancy:missing-key";
+
+    /**
      * The disks as the app configured them, before the tenant folders.
      *
      * @var array<string, mixed>|null
@@ -307,8 +312,12 @@ class TenantManager
                 }
 
                 foreach ($keys as $key) {
-                    if (! array_key_exists($key, $this->configuration)) {
-                        $this->configuration[$key] = Arr::get($before, $key);
+                    // A key under one remembered already is put back with it:
+                    // its value before this announcement may be the tenant's.
+                    $remembered = array_any(array_keys($this->configuration), fn ($known) => str_starts_with($key, $known.'.'));
+
+                    if (! $remembered && ! array_key_exists($key, $this->configuration)) {
+                        $this->configuration[$key] = Arr::has($before, $key) ? Arr::get($before, $key) : self::MISSING_KEY;
                     }
                 }
             }
@@ -385,7 +394,7 @@ class TenantManager
 
         foreach (array_keys($suspended['config']) as $key) {
             if ($this->configuration !== null && ! array_key_exists($key, $this->configuration)) {
-                $this->configuration[$key] = config($key);
+                $this->configuration[$key] = $this->configurationValue($key);
             }
         }
 
@@ -452,7 +461,7 @@ class TenantManager
         $this->suspended[$tenant] = [
             'config' => array_combine(
                 array_keys($this->configuration),
-                array_map(fn (string $key) => config($key), array_keys($this->configuration)),
+                array_map(fn (string $key) => $this->configurationValue($key), array_keys($this->configuration)),
             ),
             'mail' => $this->mailers->current(),
         ];
@@ -574,6 +583,14 @@ class TenantManager
     }
 
     /**
+     * The value of a configuration key, or MISSING_KEY when there is none.
+     */
+    protected function configurationValue(string $key): mixed
+    {
+        return Config::has($key) ? Config::get($key) : self::MISSING_KEY;
+    }
+
+    /**
      * Put back the configuration from before the tenant was entered.
      */
     protected function restoreConfiguration(): void
@@ -596,7 +613,12 @@ class TenantManager
         uksort($values, fn ($a, $b) => substr_count((string) $a, '.') <=> substr_count((string) $b, '.'));
 
         foreach ($values as $key => $value) {
-            Config::set($key, $value);
+            if ($value !== self::MISSING_KEY) {
+                Config::set($key, $value);
+            } else {
+                // Config::set() cannot remove a key.
+                (fn () => Arr::forget($this->items, $key))->call(app('config'));
+            }
         }
 
         if (is_string($current = config('app.locale')) && $current !== $locale && app()->resolved('translator')) {
@@ -619,7 +641,7 @@ class TenantManager
 
         foreach ((array) config('easy-multitenancy.context.restored_config', ['mail']) as $key) {
             if (is_string($key) && $key !== '') {
-                $this->configuration[$key] = config($key);
+                $this->configuration[$key] = $this->configurationValue($key);
             }
         }
 

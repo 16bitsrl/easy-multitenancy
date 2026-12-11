@@ -142,6 +142,125 @@ it('tells in tenant:upgrade-check that a key of its own a listener sets is put b
     expect(config('branding.color'))->toBeNull();
 });
 
+// Round 11 (C-1): the mirror of F-1. A key the config does not have is added
+// in the first step and changed in the second: the second step must not
+// remember it with the value the first one gave it, the tenant's.
+it('puts back a key added by a listener of DatabaseSwitched and changed by one of TenantIdentified', function () {
+    config()->set('services.stripe', ['secret' => 'sk_platform']);
+
+    Event::listen(DatabaseSwitched::class, function (DatabaseSwitched $event) {
+        if ($event->tenant === 'acme') {
+            config(['services.stripe.webhook_secret' => 'whsec_ACME_test']);
+        }
+    });
+
+    Event::listen(TenantIdentified::class, function (TenantIdentified $event) {
+        if ($event->tenant === 'acme') {
+            config(['services.stripe.webhook_secret' => 'whsec_ACME_live']);
+        }
+    });
+
+    Tenant::identify('acme');
+    Tenant::forget();
+    $central = config('services.stripe');
+
+    Tenant::identify('globex');
+    $globex = config('services.stripe');
+    Tenant::forget();
+
+    expect([$central, $globex])->toBe([['secret' => 'sk_platform'], ['secret' => 'sk_platform']]);
+});
+
+// C-1b: a key of its own set by one listener, for a tenant identified again
+// once its settings changed (a job saving them and applying them).
+it('puts back a key of its own a listener set twice for a tenant, with another value the second time', function () {
+    $tokens = ['acme' => 'old-token-of-acme'];
+
+    Event::listen(TenantIdentified::class, function (TenantIdentified $event) use (&$tokens) {
+        if (isset($tokens[$event->tenant])) {
+            config(['integrations.crm.token' => $tokens[$event->tenant]]);
+        }
+    });
+
+    Tenant::identify('acme');
+    $tokens['acme'] = 'new-token-of-acme';
+    Tenant::identify('acme');
+    expect(config('integrations.crm.token'))->toBe('new-token-of-acme');
+    Tenant::forget();
+    $central = config('integrations.crm.token');
+
+    Tenant::identify('globex');
+    $globex = config('integrations.crm.token');
+    Tenant::forget();
+
+    expect([$central, $globex])->toBe([null, null]);
+});
+
+it('puts back the configuration set in three steps, each remembering a key above the last', function () {
+    config()->set('services.crm', ['api' => ['token' => 'central', 'url' => 'https://crm.test']]);
+
+    $step = 0;
+    Event::listen(TenantIdentified::class, function () use (&$step) {
+        match (++$step) {
+            1 => config(['services.crm.api.token' => 'acme']),
+            2 => config(['services.crm.api.version' => 2]),
+            3 => config(['services.crm.region' => 'eu']),
+            default => null,
+        };
+    });
+
+    Tenant::identify('acme');
+    Tenant::identify('acme');
+    Tenant::identify('acme');
+    expect(config('services.crm'))->toBe(['api' => ['token' => 'acme', 'url' => 'https://crm.test', 'version' => 2], 'region' => 'eu']);
+    Tenant::forget();
+
+    expect(config('services.crm'))->toBe(['api' => ['token' => 'central', 'url' => 'https://crm.test']]);
+});
+
+it('gives back the configuration set in two steps to a tenant left for a while', function () {
+    config()->set('services.stripe', ['secret' => 'sk_platform', 'key' => 'pk_platform']);
+
+    Event::listen(DatabaseSwitched::class, fn (DatabaseSwitched $event) => config(['services.stripe.secret' => 'sk_'.$event->tenant]));
+    Event::listen(TenantIdentified::class, fn (TenantIdentified $event) => config(['services.stripe.webhook_secret' => 'whsec_'.$event->tenant, 'branding.color' => $event->tenant]));
+
+    Tenant::identify('acme');
+    $giveBack = Tenant::leaveForAWhile();
+    $central = [config('services.stripe'), config()->has('branding')];
+
+    Tenant::identify('globex');
+    Tenant::forget();
+
+    $giveBack();
+    $acme = [config('services.stripe'), config('branding.color')];
+    Tenant::forget();
+
+    expect($central)->toBe([['secret' => 'sk_platform', 'key' => 'pk_platform'], false])
+        ->and($acme)->toBe([['secret' => 'sk_acme', 'key' => 'pk_platform', 'webhook_secret' => 'whsec_acme'], 'acme'])
+        ->and(config('services.stripe'))->toBe(['secret' => 'sk_platform', 'key' => 'pk_platform'])
+        ->and(config()->has('branding'))->toBeFalse();
+});
+
+// C-3: a key of the first level a listener added is removed, not set to
+// null: config() gives its default again, as before the first tenant.
+it('removes a key of the first level a listener added once the tenant is left', function () {
+    Event::listen(TenantIdentified::class, function (TenantIdentified $event) {
+        if ($event->tenant === 'acme') {
+            config(['features' => ['beta']]);
+        }
+    });
+
+    Tenant::identify('acme');
+    Tenant::forget();
+    $central = [config('features', []), config()->has('features')];
+
+    Tenant::identify('globex');
+    $globex = [config('features', []), config()->has('features')];
+    Tenant::forget();
+
+    expect([$central, $globex])->toBe([[[], false], [[], false]]);
+});
+
 class ConfigurationPutBackLateProvider extends ServiceProvider
 {
     public function register(): void
