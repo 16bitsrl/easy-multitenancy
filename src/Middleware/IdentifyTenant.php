@@ -72,13 +72,7 @@ class IdentifyTenant
             // positionally to controllers and closures.
             $route->forgetParameter($segment);
 
-            $page = app(TenantPage::class);
-
-            if ($reload = $page->guardInertiaVisit($request, $tenant)) {
-                return $reload;
-            }
-
-            $response = $page->decorate($request, $next($request), $tenant);
+            $response = app(TenantPage::class)->decorate($request, $next($request), $tenant);
 
             Tenant::scopeQueuedRememberCookies();
 

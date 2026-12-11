@@ -1,6 +1,6 @@
 <?php
 
-use Bit16\EasyMultitenancy\Facades\Tenant;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\View;
 
 beforeEach(function () {
@@ -31,27 +31,20 @@ it('adds no meta tag outside tenants, to responses other than pages, or to Inert
     $this->get('/acme/login')->assertOk()->assertSee('login')->assertDontSee('easy-multitenancy-tenant', false);
 });
 
-it('reloads an Inertia visit coming from a page of another tenant, which would keep that tenant in the browser', function () {
-    $this->get('/globex/page?tab=1', ['X-Inertia' => 'true', 'Referer' => 'http://localhost/acme/page'])
-        ->assertStatus(409)
-        ->assertHeader('X-Inertia-Location', 'http://localhost/globex/page?tab=1');
+it('gives the tenant to links rendered on the server without the SSR gateway of the package, and warns', function () {
+    Log::spy();
 
-    // From a page outside tenants.
-    $this->get('/globex/page', ['X-Inertia' => 'true', 'Referer' => 'http://localhost/about'])
-        ->assertStatus(409);
+    $this->get('/acme/ssr-page')
+        ->assertOk()
+        ->assertSee('<a href="/acme/login">Login</a>', false)
+        ->assertSee('{"url":"\\/acme\\/login"}', false)
+        ->assertDontSee('__em_tenant__', false);
 
-    expect(Tenant::current())->toBeNull();
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message) => str_contains($message, 'server-side rendering'))->once();
 });
 
-it('serves Inertia visits from a page of the same tenant, and other requests from anywhere', function () {
-    $this->get('/acme/page', ['X-Inertia' => 'true', 'Referer' => 'http://localhost/acme/settings/profile'])->assertOk();
-    $this->get('/acme/page', ['X-Inertia' => 'true', 'Referer' => 'http://localhost/acme'])->assertOk();
-    $this->get('/acme/page', ['X-Inertia' => 'true'])->assertOk();
-    $this->get('/acme/page', ['Referer' => 'http://localhost/globex/page'])->assertOk();
-    $this->post('/acme/login', [], ['X-Inertia' => 'true', 'Referer' => 'http://localhost/globex/page'])->assertOk();
-});
-
-it('reloads an Inertia visit coming from the root of the site', function () {
-    $this->get('/acme/page', ['X-Inertia' => 'true', 'Referer' => 'http://localhost'])->assertStatus(409);
-    $this->get('/acme/page', ['X-Inertia' => 'true', 'Referer' => 'http://localhost/?to=x'])->assertStatus(409);
+it('tells the tenant to a page whose body mentions the meta tag', function () {
+    $this->get('/acme/mentions-meta')
+        ->assertOk()
+        ->assertSee('<head><meta name="easy-multitenancy-tenant" content="acme">', false);
 });

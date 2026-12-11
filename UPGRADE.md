@@ -155,9 +155,17 @@ files are gitignored by the kits, so nothing changes in the repository.
 - Only laravel/wayfinder 0.1 is supported. With a version whose generated files the package does not
   know (1.0 / `next`), `wayfinder:generate` fails with an explicit error instead of producing URLs
   without the tenant.
-- Server-side rendering is supported with Inertia v3 only.
-- An Inertia visit to a page of another tenant (a link from one tenant to another, or from a central
-  page) answers 409 and the browser loads the page in full.
+- Server-side rendering is supported with Inertia v2 and v3.
+- An Inertia visit to a page of another tenant (a link from one tenant to another, or between a
+  tenant and a central page) answers 409 and the browser loads the page in full. The package ties
+  Inertia's asset version to the tenant (`{version}-tenant-acme`); an app whose Inertia
+  `ResponseFactory` is its own subclass keeps its version, and such visits are not detected. Tests
+  that send the `X-Inertia` header themselves to a tenant page get a 409 unless they also send
+  `X-Inertia-Version` with the version of the tenant (`Inertia::getVersion()` inside it); Inertia's
+  own assertions (`assertInertia()`, `reloadOnly()`) need nothing.
+- Central and tenant routes with the same path keep one function each in the generated files. If
+  `wayfinder:generate` fails with "the tenant route ... and the central route ... have the same
+  domain, methods and path", give one of them another path or name.
 - With a Content Security Policy, call `Vite::useCspNonce()` (as for the app's own scripts): the small
   script that sends `@laravel/passkeys` requests to the tenant carries that nonce.
 
@@ -165,34 +173,66 @@ files are gitignored by the kits, so nothing changes in the repository.
 
 `tenant:create` and `tenant:rename` now also reject the first segment of the app's own routes
 (`register`, `settings`, `user`, `passkeys`, `dashboard`...): `/settings/profile` would be the
-profile page of every tenant and also a page of the tenant `settings`. Existing tenants with such a
-name keep working; `tenant:upgrade-check` lists them. Rename them with
-`php artisan tenant:rename settings settings-team` (users log in again, links change).
+profile page of every tenant and also a page of the tenant `settings`. The same holds for the first
+segment of every route the app adds later.
 
-### Broadcasting
+Existing tenants with such a name keep their pages, and `route()` links them, but in such a tenant
+URLs built from a path of the app starting with its name miss the tenant: in the tenant `settings`,
+`url('/settings/profile')` and `redirect('/settings/profile')` give `/settings/profile`, the page
+`profile` of the tenant, instead of `/settings/settings/profile`. `tenant:upgrade-check` lists them
+and fails until they are renamed: `php artisan tenant:rename settings settings-team` (users log in
+again, links change).
 
-Inside a tenant, events are now broadcast on channels of that tenant: a channel `orders.1` becomes
-`tenant.acme.orders.1` (`private-tenant.acme.orders.1`, `presence-tenant.acme.room.1`). Channel
-callbacks in `routes/channels.php` stay as they are: they receive the name without the tenant.
-`/{tenant}/broadcasting/auth` authorizes only the channels of that tenant and answers 403 to the
-others. `tenant:upgrade-check` notes it when the app has `routes/channels.php`.
+### Broadcasting (breaking, security)
 
-The frontend has to subscribe with the new names and authorize in the tenant:
+**Security.** Until now every tenant broadcast on the same channels: an event of the tenant `globex`
+on `private-orders.1` reached the users that the tenant `acme` had authorized for its own
+`orders.1`, because channel callbacks run in the tenant of the authorization and cannot tell. Inside
+a tenant, events are now broadcast on channels of that tenant: a channel `orders.1` becomes
+`tenant@acme.orders.1` (`private-tenant@acme.orders.1`, `presence-tenant@acme.room.1`), also for
+events broadcast after the response. Channel callbacks in `routes/channels.php` stay as they are:
+they receive the name without the tenant. `/{tenant}/broadcasting/auth` authorizes only the channels
+of that tenant and answers 403 to the others; channels with their own `guards` authorize the user of
+those guards.
 
-```blade
-<script>
-    window.tenantOrdersChannel = @json(Tenant::channel('orders.'.$order->id)); // "tenant.acme.orders.1"
-</script>
-```
+**Breaking.** The names on the WebSocket change, so every client has to use them:
 
-```js
-new Echo({ /* ... */ authEndpoint: `/${tenant}/broadcasting/auth` });
-Echo.private(window.tenantOrdersChannel).listen('OrderShipped', (e) => { /* ... */ });
-```
+- **Echo with Pusher or Reverb in the browser: nothing to change.** Tenant pages get a small script
+  that, on the WebSocket of the app's key only, adds the tenant to the channels Echo subscribes to
+  (`Echo.private('orders.1')`, `useEcho('orders.1')`), removes it from the messages received and
+  sends the authorizations posted to `/broadcasting/auth` to `/{tenant}/broadcasting/auth`. With a
+  Content Security Policy, call `Vite::useCspNonce()`: the script carries the nonce. Turn it off with
+  `TENANT_BROADCASTING_ECHO_SCRIPT=false`.
+- **Everything else uses the names of the tenant:** Echo with another connection (Ably, a custom
+  broadcaster), an `authEndpoint` or authorizer on another path (`/api/broadcasting/auth`), Pusher's
+  transports other than WebSocket, mobile apps and server-side clients. Give them the name from the
+  server and authorize at the tenant:
 
-Public channels get the prefix too, but stay public: anyone who knows the name can listen. To keep
-the previous behaviour, where every tenant shares the same channels, set
-`TENANT_BROADCASTING_CHANNELS=false` (`broadcasting.tenant_channels`).
+  ```blade
+  <script>
+      window.tenantOrdersChannel = @json(Tenant::channel('orders.'.$order->id)); // "tenant@acme.orders.1"
+  </script>
+  ```
+
+  ```js
+  new Echo({ /* ... */ authEndpoint: `/${tenant}/broadcasting/auth` });
+  Echo.private(window.tenantOrdersChannel).listen('OrderShipped', (e) => { /* ... */ });
+  ```
+
+- **Central channels** (events broadcast outside tenants) listened to from a tenant page get the
+  tenant from the script: listen to them from central pages.
+- **Public channels** get the prefix too, but stay public: anyone who knows the name can listen.
+
+What goes wrong is logged as a warning: an authorization in a tenant for a name without the tenant
+(refused with 403), and an authorization sent to `/broadcasting/auth` outside tenants (404).
+`tenant:upgrade-check` notes the change when the app has `routes/channels.php`, and, when
+`package.json` requires Echo or pusher-js, says whether the script covers it; it fails when nothing
+gives the tenant to Echo's channels.
+
+The start of the names is `broadcasting.channel_prefix` (`TENANT_BROADCASTING_CHANNEL_PREFIX`,
+`tenant@`): outside tenants, channels starting with it are refused. To keep the previous behaviour,
+where every tenant shares the same channels, set `TENANT_BROADCASTING_CHANNELS=false`
+(`broadcasting.tenant_channels`).
 
 ### Ziggy
 

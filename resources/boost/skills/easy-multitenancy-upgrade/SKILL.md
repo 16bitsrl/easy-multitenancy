@@ -89,13 +89,17 @@ otherwise port the customisations onto the current package view.
 - Routes with their own `{tenant}` parameter (Filament panels with tenancy) get the tenant segment as
   `{_tenant}` (noted by the check, nothing to fix: they could not work before).
 - Inertia starter kits: run `npm run build` after upgrading (Wayfinder files are regenerated without the
-  tenant segment). Only laravel/wayfinder 0.1 is supported; SSR needs Inertia v3.
+  tenant segment). Only laravel/wayfinder 0.1 is supported; SSR works with Inertia v2 and v3.
 - Tenants named like the first segment of an app route (`settings`, `user`, `register`) are listed by the
-  check: propose a new name to the user before running `tenant:rename`.
-- Broadcasting: channels of a tenant get the `tenant.{tenant}.` prefix. Update the frontend to subscribe
-  to `Tenant::channel(...)` names with `authEndpoint` `/{tenant}/broadcasting/auth`, or set
-  `TENANT_BROADCASTING_CHANNELS=false` to keep shared channels (ask the user: it shares them across
-  tenants).
+  check, which fails until they are renamed: in them `url('/settings/x')` and `redirect('/settings/x')`
+  miss the tenant. Propose a new name to the user before running `tenant:rename`.
+- Broadcasting (breaking, security: tenants shared channels before): channels of a tenant get the
+  `tenant@{tenant}.` prefix. Echo in the browser with Pusher or Reverb needs no change (a script of the
+  package renames its channels on tenant pages). Other clients (another connection, an authorizer on
+  `/api/...`, mobile or server clients) must subscribe to `Tenant::channel(...)` names and authorize at
+  `/{tenant}/broadcasting/auth`; the check fails when Echo is used and nothing covers it. Setting
+  `TENANT_BROADCASTING_CHANNELS=false` keeps shared channels: ask the user, it shares events across
+  tenants.
 - Failed seeders are reported with a failure exit code instead of an exception; streamed responses run
   in the tenant; the tenant middleware is a Livewire persistent middleware.
 - `api/*` is a tenant route now (`/{tenant}/api/...`). Clients calling `/api/...` must add the tenant;

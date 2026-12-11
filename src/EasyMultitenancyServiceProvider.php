@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy;
 
+use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcastManager;
 use Bit16\EasyMultitenancy\Commands\CreateTenantCommand;
 use Bit16\EasyMultitenancy\Commands\DeleteTenantCommand;
@@ -16,7 +17,9 @@ use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
 use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
+use Bit16\EasyMultitenancy\Inertia\TenantResponseFactory;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
+use Bit16\EasyMultitenancy\Inertia\TenantSsrGatewayWithOptions;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
@@ -29,12 +32,13 @@ use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Broadcasting\BroadcastManager;
+use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
-use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobExceptionOccurred;
@@ -50,8 +54,13 @@ use Illuminate\Routing\Router;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
+use Inertia\ResponseFactory;
+use Inertia\Ssr\ConfiguresSsrRequests;
+use Inertia\Ssr\DisablesSsr;
+use Inertia\Ssr\ExcludesSsrPaths;
 use Inertia\Ssr\Gateway;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Inertia\Ssr\HasHealthCheck;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -100,12 +109,14 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->singleton(WayfinderIntegration::class);
 
         $this->registerInertiaSsrGateway();
+        $this->registerInertiaTenantVersion();
 
         // Each tenant broadcasts on its own channels (see TenantBroadcaster).
         $this->app->extend(BroadcastManager::class, fn (BroadcastManager $manager, $app) => $manager instanceof TenantBroadcastManager
             || ! config('easy-multitenancy.broadcasting.tenant_channels', true)
                 ? $manager
                 : new TenantBroadcastManager($app));
+        $this->app->afterResolving(ExceptionHandler::class, fn (ExceptionHandler $handler) => TenantBroadcaster::explainMisdirectedAuthorizations($handler));
 
         $this->app->singleton('url', function ($app) {
             $routes = $app['router']->getRoutes();
@@ -140,22 +151,37 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
     }
 
     /**
-     * Render tenant pages on the server with Inertia v3 (see TenantSsrGateway).
-     * Earlier versions lack the interfaces the gateway implements.
+     * Render tenant pages on the server with Inertia (see TenantSsrGateway),
+     * keeping the options of the gateway of v3.
      */
     protected function registerInertiaSsrGateway(): void
     {
-        $interfaces = ['Gateway', 'DisablesSsr', 'ExcludesSsrPaths', 'ConfiguresSsrRequests', 'HasHealthCheck'];
-
-        foreach ($interfaces as $interface) {
-            if (! interface_exists('Inertia\\Ssr\\'.$interface)) {
-                return;
-            }
+        if (! interface_exists(Gateway::class) || ! interface_exists(HasHealthCheck::class)) {
+            return;
         }
 
-        $this->app->extend(Gateway::class, fn (Gateway $gateway) => $gateway instanceof TenantSsrGateway
-            ? $gateway
-            : new TenantSsrGateway($gateway));
+        $gateway = interface_exists(DisablesSsr::class) && interface_exists(ExcludesSsrPaths::class) && interface_exists(ConfiguresSsrRequests::class)
+            ? TenantSsrGatewayWithOptions::class
+            : TenantSsrGateway::class;
+
+        $this->app->extend(Gateway::class, fn (Gateway $inner) => $inner instanceof TenantSsrGateway
+            ? $inner
+            : new $gateway($inner));
+    }
+
+    /**
+     * Load in full the Inertia visits from or to another tenant (see
+     * TenantResponseFactory). An app with its own factory keeps it.
+     */
+    protected function registerInertiaTenantVersion(): void
+    {
+        if (! class_exists(ResponseFactory::class)) {
+            return;
+        }
+
+        $this->app->extend(ResponseFactory::class, fn (ResponseFactory $factory) => $factory::class === ResponseFactory::class
+            ? TenantResponseFactory::from($factory)
+            : $factory);
     }
 
     public function bootingPackage(): void
@@ -244,7 +270,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         Event::listen(CommandStarting::class, function (CommandStarting $event) {
             if ($event->command === 'wayfinder:generate') {
-                $this->app->make(WayfinderIntegration::class)->hideTenantSegment($this->app->make(Router::class));
+                $integration = $this->app->make(WayfinderIntegration::class);
+                $integration->hideTenantSegment($this->app->make(Router::class));
+                $integration->readGeneratedFilesUnpatched($this->app->make(ConsoleKernel::class)->all()['wayfinder:generate'] ?? null);
             }
         });
 

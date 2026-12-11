@@ -1,9 +1,12 @@
 <?php
 
 use Bit16\EasyMultitenancy\Exceptions\WayfinderPatchException;
+use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
 use Bit16\EasyMultitenancy\Tests\WayfinderTestCase;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
@@ -17,6 +20,22 @@ function generateWayfinder(string $path): int
     $options = Artisan::all()['wayfinder:generate']->getDefinition()->hasOption('with-form') ? ['--with-form' => true] : [];
 
     return Artisan::call('wayfinder:generate', ['--path' => $path, ...$options]);
+}
+
+/**
+ * Run the command again as "npm run dev" does, in a new process: the command
+ * of Wayfinder 0.1 keeps the folder it wrote last, and would start the next
+ * run in it.
+ */
+function generateAgainAsANewProcess(string $path): int
+{
+    $command = Artisan::all()['wayfinder:generate'];
+
+    if (property_exists($command, 'pathDirectory')) {
+        (fn () => $this->pathDirectory = 'actions')->call($command);
+    }
+
+    return generateWayfinder($path);
 }
 
 /** @return array<string, string> */
@@ -80,6 +99,61 @@ it('links the tenant of the page in the browser', function () {
     ]);
 })->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
 
+it('keeps central and tenant routes on the same path apart', function () {
+    expect(generateWayfinder($this->generatedPath))->toBe(0);
+
+    $calls = [
+        'central_about' => ['routes/index.ts', 'm.about().url'],
+        'central_about_definition' => ['routes/index.ts', 'm.about.definition.url'],
+        'tenant_about' => ['routes/team/index.ts', 'm.about().url'],
+        'tenant_about_definition' => ['routes/team/index.ts', 'm.about.definition.url'],
+        'tenant_about_form' => ['routes/team/index.ts', 'm.about.form().action'],
+        'central_pricing' => ['routes/index.ts', 'm.pricing().url'],
+        'tenant_subscribe' => ['routes/index.ts', 'm.subscribe().url'],
+    ];
+
+    expect($this->runGenerated($calls, 'acme'))->toBe([
+        'central_about' => '/about',
+        'central_about_definition' => '/about',
+        'tenant_about' => '/acme/about',
+        'tenant_about_definition' => '/about',
+        'tenant_about_form' => '/acme/about',
+        'central_pricing' => '/pricing',
+        'tenant_subscribe' => '/acme/pricing',
+    ])->and($this->runGenerated($calls, null, browser: false))->toMatchArray([
+        'central_about' => '/about',
+        'tenant_about' => '/__em_tenant__/about',
+    ])->and($this->runGenerated($calls, null))->toMatchArray([
+        'central_about' => '/about',
+        'tenant_about' => '/about',
+    ]);
+})->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
+
+it('keeps central and tenant routes on the same path apart with a forced root URL', function () {
+    URL::forceRootUrl('https://app.test/shop');
+
+    expect(generateWayfinder($this->generatedPath))->toBe(0);
+
+    expect($this->runGenerated([
+        'central_about' => ['routes/index.ts', 'm.about().url'],
+        'tenant_about' => ['routes/team/index.ts', 'm.about().url'],
+        'login' => ['routes/index.ts', 'm.login().url'],
+    ], 'acme'))->toBe([
+        'central_about' => 'https://app.test/shop/about',
+        'tenant_about' => 'https://app.test/shop/acme/about',
+        'login' => 'https://app.test/shop/acme/login',
+    ]);
+})->skip(fn () => ! WayfinderTestCase::nodeIsAvailableForTests(), 'Node 23+ is needed to run the generated TypeScript.');
+
+it('fails loudly on a tenant route it cannot tell from a central route', function () {
+    // Both on a domain of their own: the copy of the tenant route without its
+    // segment is the central route.
+    Route::domain('admin.test')->middleware(['web', 'tenant'])->get('{tenant}/reports', fn () => 'tenant reports')->name('tenant.reports');
+    Tenant::centralRoutes(fn () => Route::domain('admin.test')->middleware('web')->get('reports', fn () => 'central reports')->name('central.reports'));
+
+    generateWayfinder($this->generatedPath);
+})->throws(WayfinderPatchException::class, 'could not add the tenant to the generated routes: the tenant route tenant.reports and the central route central.reports');
+
 it('prefixes the tenant even when it is named like the first segment of a route', function () {
     generateWayfinder($this->generatedPath);
 
@@ -119,6 +193,34 @@ it('patches each generated file once', function () {
     expect(generatedFiles($this->generatedPath))->toBe($patched)
         ->and(substr_count($patched['routes/index.ts'], 'login.url = __emWithTenantUrl(login.url)'))->toBe(1)
         ->and(substr_count($patched['wayfinder/index.ts'], 'export const withTenantPrefix'))->toBe(1);
+});
+
+it('leaves unchanged files alone when generating again, as Wayfinder does (npm run dev)', function () {
+    generateWayfinder($this->generatedPath);
+    $patched = generatedFiles($this->generatedPath);
+
+    foreach (File::allFiles($this->generatedPath) as $file) {
+        touch($file->getPathname(), 1_000_000);
+    }
+
+    clearstatcache();
+    generateAgainAsANewProcess($this->generatedPath);
+    clearstatcache();
+
+    foreach (File::allFiles($this->generatedPath) as $file) {
+        expect([$file->getRelativePathname(), $file->getMTime()])->toBe([$file->getRelativePathname(), 1_000_000]);
+    }
+
+    expect(generatedFiles($this->generatedPath))->toBe($patched);
+
+    // A changed route is written again, with the tenant.
+    app(Router::class)->getRoutes()->getByName('login')->setUri('{tenant}/sign-in');
+    generateAgainAsANewProcess($this->generatedPath);
+    clearstatcache();
+
+    expect(File::lastModified($this->generatedPath.'/routes/index.ts'))->not->toBe(1_000_000)
+        ->and(File::get($this->generatedPath.'/routes/index.ts'))->toContain("url: '/sign-in'")->toContain('login.url = __emWithTenantUrl(login.url)')
+        ->and(File::lastModified($this->generatedPath.'/routes/passkey/index.ts'))->toBe(1_000_000);
 });
 
 it('keeps the package tenant picker out of the generated actions', function () {

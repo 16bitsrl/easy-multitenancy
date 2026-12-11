@@ -75,7 +75,7 @@ it('flags tenants named like the first segment of the app routes', function () {
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
         ->expectsOutputToContain('Tenants named like a path the app serves')
-        ->expectsOutputToContain('dashboard')
+        ->expectsOutputToContain("in it, url('/dashboard/x') and redirect('/dashboard/x') give /dashboard/x instead of /dashboard/dashboard/x")
         ->assertExitCode(1);
 });
 
@@ -87,6 +87,68 @@ it('notes that broadcast channels now belong to tenants in apps with channels', 
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
         ->expectsOutputToContain('Tenant::channel(')
+        ->assertExitCode(0);
+});
+
+function appUsingEcho(string $path, array $files = []): void
+{
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    app()->setBasePath($path);
+    file_put_contents($path.'/package.json', json_encode(['dependencies' => ['@laravel/echo-react' => '^2.0', 'laravel-echo' => '^2.0', 'pusher-js' => '^8.4']]));
+
+    foreach ($files as $file => $content) {
+        @mkdir(dirname($path.'/'.$file), 0755, true);
+        file_put_contents($path.'/'.$file, $content);
+    }
+}
+
+it('flags apps using Echo with channel names the package cannot give the tenant to', function () {
+    appUsingEcho($this->tenantPath);
+    config()->set('broadcasting.default', 'ably');
+    config()->set('broadcasting.connections.ably', ['driver' => 'ably', 'key' => 'key']);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Echo listens to channels without the tenant')
+        ->expectsOutputToContain('@laravel/echo-react, laravel-echo, pusher-js')
+        ->expectsOutputToContain("Tenant::channel('orders.1')")
+        ->assertExitCode(1);
+});
+
+it('notes what Echo keeps doing in apps broadcasting with Pusher or Reverb', function () {
+    appUsingEcho($this->tenantPath);
+    config()->set('broadcasting.default', 'reverb');
+    config()->set('broadcasting.connections.reverb', ['driver' => 'reverb', 'key' => 'reverb-key']);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Echo keeps the channel names of the app on tenant pages')
+        ->expectsOutputToContain('Vite::useCspNonce()')
+        ->assertExitCode(0);
+
+    // Without the script of tenant pages.
+    config()->set('easy-multitenancy.broadcasting.echo_script', false);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Echo listens to channels without the tenant')
+        ->assertExitCode(1);
+});
+
+it('notes Echo only when the frontend names the channels of the tenant itself', function () {
+    appUsingEcho($this->tenantPath, ['resources/js/app.tsx' => "useEcho(document.querySelector('meta[name=\"easy-multitenancy-tenant\"]').content + '.orders.1')"]);
+    config()->set('broadcasting.default', 'log');
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->doesntExpectOutputToContain('Echo listens to channels without the tenant')
+        ->expectsOutputToContain('names the channels of the tenant itself')
+        ->assertExitCode(0);
+});
+
+it('leaves apps without Echo alone', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    $this->app->setBasePath($this->tenantPath);
+    file_put_contents($this->tenantPath.'/package.json', json_encode(['dependencies' => ['react' => '^19']]));
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->doesntExpectOutputToContain('Echo')
         ->assertExitCode(0);
 });
 

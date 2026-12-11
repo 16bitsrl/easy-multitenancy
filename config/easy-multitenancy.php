@@ -122,9 +122,19 @@ return [
 
     'broadcasting' => [
         // Broadcast the events of each tenant on its own channels
-        // ("private-tenant.acme.orders.1") and authorize, in a tenant, only
+        // ("private-tenant@acme.orders.1") and authorize, in a tenant, only
         // the channels of that tenant. Public channels stay public.
         'tenant_channels' => env('TENANT_BROADCASTING_CHANNELS', true),
+
+        // The start of the channel names of every tenant, before the tenant
+        // and a dot. Outside tenants, channels starting with it are refused.
+        'channel_prefix' => env('TENANT_BROADCASTING_CHANNEL_PREFIX', 'tenant@'),
+
+        // With a Pusher or Reverb connection, a small script on tenant pages
+        // lets Echo keep the names of the app without tenants: on the
+        // WebSocket of the app's key it adds the tenant to the channels, and
+        // sends the channel authorizations to the tenant.
+        'echo_script' => env('TENANT_BROADCASTING_ECHO_SCRIPT', true),
     ],
 
     'seeders' => [

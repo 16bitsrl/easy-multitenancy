@@ -25,4 +25,9 @@ class WayfinderPatchException extends RuntimeException
     {
         return new self(__('easy-multitenancy::wayfinder.segment_left', ['file' => $file, 'url' => $url]));
     }
+
+    public static function ambiguous(string $tenantRoute, string $centralRoute): self
+    {
+        return new self(__('easy-multitenancy::wayfinder.ambiguous', ['tenant' => $tenantRoute, 'central' => $centralRoute]));
+    }
 }
