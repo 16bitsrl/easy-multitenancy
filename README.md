@@ -744,6 +744,8 @@ Laravel's Inertia starter kits work in tenants without changing a file of the ap
   state, and one SSR server serves every tenant. Tenant URLs in the props are rendered like the page
   URL, so active links match during rendering too. If the app replaces the package's SSR gateway, the
   package still puts the tenant in the links of the HTML and logs a warning once.
+  Inertia 3.0 to 3.5.1 reuse the first server-rendered page of an application instance, so a test
+  rendering pages of two tenants gets the first one twice: use Inertia 3.5.2 or later.
 - **Passkeys.** `@laravel/passkeys` calls fixed paths (`/user/passkeys`, `/passkeys/login`...). When
   `laravel/passkeys` is installed, tenant pages get a small inline script that sends only those
   same-origin requests to the tenant. With a Content Security Policy, call `Vite::useCspNonce()`: the

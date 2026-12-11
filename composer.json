@@ -21,7 +21,7 @@
         "spatie/laravel-package-tools": "^1.16"
     },
     "require-dev": {
-        "inertiajs/inertia-laravel": "^3.0",
+        "inertiajs/inertia-laravel": "^3.5.2",
         "larastan/larastan": "^3.0",
         "laravel/cashier": "^16.12",
         "laravel/octane": "^2.27",
@@ -31,7 +31,7 @@
         "laravel/sanctum": "^4.0",
         "laravel/scout": "^11.11",
         "laravel/wayfinder": "^0.1.23",
-        "livewire/livewire": "^4.0",
+        "livewire/livewire": "^4.4.12",
         "nunomaduro/collision": "^8.8",
         "orchestra/testbench": "^11.0",
         "pestphp/pest": "^4.0",

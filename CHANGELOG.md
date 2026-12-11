@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1 - Unreleased
+
+- Inertia SSR: with `inertiajs/inertia-laravel` 3.0 to 3.5.1, Inertia reuses the first server-rendered page of an application instance, so a test rendering pages of two tenants with SSR gets the first tenant's HTML twice (each request of a web server has its own instance and is not affected). Inertia 3.5.2 fixes it; the package now runs its tests with Inertia 3.5.2 or later.
+- The package runs its tests with `livewire/livewire` 4.4.12 or later, which binds a component to the update URL it was rendered with. Apps are not affected: the package does not require Livewire, and refuses updates of a page of another tenant with earlier versions too.
+
 ## 2.0.0 - 2026-12-11
 
 See [UPGRADE.md](UPGRADE.md#from-1x-to-20) and run `php artisan tenant:upgrade-check` to find what your app needs to change: it fails on what must be fixed and notes the rest.
