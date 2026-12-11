@@ -1,0 +1,165 @@
+<?php
+
+use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Tests\Fixtures\RecordGlobalJob;
+use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
+use Illuminate\Console\Application;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Testing\WithConsoleEvents;
+use Illuminate\Support\ProcessUtils;
+
+/*
+ * In the app before the package, every scheduled task worked on the app's
+ * database, which is now the database of each tenant: schedule:run runs them
+ * in every tenant. Tasks of the infrastructure (queues, Horizon, backups...)
+ * and tasks marked with inCentral() run once, outside tenants.
+ */
+
+// The schedule is set up when a schedule:* command starts, as in a real console run.
+uses(WithConsoleEvents::class);
+
+beforeEach(function () {
+    config()->set('cache.default', 'array');
+    $this->createTenant('acme');
+    $this->createTenant('globex');
+
+    $this->seen = [];
+});
+
+function schedule(): Schedule
+{
+    return app(Schedule::class);
+}
+
+it('runs scheduled callbacks in every tenant', function () {
+    schedule()->call(fn () => $this->seen[] = Tenant::current() ?? 'central')->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['acme', 'globex'])
+        ->and(Tenant::current())->toBeNull();
+});
+
+it('runs callbacks marked as central once outside tenants', function () {
+    schedule()->call(fn () => $this->seen[] = Tenant::current() ?? 'central')->everyMinute()->inCentral();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['central']);
+});
+
+it('dispatches scheduled jobs in every tenant, global jobs once', function () {
+    config()->set('queue.default', 'sync');
+    schedule()->job(new RecordTenantJob())->everyMinute();
+    schedule()->job(new RecordGlobalJob())->everyMinute();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect(RecordTenantJob::$seen)->toBe(['acme', 'globex'])
+        ->and(RecordGlobalJob::$seen)->toBe([null]);
+});
+
+it('keeps running in the other tenants when a callback fails in one, and reports the failure', function () {
+    schedule()->call(function () {
+        $this->seen[] = Tenant::current();
+
+        throw_if(Tenant::current() === 'acme', new RuntimeException('failed in acme'));
+    })->everyMinute()->name('flaky');
+
+    $this->artisan('schedule:run');
+
+    expect($this->seen)->toBe(['acme', 'globex']);
+});
+
+it('runs scheduled artisan commands through tenant:run, central ones as they are', function () {
+    $tenantCommand = schedule()->command('cachet:publish-scheduled', ['--model' => 'App\Models\Incident'])->everyMinute();
+    $central = schedule()->command('queue:prune-failed')->daily();
+    $marked = schedule()->command('reports:send')->daily()->inCentral();
+    $shell = schedule()->exec('touch /tmp/never')->daily();
+    $explicit = schedule()->command('tenant:run "reports:send"')->daily();
+
+    $this->artisan('schedule:list')->assertExitCode(0);
+
+    $inner = "cachet:publish-scheduled --model='App\\Models\\Incident'";
+
+    expect($tenantCommand->command)->toBe(Application::formatCommandString('tenant:run '.ProcessUtils::escapeArgument($inner)))
+        ->and($central->command)->toBe(Application::formatCommandString('queue:prune-failed'))
+        ->and($marked->command)->toBe(Application::formatCommandString('reports:send'))
+        ->and($shell->command)->toBe('touch /tmp/never')
+        ->and($explicit->command)->toBe(Application::formatCommandString('tenant:run "reports:send"'));
+
+    // Another schedule:* command (schedule:finish of a background task) sees
+    // the same command, and so the same mutex.
+    $mutex = $tenantCommand->mutexName();
+    $this->artisan('schedule:list')->assertExitCode(0);
+
+    expect($tenantCommand->mutexName())->toBe($mutex);
+});
+
+it('runs a scheduled artisan command in a process for every tenant', function () {
+    $log = $this->tenantPath.'/schedule.log';
+    // The command runs in a process of its own, which finds the tenants of
+    // this test through the environment.
+    putenv('TENANT_DB_PATH='.$this->tenantPath);
+    $_SERVER['TENANT_DB_PATH'] = $this->tenantPath;
+
+    try {
+        schedule()->command('env')->everyMinute()->sendOutputTo($log);
+
+        $this->artisan('schedule:run')->assertExitCode(0);
+    } finally {
+        putenv('TENANT_DB_PATH');
+        unset($_SERVER['TENANT_DB_PATH']);
+    }
+
+    expect(file_get_contents($log))
+        ->toContain("Running in tenant 'acme'")
+        ->toContain("Running in tenant 'globex'")
+        ->toContain('The application environment is');
+});
+
+it('runs a command of the infrastructure in every tenant when marked', function () {
+    $event = schedule()->command('cache:prune-stale-tags')->hourly()->everyTenant();
+    $central = schedule()->command('queue:prune-batches')->daily()->everyTenant()->inCentral();
+
+    $this->artisan('schedule:list')->assertExitCode(0);
+
+    expect($event->command)->toBe(Application::formatCommandString("tenant:run 'cache:prune-stale-tags'"))
+        ->and($central->command)->toBe(Application::formatCommandString('queue:prune-batches'));
+});
+
+it('leaves the schedule as it is when tenant scheduling is turned off', function () {
+    config()->set('easy-multitenancy.schedule.tenant_aware', false);
+    schedule()->call(fn () => $this->seen[] = Tenant::current() ?? 'central')->everyMinute();
+    $command = schedule()->command('reports:send')->daily();
+
+    $this->artisan('schedule:run')->assertExitCode(0);
+
+    expect($this->seen)->toBe(['central'])
+        ->and($command->command)->toBe(Application::formatCommandString('reports:send'));
+});
+
+it('notes in tenant:upgrade-check where the scheduled tasks run', function () {
+    schedule()->command('reports:send')->daily();
+    schedule()->command('queue:prune-failed')->daily();
+    schedule()->call(fn () => null)->daily()->name('cleanup')->inCentral();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain('Scheduled tasks now run in every tenant')
+        ->expectsOutputToContain('reports:send')
+        ->doesntExpectOutputToContain('2>&1')
+        ->doesntExpectOutputToContain('queue:prune-failed')
+        ->doesntExpectOutputToContain('cleanup')
+        ->assertExitCode(0);
+});
+
+it('names once in tenant:upgrade-check the scheduled jobs of the same class', function () {
+    schedule()->job(new RecordTenantJob())->daily();
+    schedule()->job(new RecordTenantJob())->hourly();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath]])
+        ->expectsOutputToContain(RecordTenantJob::class.' (2 tasks)')
+        ->assertExitCode(0);
+});

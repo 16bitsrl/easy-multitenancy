@@ -26,9 +26,12 @@ use Illuminate\Support\Facades\Facade;
  * @method static void delete(string $tenant, bool $withFiles = false)
  * @method static void rename(string $from, string $to)
  * @method static void forget(bool $keepOpenTransaction = false)
+ * @method static void forgetKeepingConfiguration()
  * @method static string baseCookiePath()
  * @method static void scopeQueuedRememberCookies()
  * @method static void flushSessionState()
+ * @method static array<int, string> tenantDisks()
+ * @method static bool holdsAppFiles(array<string, mixed> $disk)
  *
  * @see \Bit16\EasyMultitenancy\Managers\TenantManager
  */

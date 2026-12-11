@@ -68,6 +68,6 @@ it('signs the script with the nonce of the content security policy', function ()
 });
 
 it('adds the script to tenant pages only', function () {
-    $this->get('/passkey-page')->assertNotFound();
+    $this->get('/passkey-page')->assertRedirect('http://localhost?to=%2Fpasskey-page');
     $this->getJson('/acme/passkeys/login/options')->assertDontSee('<script', false);
 });

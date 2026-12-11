@@ -98,6 +98,15 @@ otherwise port the customisations onto the current package view.
   tenants).
 - Failed seeders are reported with a failure exit code instead of an exception; streamed responses run
   in the tenant; the tenant middleware is a Livewire persistent middleware.
+- `api/*` is a tenant route now (`/{tenant}/api/...`). Clients calling `/api/...` must add the tenant;
+  Sanctum tokens issued in the central database must be issued again per tenant. To keep an API central,
+  ask the user, then use `Tenant::centralRoutes()` or add `'api/*'` to `routes.excluded_patterns`. Fix
+  `$request->is('api/*')` checks flagged by the check (`expectsJson()` or `is('*/api/*')`).
+- `schedule:run` runs tasks in every tenant; mark the ones that must run once with `->inCentral()`.
+- Scout indexes are per tenant: run the `tenant:run "scout:import ..."` commands the check prints.
+- Other local disks in `storage/` or with a `url` get tenant folders: move existing files (ask the user
+  first, they are production data).
+- Jobs queued before installing have no tenant: let the queue drain first.
 
 ## 5. Verify
 

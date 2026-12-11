@@ -23,6 +23,10 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Once;
+use Illuminate\Support\Facades\Facade;
+use Illuminate\Support\Testing\Fakes\Fake;
+use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Str;
 use WeakMap;
 use Closure;
@@ -42,6 +46,18 @@ class TenantManager
      * @var array<string, mixed>
      */
     protected array $snapshot = [];
+
+    /**
+     * The whole configuration as it was before entering the tenant, put back
+     * when the tenant is left or another one is entered: what a tenant sets at
+     * runtime (a mail sender read from its settings, an API key) must not
+     * reach the next context of a process serving many (queue workers,
+     * Octane, tenant:run). Arrays are copied on write: keeping it costs
+     * nothing until the configuration changes.
+     *
+     * @var array<string, mixed>|null
+     */
+    protected ?array $configuration = null;
 
     /**
      * Disks replaced with Storage::fake(), by name: the folder of the fake, the
@@ -106,8 +122,20 @@ class TenantManager
         $this->ensureNoTransactionOfAnotherTenant($tenant, $database);
 
         try {
+            $previous = $this->currentTenant;
+
             $this->currentTenant = $tenant;
             $this->currentDatabase = $database;
+
+            if ($previous !== $tenant) {
+                $this->leaveContextState();
+
+                // Entered from another tenant: start from the configuration
+                // from before it, as when entered from the central context.
+                if ($previous !== null) {
+                    $this->restoreConfiguration();
+                }
+            }
 
             $this->switchDatabase($tenant, $database);
 
@@ -162,6 +190,8 @@ class TenantManager
 
         $this->scopeCacheStores($tenant, $connection);
 
+        $this->scopeSearchIndexes($tenant);
+
         if (config('easy-multitenancy.session.suffix_enabled', true)) {
             $this->setSessionSuffix($tenant);
             $this->setCookiePath($tenant);
@@ -197,6 +227,53 @@ class TenantManager
     }
 
     /**
+     * Drop what the app memoized in the context being left: values of once()
+     * computed there would be served to the next tenant by a process serving
+     * many (queue workers, Octane, tenant:run).
+     */
+    protected function leaveContextState(): void
+    {
+        Once::flush();
+
+        $this->forgetMailers();
+    }
+
+    /**
+     * Mailers are built from the configuration of the context that first used
+     * them (sender, transport credentials), and kept: an app reading them from
+     * the settings of a tenant (Cachet sets them once the mail manager is
+     * resolved) would send the mail of the next tenants with them. Let the
+     * next context build its own. Fakes from tests are kept.
+     */
+    protected function forgetMailers(): void
+    {
+        $app = app();
+
+        if ($app->resolved('mail.manager') && ! $app->make('mail.manager') instanceof Fake) {
+            $app->forgetInstance('mail.manager');
+            Facade::clearResolvedInstance('mail.manager');
+        }
+
+        // Notification channels hold the mail manager they were built with.
+        if ($app->resolved(ChannelManager::class) && ! ($channels = $app->make(ChannelManager::class)) instanceof Fake) {
+            $channels->forgetDrivers();
+        }
+    }
+
+    /**
+     * Put back the configuration from before the tenant was entered.
+     */
+    protected function restoreConfiguration(): void
+    {
+        if ($this->configuration === null) {
+            return;
+        }
+
+        // Replaced whole: keys a tenant added must go too.
+        (fn (array $items) => $this->items = $items)->call(app('config'), $this->configuration);
+    }
+
+    /**
      * Snapshot the pristine framework state once, before any mutation.
      */
     protected function captureSnapshot(): void
@@ -206,6 +283,8 @@ class TenantManager
         }
 
         $connection = config('easy-multitenancy.database.connection', 'tenant');
+
+        $this->configuration = app('config')->all();
 
         $this->snapshot = [
             'database.default' => config('database.default'),
@@ -218,6 +297,10 @@ class TenantManager
             'session.connection' => config('session.connection'),
             'cache.stores' => config('cache.stores'),
         ];
+
+        if (is_array(config('scout'))) {
+            $this->snapshot['scout.prefix'] = config('scout.prefix');
+        }
     }
 
     /**
@@ -377,6 +460,33 @@ class TenantManager
         }
 
         $this->arrayStores[$store] = $state;
+    }
+
+    /**
+     * Give each tenant its own search indexes (Laravel Scout): the index
+     * names get the tenant after the app's prefix ("acme_posts"), so engines
+     * keeping indexes by name, on a server or in files, keep each tenant's
+     * apart. Engines already created read their settings in the previous
+     * context: they are created again.
+     */
+    protected function scopeSearchIndexes(string $tenant): void
+    {
+        if (! array_key_exists('scout.prefix', $this->snapshot)) {
+            return;
+        }
+
+        Config::set('scout.prefix', $this->snapshot['scout.prefix'].$tenant.'_');
+
+        $this->forgetSearchEngines();
+    }
+
+    protected function forgetSearchEngines(): void
+    {
+        $manager = 'Laravel\Scout\EngineManager';
+
+        if (app()->resolved($manager)) {
+            app($manager)->forgetEngines();
+        }
     }
 
     /**
@@ -554,7 +664,7 @@ class TenantManager
     {
         $segment = $this->storageSegment($tenant);
 
-        foreach ((array) config('easy-multitenancy.storage.disks', ['local', 'public']) as $disk) {
+        foreach ($this->tenantDisks() as $disk) {
             $key = "filesystems.disks.{$disk}";
             $config = array_key_exists($key, $this->snapshot) ? $this->snapshot[$key] : config($key);
 
@@ -1029,9 +1139,55 @@ class TenantManager
         }
 
         return array_values(array_filter(
-            (array) config('easy-multitenancy.storage.disks', ['local', 'public']),
+            $this->tenantDisks(),
             fn ($disk) => is_array(config("filesystems.disks.{$disk}"))
         ));
+    }
+
+    /**
+     * The disks with a folder for each tenant: those listed in storage.disks
+     * and, unless storage.other_local_disks is off, the other local disks
+     * holding the app's files: in storage/, or building the URLs of their
+     * files (a "url" option). Other local disks hold files shipped with the
+     * code, or files in public/ whose URLs the app builds itself, which would
+     * not find them in a tenant folder: tenant:upgrade-check lists them.
+     *
+     * @return array<int, string>
+     */
+    public function tenantDisks(): array
+    {
+        $disks = array_values(array_filter((array) config('easy-multitenancy.storage.disks', ['local', 'public']), 'is_string'));
+
+        if (! config('easy-multitenancy.storage.other_local_disks', true)) {
+            return $disks;
+        }
+
+        // As configured by the app, before any tenant folder.
+        $configured = $this->configuration['filesystems']['disks'] ?? config('filesystems.disks');
+
+        foreach ((array) $configured as $name => $disk) {
+            if (is_string($name) && is_array($disk) && ! in_array($name, $disks, true) && $this->holdsAppFiles($disk)) {
+                $disks[] = $name;
+            }
+        }
+
+        return $disks;
+    }
+
+    /**
+     * Whether a disk is a local disk holding files of the app (see tenantDisks()).
+     *
+     * @param  array<string, mixed>  $disk
+     */
+    public function holdsAppFiles(array $disk): bool
+    {
+        if (($disk['driver'] ?? null) !== 'local') {
+            return false;
+        }
+
+        $root = rtrim((string) ($disk['root'] ?? storage_path('app')), '/').'/';
+
+        return str_starts_with($root, rtrim(storage_path(), '/').'/') || ! empty($disk['url']);
     }
 
     protected function storageSegment(string $tenant): string
@@ -1051,8 +1207,34 @@ class TenantManager
      */
     public function forget(bool $keepOpenTransaction = false): void
     {
+        $this->leave($keepOpenTransaction, restoreConfiguration: true);
+    }
+
+    /**
+     * Leave the tenant as forget() does, keeping the configuration the app
+     * changed in it: only what the package set is put back. The testing trait
+     * leaves the tenant a test acts as around each request, and the test's
+     * config() calls must still hold in the request and after it.
+     *
+     * @internal
+     */
+    public function forgetKeepingConfiguration(): void
+    {
+        $this->leave(false, restoreConfiguration: false);
+    }
+
+    protected function leave(bool $keepOpenTransaction, bool $restoreConfiguration): void
+    {
+        if ($this->currentTenant !== null) {
+            $this->leaveContextState();
+        }
+
         if (! empty($this->snapshot)) {
             $connection = config('easy-multitenancy.database.connection', 'tenant');
+
+            if ($restoreConfiguration) {
+                $this->restoreConfiguration();
+            }
 
             foreach ($this->snapshot as $key => $value) {
                 Config::set($key, $value);
@@ -1066,6 +1248,7 @@ class TenantManager
 
             // The configuration is back to the central one: so are the stores.
             $this->realignResolvedCacheStores(null);
+            $this->forgetSearchEngines();
 
             foreach (array_keys($this->snapshot) as $key) {
                 if (str_starts_with($key, 'filesystems.disks.')) {
@@ -1080,6 +1263,7 @@ class TenantManager
             $this->diskContext = '';
 
             $this->snapshot = [];
+            $this->configuration = null;
         }
 
         $this->currentTenant = null;

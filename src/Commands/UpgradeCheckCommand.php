@@ -4,9 +4,13 @@ namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
+use Bit16\EasyMultitenancy\Scheduling\TenantSchedule;
+use Illuminate\Console\Application;
+use Illuminate\Console\Scheduling\Schedule;
 use Closure;
 use Illuminate\Console\Command;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\View\FileViewFinder;
 use ReflectionFunction;
@@ -43,6 +47,11 @@ class UpgradeCheckCommand extends Command
         $this->checkCentralAppRoot();
         $this->checkTenantAppRoot();
         $this->checkBroadcastChannels();
+        $this->checkApiRoutes();
+        $this->checkSchedule();
+        $this->checkSearchIndexes();
+        $this->checkLocalDisks();
+        $this->checkQueuedJobs();
 
         if ($this->notes !== []) {
             $this->components->warn('Behaviour changes to check (nothing to fix)');
@@ -161,6 +170,7 @@ class UpgradeCheckCommand extends Command
             "/getDefaultParameters\\(\\s*\\)\\s*\\[\\s*['\"]{$parameter}['\"]\\s*\\]/" => 'reads the tenant from the URL defaults, which no longer hold it: use Tenant::current()',
             "/disk\\(\\s*['\"]tenant['\"]\\s*\\)/" => 'uses the removed "tenant" disk: use the disks listed in storage.disks, they are tenant-scoped',
             '/\b(shouldRestoreTenant|restoreTenant|cleanupTenant)\s*\(/' => 'calls a removed QueueTenantInjector method: use beginJob() / endJob()',
+            '/(?:\brequest\(\)\s*->|\$request\s*->|\bRequest::)\s*is\(\s*[\'"](?!\*)/' => 'compares the request path, which in a tenant starts with the tenant ("acme/api/users"): add the pattern with the tenant segment ("api/*", "*/api/*"), or use routeIs()',
         ];
 
         foreach ($this->scanPaths() as $directory) {
@@ -298,6 +308,180 @@ class UpgradeCheckCommand extends Command
         }
 
         $this->notes[] = 'Events broadcast in a tenant now go to the channels of that tenant ("private-orders.1" becomes "private-tenant.acme.orders.1"), authorized at /{tenant}/broadcasting/auth only. Subscribe in the frontend to the name given by Tenant::channel(\'orders.1\'), with the authorization endpoint of the tenant.';
+    }
+
+    /**
+     * Before v1.2 the default config excluded "api/*" from tenant prefixing:
+     * the app's API answered outside tenants, on the central database, while
+     * url('/') in a tenant page, from which a frontend builds the API URLs,
+     * has the tenant. It is now served in each tenant.
+     */
+    protected function checkApiRoutes(): void
+    {
+        $tenant = [];
+        $central = [];
+
+        foreach (app('router')->getRoutes()->getRoutes() as $route) {
+            $uri = ltrim($route->uri(), '/');
+            $parameter = TenantParameter::of($route);
+
+            if ($parameter !== null) {
+                $rest = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/?#', '', $uri);
+
+                if ($rest === 'api' || str_starts_with($rest, 'api/')) {
+                    $tenant[] = '/'.$uri;
+                }
+            } elseif ($route->getAction('central') !== true && ($uri === 'api' || str_starts_with($uri, 'api/'))) {
+                $central[] = '/'.$uri;
+            }
+        }
+
+        if ($tenant !== []) {
+            $this->notes[] = 'The routes of the app\'s API are now served in each tenant, at /{tenant}/api/... (before v1.2 "api/*" was excluded from tenants, and they read the central database): '.$this->listOf($tenant).'. API clients call them with the tenant in the URL and authenticate with the tokens of that tenant (Sanctum keeps them in the tenant database). To keep an API central, register it with Tenant::centralRoutes() or add \'api/*\' to routes.excluded_patterns.';
+        }
+
+        $patterns = (array) config('easy-multitenancy.routes.excluded_patterns', []);
+
+        if ($central !== [] && array_intersect(['api/*', 'api*'], $patterns) !== []) {
+            $this->notes[] = 'routes.excluded_patterns keeps "api/*" central (the default before v1.2): '.$this->listOf($central).' read the central database, also when a tenant page calls them, and url(\'/\') in a tenant page has the tenant (/acme/api/... answers 404). Remove \'api/*\' from config/easy-multitenancy.php to serve the API in each tenant.';
+        }
+    }
+
+    /**
+     * Before v1.2 schedule:run ran every task once, on the central database.
+     */
+    protected function checkSchedule(): void
+    {
+        if (! config('easy-multitenancy.schedule.tenant_aware', true)) {
+            return;
+        }
+
+        $placement = app(TenantSchedule::class);
+        $prefix = Application::formatCommandString('');
+        $tasks = [];
+
+        foreach (app(Schedule::class)->events() as $event) {
+            if ($placement->runsInEveryTenant($event)) {
+                $summary = (string) ($event->description ?? $event->command ?? $event->getSummaryForDisplay());
+                $tasks[] = str_starts_with($summary, $prefix) ? substr($summary, strlen($prefix)) : $summary;
+            }
+        }
+
+        // Jobs are named after their class: several of a class read as one.
+        $counts = array_count_values($tasks);
+        $tasks = array_map(
+            fn (string $task, int $count) => $count > 1 ? $task.' ('.$count.' tasks)' : $task,
+            array_keys($counts),
+            $counts,
+        );
+
+        if ($tasks !== []) {
+            $this->notes[] = 'Scheduled tasks now run in every tenant (schedule:run runs Artisan commands through tenant:run, callbacks and jobs in each tenant): '.$this->listOf($tasks).'. Before v1.2 they ran once, on the central database. Mark with ->inCentral() a task that must run once: one working on central data, or looping over the tenants itself.';
+        }
+    }
+
+    /**
+     * Before v1.2 every tenant wrote to the same search indexes of Laravel
+     * Scout; they now have the tenant in their name.
+     */
+    protected function checkSearchIndexes(): void
+    {
+        if (! is_array(config('scout')) || in_array(config('scout.driver'), [null, 'null', 'database', 'collection'], true)) {
+            return;
+        }
+
+        $models = [];
+
+        foreach ($this->scanPaths() as $directory) {
+            foreach (File::allFiles($directory) as $file) {
+                $code = $file->getExtension() === 'php' ? $file->getContents() : '';
+
+                if (str_contains($code, 'Laravel\\Scout\\Searchable')
+                    && preg_match('/^namespace\s+([^;]+);/m', $code, $namespace)
+                    && preg_match('/^(?:final\s+|abstract\s+|readonly\s+)*class\s+(\w+)/m', $code, $class)) {
+                    $models[] = $namespace[1].'\\'.$class[1];
+                }
+            }
+        }
+
+        $import = $models === []
+            ? 'php artisan tenant:run "scout:import \'App\\Models\\Post\'"'
+            : implode(', ', array_map(fn ($model) => 'php artisan tenant:run "scout:import \''.$model.'\'"', $models));
+
+        $this->notes[] = 'Search indexes are now kept for each tenant (Scout\'s prefix gets the tenant: "acme_posts"); before v1.2 the tenants shared them. Import the indexes of every tenant: '.$import.'. The old shared indexes can then be flushed.';
+    }
+
+    /**
+     * Before v1.2 only the disks listed in storage.disks had a folder for
+     * each tenant; the other local disks holding the app's files have one too.
+     */
+    protected function checkLocalDisks(): void
+    {
+        if (! config('easy-multitenancy.storage.suffix_enabled', true)) {
+            return;
+        }
+
+        $listed = (array) config('easy-multitenancy.storage.disks', ['local', 'public']);
+        $scoped = Tenant::tenantDisks();
+        $added = [];
+        $shared = [];
+
+        foreach ((array) config('filesystems.disks') as $name => $disk) {
+            if (! is_array($disk) || ($disk['driver'] ?? null) !== 'local' || in_array($name, $listed, true)) {
+                continue;
+            }
+
+            if (in_array($name, $scoped, true)) {
+                $added[] = $name;
+            } else {
+                $shared[] = $name;
+            }
+        }
+
+        if ($added !== []) {
+            $this->notes[] = 'The local disks '.implode(', ', $added).' now have a folder for each tenant (tenants/{tenant}); before v1.2 the tenants shared them. Files the tenants wrote there before stay at the root of the disk, where tenants no longer find them: move each tenant\'s files into its folder, or set storage.other_local_disks to false.';
+        }
+
+        if ($shared !== []) {
+            $this->notes[] = 'These local disks are shared by every tenant: '.implode(', ', $shared).'. They are outside storage/ and do not build the URLs of their files (no "url" option). If tenants keep files there, give the disk a "url", build its URLs with Storage::disk()->url(), and list it in storage.disks.';
+        }
+    }
+
+    /**
+     * Jobs queued before the package was installed carry no tenant: they run
+     * outside tenants, on the central database, and fail when they need a
+     * tenant (a signed URL of a tenant route). Only the database queue can be
+     * read here.
+     */
+    protected function checkQueuedJobs(): void
+    {
+        $name = config('queue.default');
+        $queue = is_string($name) ? config("queue.connections.{$name}") : null;
+
+        if (! is_array($queue) || ($queue['driver'] ?? null) !== 'database') {
+            return;
+        }
+
+        try {
+            $count = DB::connection($queue['connection'] ?? null)
+                ->table($queue['table'] ?? 'jobs')
+                ->where('payload', 'not like', '%"tenant_id"%')
+                ->count();
+        } catch (\Throwable) {
+            return;
+        }
+
+        if ($count > 0) {
+            $this->notes[] = ($count === 1 ? '1 job waiting in the queue "'.$name.'" has' : $count.' jobs waiting in the queue "'.$name.'" have').' no tenant: queued before the package was installed, or outside tenants, they run outside tenants, on the central database. Let the queue empty with the previous release before installing, or check that they need no tenant.';
+        }
+    }
+
+    /**
+     * @param  array<int, string>  $items
+     */
+    protected function listOf(array $items): string
+    {
+        return implode(', ', array_slice($items, 0, 5)).(count($items) > 5 ? ' and '.(count($items) - 5).' more' : '');
     }
 
     /**

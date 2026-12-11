@@ -12,6 +12,10 @@ A simple, drop-in Laravel package for database-per-tenant multitenancy using SQL
 - PHP 8.4 or later
 - Laravel 13
 
+If the app's `composer.json` pins an older PHP in `config.platform.php` (to stay installable on
+PHP 8.3, as Koel does), `composer require` refuses the package: raise the pin to 8.4 once the
+servers run it.
+
 Upgrading from 0.x? See [UPGRADE.md](UPGRADE.md) and run `php artisan tenant:upgrade-check`.
 
 ## Installation
@@ -29,16 +33,20 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
 
 - **Routes.** Every web route gets the `{tenant}` prefix, including the app's `/`, which becomes each
   tenant's root page (`/acme`). `/` itself serves the package's tenant picker, unless you declare a
-  central `/` with `Tenant::centralRoutes()`. API routes (`api/*`), `up`, Horizon, Telescope,
-  `/.well-known/*` and asset URLs (`*.js`, `*.css`) stay central. A route that already has its own
+  central `/` with `Tenant::centralRoutes()`. The API is a tenant route too (`/acme/api/...`), so
+  it works on the tenant's data. `up`, Horizon, Telescope, `/.well-known/*` and asset URLs (`*.js`,
+  `*.css`) stay central. A route that already has its own
   `{tenant}` parameter, such as a Filament panel with tenancy (`app/{tenant}`), keeps it and gets the
   tenant segment as `{_tenant}` (`/acme/app/{team}`).
 - **URLs.** `route()` and `url()` add the current tenant. Outside a tenant (a central page, a job
   without tenant), `route()` to a tenant page links the tenant picker, which continues to that page
   once the tenant is chosen (`/?to=%2Flogin`); `route('login', 'acme')` links acme's page.
 - **Data.** Each tenant has a SQLite database in `database/tenants`, migrated with the app's
-  migrations. Sessions, every cache store and the `local` and `public` disks are scoped to the tenant.
-  Queued jobs run in the tenant that dispatched them.
+  migrations. Sessions, every cache store, the `local` and `public` disks (and the app's other local
+  disks in `storage/`), Sanctum tokens and Scout indexes are scoped to the tenant. Queued jobs run in
+  the tenant that dispatched them, scheduled tasks in every tenant.
+- **Paths.** In a tenant the request path starts with the tenant (`acme/api/users`):
+  `$request->is('api/*')` no longer matches; `tenant:upgrade-check` flags these checks.
 - **Cookies.** The session, `XSRF-TOKEN` and remember-me cookies of a tenant use the tenant path
   (`/acme`, under the folder or prefix of the app's URLs), so one browser can stay logged in to
   several tenants. The app's own cookies keep their path.
@@ -90,6 +98,8 @@ return [
         'suffix_enabled' => env('TENANT_STORAGE_SUFFIX', true),
         'path' => env('TENANT_STORAGE_PATH', 'tenants'),
         'disks' => ['local', 'public'],
+        // Also the app's other local disks in storage/ or with a "url".
+        'other_local_disks' => env('TENANT_STORAGE_LOCAL_DISKS', true),
     ],
 
     'track_recent_tenants' => env('TENANT_TRACK_RECENT', false),
@@ -107,6 +117,16 @@ return [
         'excluded_jobs' => [],
         'excluded_patterns' => [],
         'exclusion_interface' => \Bit16\EasyMultitenancy\Contracts\GlobalJob::class,
+    ],
+
+    'schedule' => [
+        // Run scheduled tasks in every tenant; these commands run once, outside tenants.
+        'tenant_aware' => env('TENANT_SCHEDULE_AWARE', true),
+        'central_commands' => [
+            'tenant:*', 'schedule:*', 'queue:*', 'horizon:*', 'telescope:*', 'pulse:*',
+            'backup:*', 'octane:*', 'reverb:*', 'up', 'down', 'optimize*', 'config:*',
+            'route:*', 'view:*', 'event:*',
+        ],
     ],
 
     'broadcasting' => [
@@ -129,7 +149,6 @@ return [
             'up',
             'horizon*',
             'telescope*',
-            'api/*',
             '_debugbar/*',
             '_boost/*',
             'livewire-unit-test-endpoint/*',
@@ -228,12 +247,31 @@ php artisan tenant:run "reports:send --daily" --tenant=acme --tenant=globex
 ```
 
 The command runs once per tenant, with that tenant's database, cache and disks. If it fails in a
-tenant, the others still run and `tenant:run` exits with a failure listing them. It also works from
-the scheduler:
+tenant, the others still run and `tenant:run` exits with a failure listing them. The command is read
+as a shell reads it: quote arguments with spaces or backslashes
+(`tenant:run "scout:import 'App\Models\Post'"`).
+
+### Scheduled Tasks
+
+`schedule:run` runs the app's scheduled tasks in every tenant, including those registered by
+packages: Artisan commands through `tenant:run`, callbacks and jobs in each tenant in turn. Nothing
+to change in `routes/console.php` or in the crontab.
 
 ```php
-Schedule::command('tenant:run "reports:send --daily"')->dailyAt('07:00');
+Schedule::command('reports:send')->dailyAt('07:00');          // in every tenant
+Schedule::command('sitemap:generate')->daily()->inCentral();  // once, outside tenants
+Schedule::command('backup:clean')->daily()->everyTenant();    // central by default, here per tenant
 ```
+
+Commands of the infrastructure run once, outside tenants: those matching `schedule.central_commands`
+(`tenant:*`, `queue:*`, `horizon:*`, `backup:*`, `optimize`, `config:*`...), shell commands
+(`Schedule::exec()`) and jobs kept out of tenants (`GlobalJob`, `queue.excluded_jobs`). A task's
+filters (`when()`, `skip()`) are checked once, outside tenants. Set `TENANT_SCHEDULE_AWARE=false` to
+run every task in the central context only.
+
+Why every tenant by default: before the package the scheduled tasks worked on the app's database;
+with the package that data is in the tenants, and the central database has none. Running them
+centrally would do nothing, silently.
 
 ### Deleting and Renaming Tenants
 
@@ -378,6 +416,27 @@ endpoints and signed URLs cannot go through the picker and still need the tenant
 (`route('logout', ['tenant' => 'acme'])` or `route('logout', 'acme')`). The picker accepts 20 tenant
 names per minute from one client (`central.picker_attempts`, `0` for no limit).
 
+Links written as fixed paths (`<a href="/dashboard">` in a tenant page) are recovered: a GET to a
+tenant page without the tenant, coming from a tenant page, is redirected to that tenant's page, other
+GET requests to the tenant picker. Files of `public/` requested under a tenant (`/acme/sw.js`) are
+served. Forms posted to a fixed path cannot be recovered: build their URL with `url()` or `route()`.
+
+Livewire components work on central pages too: their updates go to a central endpoint.
+
+### API and Sanctum
+
+The app's API routes (`routes/api.php`) are tenant routes: `/acme/api/users` works on acme's
+database, as the pages calling it do. A frontend building its API URL from the page (`url('/api')`)
+calls its own tenant. Sanctum's personal access tokens are stored in the tenant database, so a token
+issued in acme only works under `/acme/api/...`.
+
+To keep an API central (a landlord API, webhooks of a payment provider), declare it with
+`Tenant::centralRoutes()`, or add `'api/*'` to `routes.excluded_patterns`.
+
+In a tenant the request path starts with the tenant: `$request->path()` is `acme/api/users`, so
+`$request->is('api/*')` does not match. Use `$request->expectsJson()`, route names or
+`$request->is('*/api/*')`.
+
 ### Recently Visited Tenants
 
 Enable `track_recent_tenants` to keep a per-browser list of recently visited tenants in a shared
@@ -444,7 +503,6 @@ publish the config:
         'up',
         'horizon*',
         'telescope*',
-        'api/*',
         '_debugbar/*',
         '_boost/*',
         'livewire-unit-test-endpoint/*',
@@ -574,6 +632,11 @@ Streamed responses (`response()->streamDownload()`, `stream()`, `eventStream()`,
 `Storage::download()`) write their body in the tenant of the request, although it is sent after the
 request has left the tenant. So does the work left for after the response: `defer()`, jobs
 dispatched with `dispatchAfterResponse()`, the `terminate()` of middleware.
+
+Configuration changed while a tenant is active (`config([...])`, such as mail settings an app reads
+from the tenant's database) is put back when the tenant changes, values memoized with `once()` are
+forgotten, and mailers and notification channels are built again: a queue worker or an Octane process
+never gives one tenant the settings of the previous one.
 
 The package works with Filament panels, also with Filament's own tenancy (teams inside each tenant),
 and with `php artisan optimize`.

@@ -38,6 +38,7 @@ class AppTestCase extends Orchestra
     {
         $router->middleware('web')->group(function (Router $router) {
             $router->get('posts', fn () => Tenant::current().':'.Post::pluck('title')->join(','))->name('posts.index');
+            $router->get('config-value', fn () => 'config:'.config('services.example.key'))->name('config.value');
             $router->post('posts', function (Request $request) {
                 Post::create(['title' => $request->input('title')]);
 

@@ -47,6 +47,13 @@ return [
         'suffix_enabled' => env('TENANT_STORAGE_SUFFIX', true),
         'path' => env('TENANT_STORAGE_PATH', 'tenants'),
         'disks' => ['local', 'public'],
+
+        // Give a tenant folder to the app's other local disks too: those in
+        // storage/ and those building the URLs of their files ("url"). Local
+        // disks elsewhere (files shipped with the code, or files in public/
+        // whose URLs the app builds itself) are left shared: add them above
+        // once their URLs go through the disk.
+        'other_local_disks' => env('TENANT_STORAGE_LOCAL_DISKS', true),
     ],
 
     // Track recently visited tenants in a shared cookie (readable via Tenant::getRecentTenants()).
@@ -82,6 +89,37 @@ return [
         'exclusion_interface' => \Bit16\EasyMultitenancy\Contracts\GlobalJob::class,
     ],
 
+    'schedule' => [
+        // Run the scheduled tasks (schedule:run) in every tenant: before the
+        // package they worked on the app's database, now each tenant's.
+        // Artisan commands run through tenant:run, callbacks and jobs in each
+        // tenant in turn. Mark a task with ->inCentral() to run it once
+        // outside tenants, or with ->everyTenant() to run a command listed
+        // below in every tenant.
+        'tenant_aware' => env('TENANT_SCHEDULE_AWARE', true),
+
+        // Commands of the infrastructure, run once outside tenants (Str::is
+        // patterns against the command name).
+        'central_commands' => [
+            'tenant:*',
+            'schedule:*',
+            'queue:*',
+            'horizon:*',
+            'telescope:*',
+            'pulse:*',
+            'backup:*',
+            'octane:*',
+            'reverb:*',
+            'up',
+            'down',
+            'optimize*',
+            'config:*',
+            'route:*',
+            'view:*',
+            'event:*',
+        ],
+    ],
+
     'broadcasting' => [
         // Broadcast the events of each tenant on its own channels
         // ("private-tenant.acme.orders.1") and authorize, in a tenant, only
@@ -105,11 +143,13 @@ return [
         'excluded_routes' => [
             //
         ],
+        // The app's API ("api/*") is not here: it works on the data of the
+        // tenant, at /{tenant}/api/..., like the pages calling it. Keep an API
+        // central with Tenant::centralRoutes() or by adding 'api/*' here.
         'excluded_patterns' => [
             'up',
             'horizon*',
             'telescope*',
-            'api/*',
             '_debugbar/*',
             '_boost/*',
             // Well-known URLs (RFC 8615) belong to the root of the site.

@@ -6,7 +6,9 @@ This app is multi-tenant with `16bit/easy-multitenancy`: one SQLite database per
 - Declare routes without the tenant segment (`Route::get('invoices/{invoice}', ...)`); generate URLs with `route()` / `url()` without passing the tenant.
 - Landlord routes go inside `Tenant::centralRoutes(function () { ... })`. Models that always live in the central database use the `UsesCentralConnection` trait.
 - Queued jobs carry the tenant automatically. Jobs that must run without a tenant implement `Bit16\EasyMultitenancy\Contracts\GlobalJob`.
-- Files: the disks in `easy-multitenancy.storage.disks` are already tenant-scoped; do not add the tenant to paths yourself.
+- Files: the disks in `easy-multitenancy.storage.disks` and the app's other local disks in `storage/` (or with a `url`) are already tenant-scoped; do not add the tenant to paths yourself. Scout indexes are per tenant too.
+- The API (`api/*`) is a tenant route (`/{tenant}/api/...`), with Sanctum tokens per tenant. In a tenant the request path starts with the tenant: never test it with `$request->is('api/*')`; use `expectsJson()` or route names.
+- `schedule:run` runs scheduled tasks in every tenant; commands of the infrastructure (`schedule.central_commands`) and tasks marked `->inCentral()` run once, outside tenants.
 - Tenant migrations live in `database/migrations` and run with `php artisan tenant:migrate {tenant}` or `tenant:migrate-all`. Run any other command in every tenant with `tenant:run "command --options"`.
 - Outside a tenant, `route()` to a tenant page links the tenant picker (`/?to=%2Flogin`); forms, endpoints and signed URLs need the tenant (`route('logout', 'acme')`).
 - A route with its own `{tenant}` parameter (a Filament panel with tenancy) gets the tenant segment as `{_tenant}`; there `route(..., ['tenant' => $team])` passes the route's own parameter.

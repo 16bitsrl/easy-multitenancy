@@ -14,6 +14,8 @@ use Bit16\EasyMultitenancy\Commands\SeedAllTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
+use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
@@ -22,15 +24,19 @@ use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
 use Bit16\EasyMultitenancy\Routing\RouteUri;
 use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Routing\TenantThrottleRequestsWithRedis;
+use Bit16\EasyMultitenancy\Scheduling\TenantSchedule;
 use Bit16\EasyMultitenancy\Traits\ChecksRouteExclusions;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Broadcasting\BroadcastManager;
 use Illuminate\Console\Events\CommandFinished;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
+use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Http\Request;
 use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
@@ -45,6 +51,7 @@ use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Ssr\Gateway;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -171,6 +178,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->registerDefaultCentralHome();
 
+        $this->registerCentralLivewireUpdateRoute();
+
         $this->reindexRoutesAfterRewrite();
 
         if (config('easy-multitenancy.queue.tenant_aware', true)) {
@@ -178,6 +187,47 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         }
 
         $this->registerWayfinderIntegration();
+
+        $this->registerTenantSchedule();
+
+        $this->registerTenantPathRecovery();
+    }
+
+    /**
+     * Answer some "not found" requests with what the app meant: a tenant page
+     * linked without its tenant, a file of public/ under a tenant segment
+     * (see TenantPathRecovery).
+     */
+    protected function registerTenantPathRecovery(): void
+    {
+        $this->callAfterResolving(ExceptionHandler::class, function ($handler) {
+            if (is_object($handler) && method_exists($handler, 'renderable')) {
+                $handler->renderable(fn (NotFoundHttpException $e, Request $request) => $this->app->make(TenantPathRecovery::class)->recover($request));
+            }
+        });
+    }
+
+    /**
+     * Run the scheduled tasks in every tenant (see TenantSchedule). The
+     * events are set up when a schedule:* command starts: by then the app and
+     * its libraries have added theirs, and every command reading them
+     * (schedule:run, schedule:finish of a task run in the background,
+     * schedule:list) sees the same commands and mutexes.
+     */
+    protected function registerTenantSchedule(): void
+    {
+        TenantSchedule::registerMacros();
+
+        if (! $this->app->runningInConsole()) {
+            return;
+        }
+
+        Event::listen(CommandStarting::class, function (CommandStarting $event) {
+            if (str_starts_with($event->command, 'schedule:')
+                && config('easy-multitenancy.schedule.tenant_aware', true)) {
+                $this->app->make(TenantSchedule::class)->prepare($this->app->make(Schedule::class));
+            }
+        });
     }
 
     /**
@@ -265,6 +315,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->rewriteRouteCollection($this->app->make(Router::class)->getRoutes());
         $this->addDefaultCentralHome();
+        $this->addCentralLivewireUpdateRoute();
         $this->reindexRoutes();
     }
 
@@ -391,6 +442,67 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                 $this->addDefaultCentralHome();
             }
         });
+    }
+
+    /**
+     * Give the Livewire pages of central routes an update endpoint outside
+     * tenants (see CentralLivewireUpdateController). Runs once the routes are
+     * prefixed, and is baked into the route cache.
+     */
+    protected function registerCentralLivewireUpdateRoute(): void
+    {
+        if ($this->app->routesAreCached()) {
+            return;
+        }
+
+        $this->app->booted(function () {
+            if (! $this->tenantRoutesDeferred) {
+                $this->addCentralLivewireUpdateRoute();
+            }
+        });
+    }
+
+    protected function addCentralLivewireUpdateRoute(): void
+    {
+        $router = $this->app->make(Router::class);
+        $routes = $router->getRoutes();
+
+        if ($routes->getByName(CentralLivewireUpdateController::ROUTE) !== null) {
+            return;
+        }
+
+        foreach ($routes->getRoutes() as $route) {
+            $parameter = TenantParameter::of($route);
+
+            if ($parameter === null || ! str_ends_with((string) $route->getName(), 'livewire.update')) {
+                continue;
+            }
+
+            $middleware = array_values(array_filter(
+                (array) $route->middleware(),
+                fn ($middleware) => ! in_array($middleware, ['tenant', IdentifyTenant::class, TrackRecentTenant::class], true),
+            ));
+
+            $uri = (string) preg_replace('#^\{'.preg_quote($parameter, '#').'\}/#', '', $route->uri());
+            $central = null;
+
+            // On a slot of its own in the collection, which still indexes the
+            // tenant endpoint under its URI from before prefixing.
+            $this->app->make('tenant')->centralRoutes(function () use ($router, $uri, $middleware, &$central) {
+                $central = $router->post($uri, CentralLivewireUpdateController::class)
+                    ->middleware($middleware)
+                    ->name(CentralLivewireUpdateController::ROUTE);
+            });
+
+            if ($central instanceof Route) {
+                $this->processCentralRoute($central);
+            }
+
+            $routes->refreshNameLookups();
+            $routes->refreshActionLookups();
+
+            return;
+        }
     }
 
     protected function addDefaultCentralHome(): void

@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy\Commands;
 
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Illuminate\Console\Command;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
@@ -116,7 +117,7 @@ class CreateTenantCommand extends Command
             if ($email !== null) {
                 $credentials = $this->createDefaultUser($name, $email, $password);
 
-                if ($credentials) {
+                if (is_array($credentials)) {
                     $this->newLine();
                     $this->components->info('Tenant created successfully!');
                     $this->newLine();
@@ -126,6 +127,12 @@ class CreateTenantCommand extends Command
                     }
                     $this->components->twoColumnDetail('Email', $credentials['email']);
                     $this->components->twoColumnDetail('Password', $credentials['password']);
+                    $this->newLine();
+                } else {
+                    // Last, so it is not lost among the output of migrations.
+                    $this->newLine();
+                    $this->components->warn("Tenant '{$name}' was created without a user: {$credentials}");
+                    $this->line("  To add one, run the app's own command for it (or its installer) in the tenant: php artisan tenant:run \"<command>\" --tenant={$name}");
                     $this->newLine();
                 }
             } else {
@@ -147,8 +154,14 @@ class CreateTenantCommand extends Command
         }
     }
 
-    /** @return array<string, string> */
-    protected function createDefaultUser(string $tenant, string $email, ?string $password = null): ?array
+    /**
+     * Create the first user of the tenant with the columns its users table
+     * has: apps differ from the starter kits (no "name", no
+     * "email_verified_at", other required columns).
+     *
+     * @return array<string, string>|string The credentials, or why no user was created.
+     */
+    protected function createDefaultUser(string $tenant, string $email, ?string $password = null): array|string
     {
         $this->newLine();
         $this->components->info('Creating admin user...');
@@ -163,10 +176,24 @@ class CreateTenantCommand extends Command
             if (!$userClass) {
                 $this->warn('User model not found. Skipping user creation.');
 
-                return null;
+                return 'the user model was not found (auth.providers.users.model).';
             }
 
             $user = new $userClass();
+            $schema = $user->getConnection()->getSchemaBuilder();
+            $table = $user->getTable();
+
+            if (! $schema->hasTable($table)) {
+                return "the tenant database has no \"{$table}\" table.";
+            }
+
+            $columns = array_map('strtolower', $schema->getColumnListing($table));
+
+            foreach (['email', 'password'] as $required) {
+                if (! in_array($required, $columns, true)) {
+                    return "the \"{$table}\" table has no \"{$required}\" column.";
+                }
+            }
 
             // Set one by one: the attribute names belong to the app's model,
             // which static analysis only knows as the base Model.
@@ -176,7 +203,9 @@ class CreateTenantCommand extends Command
                 'password' => Hash::make($finalPassword),
                 'email_verified_at' => now(),
             ] as $attribute => $value) {
-                $user->setAttribute($attribute, $value);
+                if (in_array($attribute, $columns, true)) {
+                    $user->setAttribute($attribute, $value);
+                }
             }
 
             $user->save();
@@ -185,10 +214,12 @@ class CreateTenantCommand extends Command
                 'email' => $email,
                 'password' => $finalPassword,
             ];
+        } catch (QueryException $e) {
+            // The database's own message, without the query and its values
+            // (the password hash).
+            return $e->getPrevious()?->getMessage() ?? $e->getMessage();
         } catch (\Exception $e) {
-            $this->error('Could not create default user: ' . $e->getMessage());
-
-            return null;
+            return $e->getMessage();
         } finally {
             Tenant::forget();
         }

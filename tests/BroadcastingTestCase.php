@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Tests;
 
+use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Broadcasting\OrderQueued;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Broadcasting\OrderShipped;
 use GuzzleHttp\Handler\MockHandler;
@@ -54,8 +55,8 @@ class BroadcastingTestCase extends TestCase
         parent::defineRoutes($router);
 
         Broadcast::routes();
-        // An authorization endpoint outside tenants ("api/*" is excluded).
-        Broadcast::routes(['prefix' => 'api', 'middleware' => ['web']]);
+        // An authorization endpoint outside tenants.
+        Tenant::centralRoutes(fn () => Broadcast::routes(['prefix' => 'api', 'middleware' => ['web']]));
 
         Broadcast::channel('orders.{order}', fn (User $user, int $order) => $user->getKey() === $order);
         Broadcast::channel('room.{room}', fn (User $user) => ['id' => $user->getKey()]);
