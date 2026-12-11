@@ -922,11 +922,6 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         return true;
     }
 
-    protected function tenantParameter(): string
-    {
-        return TenantParameter::name();
-    }
-
     protected function prefixRoute(Route $route): void
     {
         // A route with its own parameter named like the tenant one (a panel

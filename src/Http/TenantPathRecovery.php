@@ -82,14 +82,10 @@ class TenantPathRecovery
         $path = trim($request->path(), '/');
         [$first, $rest] = array_pad(explode('/', $path, 2), 2, '');
 
-        // Inside a tenant, only past a catch-all of the app (a single page
-        // app answering every path, and 404 to the files it does not know).
-        if (($current = Tenant::current()) !== null) {
-            $route = $request->route();
-
-            return $first === $current && $rest !== '' && $route instanceof Route && $this->isCatchAll($route)
-                ? $this->publicFile($this->segments($request)[1])
-                : null;
+        // Inside a tenant nothing to recover: the files of public/ a
+        // catch-all route is asked for are served before it (publicFileOfCatchAll()).
+        if (Tenant::current() !== null) {
+            return null;
         }
 
         if (Tenant::isValid($first) && Tenant::exists($first)) {
