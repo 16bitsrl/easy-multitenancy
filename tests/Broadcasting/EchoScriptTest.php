@@ -29,12 +29,16 @@ it('lets Echo keep the channel names of the app without tenants, on the connecti
         'vite' => ['stats'],
         'other' => ['stats'],
         'received' => [
+            // Subscribed to under both names.
             ['app listener', 'private-orders.1'],
+            ['app listener', 'private-tenant@acme.orders.1'],
             ['app onmessage', 'private-orders.1'],
+            ['app onmessage', 'private-tenant@acme.orders.1'],
             ['app listener', 'presence-room.1'],
             ['app onmessage', 'presence-room.1'],
-            ['app listener', 'stats'],
-            ['app onmessage', 'stats'],
+            // Unsubscribed from.
+            ['app listener', 'tenant@acme.stats'],
+            ['app onmessage', 'tenant@acme.stats'],
             ['app listener', 'tenant@globex.stats'],
             ['app onmessage', 'tenant@globex.stats'],
             ['app listener', null],
