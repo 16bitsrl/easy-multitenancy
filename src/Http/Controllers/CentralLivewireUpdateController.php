@@ -68,9 +68,10 @@ class CentralLivewireUpdateController
 
             $path = '/'.ltrim($path, '/');
 
-            // On the host of the request: the routes of a domain.
+            // On the host of the request (the routes of a domain), with the
+            // path below the folder of the app, as the routes have it.
             try {
-                $page = app('router')->getRoutes()->match(Request::create($request->getSchemeAndHttpHost().$request->getBaseUrl().$path, (string) ($snapshot['memo']['method'] ?? 'GET')));
+                $page = app('router')->getRoutes()->match(Request::create($request->getSchemeAndHttpHost().$path, (string) ($snapshot['memo']['method'] ?? 'GET')));
             } catch (HttpException) {
                 $page = null;
             }

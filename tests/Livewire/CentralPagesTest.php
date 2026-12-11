@@ -174,3 +174,19 @@ it('sends the mail of a central page with the transports and addresses the app s
     expect($sent)->toBe(['staging-inbox@example.com From acme', 'staging-inbox@example.com From central'])
         ->and(Mail::mailer('relay')->getSymfonyTransport())->toBeInstanceOf(ArrayTransport::class);
 });
+
+// Neon V1: in an app served from a folder the path of the page is the one
+// below the folder, as the routes have it.
+it('recognizes the pages of tenants on a domain in an app served from a folder', function () {
+    app('router')->domain('app.example.test')->middleware(['web', 'tenant'])
+        ->get('{tenant}/domain-save', Bit16\EasyMultitenancy\Tests\Fixtures\SaveInTenant::class);
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $request = Illuminate\Http\Request::create('http://app.example.test/myapp/livewire/update', 'POST', [
+        'components' => [['snapshot' => json_encode(['memo' => ['path' => 'ghost/domain-save', 'method' => 'GET']])]],
+    ], server: ['SCRIPT_FILENAME' => '/var/www/myapp/index.php', 'SCRIPT_NAME' => '/myapp/index.php']);
+
+    $refuse = fn () => (fn () => $this->refusePagesOfTenants($request))->call(new Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController());
+
+    expect($refuse)->toThrow(Symfony\Component\HttpKernel\Exception\NotFoundHttpException::class);
+});
