@@ -146,7 +146,7 @@ class UpgradeCheckCommand extends Command
         if ($renamed !== []) {
             $name = TenantParameter::name();
 
-            $this->notes[] = "These routes have their own \"{$name}\" parameter (a Filament panel with tenancy, for instance), which they keep: the tenant segment takes another name there, the first one below, and route() fills it with the current tenant: ".implode(', ', array_slice($renamed, 0, 5)).(count($renamed) > 5 ? ' and '.(count($renamed) - 5).' more' : '');
+            $this->notes[] = "These routes have their own \"{$name}\" parameter (a Filament panel with tenancy, for instance), which they keep: the tenant segment takes another name there, the first one below, and route() fills it with the current tenant: ".$this->listOf($renamed);
         }
     }
 
@@ -175,7 +175,7 @@ class UpgradeCheckCommand extends Command
             return $function->class.'@'.$function->getName();
         }
 
-        return 'closure in '.$this->relativePath((string) $function->getFileName()).':'.$function->getStartLine();
+        return 'closure in '.Str::chopStart((string) $function->getFileName(), base_path().'/').':'.$function->getStartLine();
     }
 
     protected function checkSourceCode(): void
@@ -194,7 +194,7 @@ class UpgradeCheckCommand extends Command
                     continue;
                 }
 
-                $relative = $this->relativePath($file->getPathname());
+                $relative = Str::chopStart($file->getPathname(), base_path().'/');
                 $content = (string) file_get_contents($file->getPathname());
 
                 foreach (preg_split('/\R/', $content) ?: [] as $index => $line) {
@@ -322,15 +322,17 @@ class UpgradeCheckCommand extends Command
 
                 $source = (string) file_get_contents($original);
                 $published = $file->getContents();
+                $view = Str::chopStart($file->getPathname(), base_path().'/');
+                $default = Str::chopStart($original, base_path().'/');
 
                 if (str_contains($source, 'easy-multitenancy::') && ! str_contains($published, 'easy-multitenancy::')) {
                     $this->findings['Published views to update'][] =
-                        "{$this->relativePath($file->getPathname())} has fixed texts: compare it with {$this->relativePath($original)}, or delete it to use the default view, which follows the app language.";
+                        "{$view} has fixed texts: compare it with {$default}, or delete it to use the default view, which follows the app language.";
                 }
 
                 if (str_contains($source, 'name="to"') && ! str_contains($published, 'name="to"')) {
                     $this->findings['Published views to update'][] =
-                        "{$this->relativePath($file->getPathname())} has no \"to\" field: links to tenant pages made outside tenants land on the tenant root instead of the page. Add the field from {$this->relativePath($original)}, or delete the view to use the default one.";
+                        "{$view} has no \"to\" field: links to tenant pages made outside tenants land on the tenant root instead of the page. Add the field from {$default}, or delete the view to use the default one.";
                 }
             }
         }
@@ -832,10 +834,5 @@ class UpgradeCheckCommand extends Command
 
         $this->findings['Tenant files in the previous storage location'][] =
             "Move the contents of {$old} to {$new} (e.g. rsync -a {$old}/ {$new}/), then remove the old folder once checked. Files meant to be public belong in the {$folder} folder of the public disk.";
-    }
-
-    protected function relativePath(string $path): string
-    {
-        return str_starts_with($path, base_path().'/') ? substr($path, strlen(base_path()) + 1) : $path;
     }
 }

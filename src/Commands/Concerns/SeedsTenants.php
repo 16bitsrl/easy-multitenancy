@@ -3,6 +3,7 @@
 namespace Bit16\EasyMultitenancy\Commands\Concerns;
 
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -30,7 +31,7 @@ trait SeedsTenants
             report($e);
 
             $this->components->error("Seeding failed for tenant '{$tenant}': {$e->getMessage()}");
-            $this->line('  at '.$this->relativeSeederPath($e->getFile()).':'.$e->getLine());
+            $this->line('  at '.Str::chopStart($e->getFile(), base_path().'/').':'.$e->getLine());
             $this->reportPartialSeeding($tenant, $class);
 
             return false;
@@ -54,10 +55,5 @@ trait SeedsTenants
 
         $this->line("  The rows written before the error are still in the database of '{$tenant}'. To seed it again from an empty database (this deletes all its data):");
         $this->line('  '.$again);
-    }
-
-    protected function relativeSeederPath(string $path): string
-    {
-        return str_starts_with($path, base_path().'/') ? substr($path, strlen(base_path()) + 1) : $path;
     }
 }
