@@ -90,3 +90,23 @@ it('generates URLs from cached routes when the URL generator was resolved before
 
     $this->get('/acme/links')->assertOk()->assertJsonPath('dashboard', '/acme/dashboard');
 });
+
+// Neon V2: as before, Ziggy and the app read the tenant there.
+it('gives the tenant as the URL default of the tenant parameter, in a request of a tenant and once identified', function () {
+    $seen = null;
+    app('router')->middleware(['web', 'tenant'])->get('{tenant}/defaults', function () use (&$seen) {
+        $seen = URL::getDefaultParameters();
+
+        return 'ok';
+    });
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $this->get('/acme/defaults')->assertOk();
+
+    expect($seen)->toHaveKey('tenant', 'acme')
+        ->and(URL::getDefaultParameters())->not->toHaveKey('tenant');
+
+    Tenant::identify('acme');
+
+    expect(URL::getDefaultParameters())->toHaveKey('tenant', 'acme');
+});
