@@ -330,22 +330,11 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
             $integration->patch(
                 is_string($path) && $path !== '' ? $path : resource_path('js'),
-                $this->wayfinderRoot(),
+                // The root Wayfinder writes before each URL.
+                WayfinderIntegration::forcedRoot() ?? (string) config('app.url'),
                 routesSkipped: $option('skip-routes') && $option('skip-actions'),
             );
         });
-    }
-
-    /**
-     * The root Wayfinder writes before each URL: the forced root of the URL
-     * generator, or the app URL.
-     */
-    protected function wayfinderRoot(): string
-    {
-        $url = $this->app->make('url');
-        $forced = (fn () => $this->forcedRoot ?? null)->call($url);
-
-        return is_string($forced) && $forced !== '' ? $forced : (string) config('app.url');
     }
 
     /**

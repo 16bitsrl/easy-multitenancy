@@ -428,13 +428,22 @@ class WayfinderIntegration
     }
 
     /**
+     * The root URL forced on the URL generator (URL::forceRootUrl()), if any.
+     */
+    public static function forcedRoot(): ?string
+    {
+        $forced = (fn () => $this->forcedRoot ?? null)->call(app('url'));
+
+        return is_string($forced) && $forced !== '' ? $forced : null;
+    }
+
+    /**
      * The host (and port) of the root URL forced on the URL generator.
      */
     protected function forcedHost(): ?string
     {
-        $url = app('url');
-        $forced = (fn () => $this->forcedRoot ?? null)->call($url);
-        $parts = is_string($forced) && $forced !== '' ? parse_url($forced) : false;
+        $forced = static::forcedRoot();
+        $parts = $forced !== null ? parse_url($forced) : false;
 
         if (! is_array($parts) || ! isset($parts['host'])) {
             return null;
