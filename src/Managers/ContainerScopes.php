@@ -93,8 +93,8 @@ class ContainerScopes
     /**
      * Drop the instances of the app's own singletons resolved since
      * instances() gave $kept: built in a tenant, they would serve the next
-     * tenant of the process. So are the event listeners they registered on
-     * themselves: built again in the next tenant, they register theirs.
+     * tenant of the process. Their event listeners are left to a stand-in
+     * (see ListenerStandIn), which calls them on the singleton built again.
      *
      * @param  array<string, true>  $kept
      */
@@ -107,7 +107,7 @@ class ContainerScopes
             if (! isset($kept[$abstract]) && $this->isOfTheApp((string) $abstract, $instance)) {
                 $app->forgetInstance((string) $abstract);
                 Facade::clearResolvedInstance((string) $abstract);
-                $dropped[] = $instance;
+                $dropped[(string) $abstract] = $instance;
             }
         }
 
@@ -117,34 +117,88 @@ class ContainerScopes
     }
 
     /**
-     * Forget the listeners of the events whose object is one of the instances
-     * dropped: closures bound to it, or [instance, method].
+     * Put a stand-in in place of the listeners of the events whose object is
+     * one of the instances dropped: one for each listener, the listeners
+     * registered again by each instance built since standing in for the
+     * first.
      *
-     * @param  array<int, object>  $dropped
+     * @param  array<string, object>  $dropped
      */
     protected function forgetListenersOf(Dispatcher $events, array $dropped): void
     {
-        $ownedByDropped = function (mixed $listener) use ($dropped): bool {
-            $owner = match (true) {
-                $listener instanceof Closure => (new \ReflectionFunction($listener))->getClosureThis(),
-                is_array($listener) => $listener[0] ?? null,
-                default => null,
-            };
-
-            return is_object($owner) && in_array($owner, $dropped, true);
-        };
-
-        (function () use ($ownedByDropped) {
+        (function () use ($events, $dropped) {
             foreach (['listeners', 'wildcards'] as $property) {
                 foreach ($this->{$property} as $event => $listeners) {
-                    if (is_array($listeners)) {
-                        $this->{$property}[$event] = array_values(array_filter($listeners, fn ($listener) => ! $ownedByDropped($listener)));
+                    if (! is_array($listeners)) {
+                        continue;
                     }
+
+                    $kept = [];
+
+                    foreach ($listeners as $listener) {
+                        [$owner, $shape] = ContainerScopes::ownerOf($listener) ?? [null, ''];
+                        $abstract = $owner === null ? false : array_search($owner, $dropped, true);
+
+                        if (! is_string($abstract)) {
+                            $kept[] = $listener;
+
+                            continue;
+                        }
+
+                        $standing = array_filter([...$listeners, ...$kept], fn ($other) => $other instanceof ListenerStandIn
+                            && $other->abstract === $abstract && $other->shape === $shape);
+
+                        if ($standing === []) {
+                            $kept[] = new ListenerStandIn($abstract, $shape, ContainerScopes::callOn($listener), $events, $property, (string) $event);
+                        }
+                    }
+
+                    $this->{$property}[$event] = $kept;
                 }
             }
 
             $this->wildcardsCache = [];
         })->call($events);
+    }
+
+    /**
+     * The object of a listener (a closure bound to it, [instance, method],
+     * or an invokable instance) and what of it listens.
+     *
+     * @return array{0: object, 1: string}|null
+     */
+    public static function ownerOf(mixed $listener): ?array
+    {
+        if ($listener instanceof Closure) {
+            $function = new \ReflectionFunction($listener);
+            $owner = $function->getClosureThis();
+
+            return $owner === null ? null : [$owner, 'closure '.$function->getFileName().':'.$function->getStartLine()];
+        }
+
+        if (is_array($listener) && is_object($listener[0] ?? null) && is_string($listener[1] ?? null)) {
+            return [$listener[0], $listener[1]];
+        }
+
+        return is_object($listener) && ! $listener instanceof ListenerStandIn && is_callable($listener) ? [$listener, '__invoke'] : null;
+    }
+
+    /**
+     * A listener of ownerOf() called on another instance.
+     *
+     * @return Closure(object, array<int, mixed>): mixed
+     */
+    public static function callOn(mixed $listener): Closure
+    {
+        if ($listener instanceof Closure) {
+            $scope = (new \ReflectionFunction($listener))->getClosureScopeClass()?->getName() ?? 'static';
+
+            return static fn (object $instance, array $arguments) => Closure::bind($listener, $instance, $scope)(...$arguments);
+        }
+
+        $method = is_array($listener) ? (string) $listener[1] : '__invoke';
+
+        return static fn (object $instance, array $arguments) => $instance->{$method}(...$arguments);
     }
 
     /**
