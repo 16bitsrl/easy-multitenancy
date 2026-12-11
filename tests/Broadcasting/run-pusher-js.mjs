@@ -61,7 +61,11 @@ class FakeSocket extends EventTarget {
 
     _server(message) { this._emit('message', new MessageEvent('message', { data: JSON.stringify(message) })); }
 
-    _emit(type, event) { this.dispatchEvent(event); this._on[type]?.call(this, event); }
+    _emit(type, event) { this.dispatchEvent(event); }
+
+    // As in browsers, the handler of an on... property runs for any event
+    // dispatched, also by the page.
+    dispatchEvent(event) { const result = super.dispatchEvent(event); this._on[event.type]?.call(this, event); return result; }
 
     get onopen() { return this._on.open; } set onopen(h) { this._on.open = h; }
     get onmessage() { return this._on.message; } set onmessage(h) { this._on.message = h; }

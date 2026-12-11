@@ -17,8 +17,8 @@ it('lets Echo keep the channel names of the app without tenants, on the connecti
             'presence-tenant@acme.room.1',
             'tenant@acme.stats',
             'private-encrypted-tenant@acme.secret.1',
-            // Already with the tenant of the page.
-            'private-tenant@acme.orders.1',
+            // Already with the tenant of the page: the channel subscribed to
+            // first, not again.
             // Never another tenant: its authorization fails.
             'private-tenant@acme.tenant@globex.orders.1',
             'tenant@acme.stats',
