@@ -27,6 +27,21 @@ it('keeps the dashboard of Pulse central', function () {
         ->and($route->uri())->toBe('pulse');
 });
 
+// Round 10: a config published from 1.x (no "pulse" in its patterns) keeps
+// the dashboard central all the same, with the path of pulse.path, and
+// tenant:upgrade-check has nothing to say about it.
+it('keeps the dashboard of Pulse central with the patterns of a config published from 1.x', function () {
+    config()->set('easy-multitenancy.routes.excluded_patterns', ['api/*', 'livewire/*']);
+
+    $provider = app()->getProvider(Bit16\EasyMultitenancy\EasyMultitenancyServiceProvider::class);
+    $patterns = (fn () => $this->excludedPatterns())->call($provider);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [sys_get_temp_dir().'/em-no-such-folder']])
+        ->doesntExpectOutputToContain('Pulse');
+
+    expect($patterns)->toContain('pulse')->toContain('pulse/*');
+});
+
 it('stores the entries of Pulse in the central database, from a tenant', function () {
     $this->createTenant('acme');
     createPulseTables();

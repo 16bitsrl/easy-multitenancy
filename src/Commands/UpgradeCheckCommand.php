@@ -80,7 +80,7 @@ class UpgradeCheckCommand extends Command
         $this->checkTenantAppRoot();
         $this->checkBroadcastChannels();
         $this->checkApiRoutes();
-        $this->checkPulseRoutes();
+        $this->checkWellKnownRoutes();
         $this->checkSchedule();
         $this->checkConfigurationOfTenants();
         $this->checkSearchIndexes();
@@ -284,13 +284,66 @@ class UpgradeCheckCommand extends Command
             }
 
             foreach ($methods as $method => $signature) {
-                if (preg_match('/function\s+'.$method.'\s*\(/', $content, $definition, PREG_OFFSET_CAPTURE)) {
+                if (preg_match('/function\s+'.$method.'\s*(\((?:[^()]|(?1))*\))(\s*:\s*[^{;]+)?/', $content, $definition, PREG_OFFSET_CAPTURE)
+                    && ($signature === null || ! $this->overridesWith($definition[1][0].($definition[2][0] ?? ''), $signature))) {
                     $this->findings[$this->t('sections.code')][] = $line($definition[0][1]).' '.($signature === null
                         ? $this->t('code.overrides_removed', ['method' => $class.'::'.$method])
                         : $this->t('code.overrides', ['method' => $class.'::'.$method, 'signature' => $signature]));
                 }
             }
         }
+    }
+
+    /**
+     * Whether a method declared with these parameters and return type
+     * overrides the one of the package with its 2.0 signature: the same
+     * parameters (by type, whatever their names), the optional ones still
+     * optional, more parameters only optional, a return type among the
+     * package's.
+     */
+    protected function overridesWith(string $declaration, string $signature): bool
+    {
+        [$parameters, $return] = $this->signatureParts($declaration);
+        [$expected, $expectedReturn] = $this->signatureParts(substr($signature, (int) strpos($signature, '(')));
+
+        foreach ($parameters as $index => [$type, $optional]) {
+            [$expectedType, $expectedOptional] = $expected[$index] ?? [null, true];
+
+            if (($expectedType !== null && $type !== $expectedType && ! in_array($type, ['', 'mixed'], true)) || ($expectedOptional && ! $optional)) {
+                return false;
+            }
+        }
+
+        return count($parameters) >= count($expected) && $return !== [] && array_diff($return, $expectedReturn) === [];
+    }
+
+    /**
+     * The parameters of a declaration ("(string $url, bool $absolute = false):
+     * string"), as their type and whether they are optional, and the types of
+     * its return type.
+     *
+     * @return array{0: array<int, array{0: string, 1: bool}>, 1: array<int, string>}
+     */
+    protected function signatureParts(string $declaration): array
+    {
+        $types = function (string $type): array {
+            $type = strtolower(str_replace([' ', '\\'], '', $type));
+            $types = explode('|', str_starts_with($type, '?') ? substr($type, 1).'|null' : $type);
+            sort($types);
+
+            return array_values(array_filter($types, fn (string $type) => $type !== ''));
+        };
+
+        $close = (int) strrpos($declaration, ')');
+        $parameters = [];
+
+        foreach (preg_split('/,(?![^\[(]*[\])])/', trim(substr($declaration, 1, $close - 1))) ?: [] as $parameter) {
+            if (preg_match('/^\s*(?:(?:public|protected|private|readonly)\s+)*([^$&.]*?)\s*&?\s*(\.\.\.)?\s*\$\w+\s*(=)?/', $parameter, $parts)) {
+                $parameters[] = [implode('|', $types($parts[1])), ($parts[2] ?? '') !== '' || ($parts[3] ?? '') !== ''];
+            }
+        }
+
+        return [$parameters, $types(ltrim(trim(substr($declaration, $close + 1)), ':'))];
     }
 
     /**
@@ -636,31 +689,19 @@ class UpgradeCheckCommand extends Command
     }
 
     /**
-     * The default config keeps the dashboard of Laravel Pulse central since
-     * 2.0, and the well-known URLs. A config published before serves them in
-     * each tenant, where Pulse reads the tenant database, which has none of
-     * its tables, and clients never look for the well-known URLs.
+     * The default config keeps the well-known URLs central since 2.0. A
+     * config published before serves them in each tenant, where clients never
+     * look for them. (The dashboard of Laravel Pulse stays central with any
+     * config: its path is always left out of tenants.)
      */
-    protected function checkPulseRoutes(): void
+    protected function checkWellKnownRoutes(): void
     {
-        $path = trim((string) config('pulse.path', 'pulse'), '/');
-        $prefixed = [];
         $wellKnown = [];
 
         foreach (app('router')->getRoutes()->getRoutes() as $route) {
-            if (($rest = TenantParameter::uriWithout($route)) === null) {
-                continue;
-            }
-
-            if ($route->getName() === 'pulse') {
-                $prefixed[] = '/'.ltrim($route->uri(), '/');
-            } elseif (str_starts_with($rest, '.well-known/')) {
+            if (($rest = TenantParameter::uriWithout($route)) !== null && str_starts_with($rest, '.well-known/')) {
                 $wellKnown[] = '/'.ltrim($route->uri(), '/');
             }
-        }
-
-        if ($prefixed !== []) {
-            $this->findings[$this->t('sections.default_config')][] = $this->t('pulse', ['routes' => $this->listOf($prefixed), 'path' => $path]);
         }
 
         if ($wellKnown !== []) {

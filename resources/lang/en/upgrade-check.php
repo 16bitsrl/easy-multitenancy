@@ -31,10 +31,10 @@ return [
         'begin_job' => 'calls QueueTenantInjector::beginJob(), which no longer fails a job whose tenant is gone: call failJobWithoutTenant() right after it',
         'overrides' => 'overrides :method(), whose signature changed in 2.0: :signature',
         'overrides_removed' => 'overrides :method(), which 2.0 no longer has nor calls: move what it does elsewhere',
-        'path_comparison' => 'compares the request path, which in a tenant starts with the tenant ("acme/api/users"): add the pattern with the tenant segment ("api/*", "*/api/*"), or use routeIs()',
+        'path_comparison' => 'compares the request path, which in a tenant starts with the tenant ("acme/api/users"): use $request->expectsJson() or routeIs()',
     ],
 
-    'path_comparison_note' => ':line compares the request path with patterns of no route: in a tenant the path starts with the tenant ("acme/api/users"). If this code runs in tenants, add the pattern with the tenant segment ("*/api/*"), or use routeIs()',
+    'path_comparison_note' => ':line compares the request path with patterns of no route: in a tenant the path starts with the tenant ("acme/api/users"). If this code runs in tenants, use $request->expectsJson() or routeIs()',
     'reserved_name' => ':name (:file): its pages are still served and route() links them, but URLs built from a path of the app starting with its name miss the tenant: in it, url(\'/:name/x\') and redirect(\'/:name/x\') give /:name/x instead of /:name/:name/x',
     'view_texts' => ':view has fixed texts: compare it with :default, or delete it to use the default view, which follows the app language.',
     'view_to' => ':view has no "to" field: links to tenant pages made outside tenants land on the tenant root instead of the page. Add the field from :default, or delete the view to use the default one.',
@@ -57,7 +57,6 @@ return [
     'api_tenant' => 'The routes of the app\'s API are now served in each tenant, at /{tenant}/api/... (in 1.x "api/*" was excluded from tenants, and they read the central database): :routes. API clients call them with the tenant in the URL and authenticate with the tokens of that tenant (Sanctum keeps them in the tenant database), or, from the pages of the app, with the session of the tenant. Cross-origin requests are answered there too: each path of cors.paths also holds right after the segment of a tenant ("acme/api/*"), and so does each path left out of the CSRF check (validateCsrfTokens(except: [...])). To keep an API central, register it with Tenant::centralRoutes() or add \'api/*\' to routes.excluded_patterns.',
     'api_central' => 'routes.excluded_patterns keeps "api/*" central (the default in 1.x): :routes read the central database, also when a tenant page calls them, and url(\'/\') in a tenant page has the tenant (/acme/api/... answers 404). Remove \'api/*\' from config/easy-multitenancy.php to serve the API in each tenant.',
     'csrf' => 'The paths left out of the CSRF check (:files) now also hold right after the segment of a tenant: "webhooks/*" also leaves out /acme/webhooks/.... Check that they leave out no form of the tenants by mistake.',
-    'pulse' => 'The dashboard of Laravel Pulse is served in each tenant (:routes), where it reads the tenant database: add \':path\' and \':path/*\' to routes.excluded_patterns in config/easy-multitenancy.php to keep it at /:path.',
     'well_known' => 'Well-known URLs are served in each tenant (:routes), where clients never look for them: add \'.well-known/*\' to routes.excluded_patterns in config/easy-multitenancy.php.',
     'cashier' => ':files link route(\'cashier.webhook\'): it is now the central /stripe/webhook in every context (in 1.x, inside a tenant, it was the webhook of the tenant). Each event is handled in the tenant of its customer. For a Stripe account per tenant, link route(\'cashier.webhook.tenant\').',
 

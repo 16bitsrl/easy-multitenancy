@@ -304,6 +304,8 @@ it('reads bootstrap/app.php, where Laravel apps compare the request path of thei
 
     $this->artisan('tenant:upgrade-check')
         ->expectsOutputToContain('bootstrap/app.php:4 compares the request path')
+        ->expectsOutputToContain('use $request->expectsJson() or routeIs()')
+        ->doesntExpectOutputToContain('*/api/*')
         ->assertExitCode(1);
 });
 
@@ -401,14 +403,7 @@ it('starts each run afresh', function () {
         ->assertExitCode(0);
 });
 
-it('flags the dashboard of Pulse served in each tenant by a published config', function () {
-    app('router')->middleware(['web', 'tenant'])->get('{tenant}/pulse', fn () => 'pulse')->name('pulse');
-    app('router')->getRoutes()->refreshNameLookups();
 
-    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
-        ->expectsOutputToContain("add 'pulse' and 'pulse/*' to routes.excluded_patterns")
-        ->assertExitCode(1);
-});
 
 // Merge of round 8: a listener giving a tenant the removed option is not
 // configuration put back when the tenant is left, but an option gone.
@@ -528,6 +523,66 @@ it('flags app classes overriding methods of the package that changed and calls t
         ->doesntExpectOutputToContain('StrictWorker.php')
         ->assertExitCode(1);
 });
+
+// Round 10 (Neon N1): an override already written for 2.0 passes, also with
+// other names for the parameters, types written with their namespace, a
+// return type narrower than the package's, or an optional parameter more.
+it('passes app classes overriding the methods that changed once their signatures are those of 2.0', function () {
+    file_put_contents($this->scanPath.'/Manager.php', <<<'PHP'
+        <?php
+        class Manager extends \Bit16\EasyMultitenancy\Managers\TenantManager
+        {
+            public function forget(bool $keep = false): void { parent::forget($keep); }
+        }
+        PHP);
+    file_put_contents($this->scanPath.'/Injector.php', <<<'PHP'
+        <?php
+        use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
+        class Injector extends QueueTenantInjector
+        {
+            protected function leaveTenant(
+                bool $keepOpenTransaction = false,
+            ): void {
+                parent::leaveTenant($keepOpenTransaction);
+            }
+        }
+        PHP);
+    file_put_contents($this->scanPath.'/Urls.php', <<<'PHP'
+        <?php
+        class Urls extends \Bit16\EasyMultitenancy\TenantUrlGenerator
+        {
+            protected function resolveTenant(): ?string { return null; }
+            protected function prefixGeneratedUrl(string $url, string $tenant, bool $absolute, ?string $extra = null): string { return $url; }
+        }
+        PHP);
+    file_put_contents($this->scanPath.'/Create.php', <<<'PHP'
+        <?php
+        class Create extends \Bit16\EasyMultitenancy\Commands\CreateTenantCommand
+        {
+            protected function createDefaultUser(string $tenant, string $email, ?string $password = null): array { return []; }
+        }
+        PHP);
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->doesntExpectOutputToContain('overrides')
+        ->assertExitCode(0);
+});
+
+it('flags the overrides still written for 1.x', function (string $class, string $method, string $declaration) {
+    file_put_contents($this->scanPath.'/Override.php', "<?php\nclass Override extends {$class}\n{\n    {$declaration} {}\n}\n");
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain("Override.php:4 overrides {$method}(), whose signature changed in 2.0")
+        ->assertExitCode(1);
+})->with([
+    'leaveTenant()' => ['QueueTenantInjector', 'QueueTenantInjector::leaveTenant', 'protected function leaveTenant(): void'],
+    'resolveTenant($parameter)' => ['TenantUrlGenerator', 'TenantUrlGenerator::resolveTenant', 'protected function resolveTenant(string $parameter): ?string'],
+    'prefixGeneratedUrl() without $absolute' => ['TenantUrlGenerator', 'TenantUrlGenerator::prefixGeneratedUrl', 'protected function prefixGeneratedUrl(string $url, string $tenant): string'],
+    'createDefaultUser(): ?array' => ['CreateTenantCommand', 'CreateTenantCommand::createDefaultUser', 'protected function createDefaultUser(string $tenant, string $email, ?string $password = null): ?array'],
+    'forget(string)' => ['TenantManager', 'TenantManager::forget', 'public function forget(string $keep = \'\'): void'],
+]);
 
 it('notes the uses of once(), of paths left out of the CSRF check, of the route of Cashier and of a Content Security Policy', function () {
     file_put_contents($this->scanPath.'/app.php', <<<'PHP'

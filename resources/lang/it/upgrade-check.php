@@ -31,10 +31,10 @@ return [
         'begin_job' => 'chiama QueueTenantInjector::beginJob(), che non fa più fallire un job il cui tenant non esiste più: chiama failJobWithoutTenant() subito dopo',
         'overrides' => 'ridefinisce :method(), la cui firma è cambiata nella 2.0: :signature',
         'overrides_removed' => 'ridefinisce :method(), che la 2.0 non ha né chiama più: sposta altrove quello che fa',
-        'path_comparison' => 'confronta il percorso della richiesta, che in un tenant comincia con il tenant ("acme/api/users"): aggiungi il pattern con il segmento del tenant ("api/*", "*/api/*"), o usa routeIs()',
+        'path_comparison' => 'confronta il percorso della richiesta, che in un tenant comincia con il tenant ("acme/api/users"): usa $request->expectsJson() o routeIs()',
     ],
 
-    'path_comparison_note' => ':line confronta il percorso della richiesta con pattern di nessuna rotta: in un tenant il percorso comincia con il tenant ("acme/api/users"). Se questo codice gira nei tenant, aggiungi il pattern con il segmento del tenant ("*/api/*"), o usa routeIs()',
+    'path_comparison_note' => ':line confronta il percorso della richiesta con pattern di nessuna rotta: in un tenant il percorso comincia con il tenant ("acme/api/users"). Se questo codice gira nei tenant, usa $request->expectsJson() o routeIs()',
     'reserved_name' => ':name (:file): le sue pagine sono ancora servite e route() le collega, ma gli URL costruiti da un percorso dell\'app che comincia con il suo nome non hanno il tenant: lì dentro url(\'/:name/x\') e redirect(\'/:name/x\') danno /:name/x invece di /:name/:name/x',
     'view_texts' => ':view ha testi fissi: confrontala con :default, o cancellala per usare la vista predefinita, che segue la lingua dell\'app.',
     'view_to' => ':view non ha il campo "to": i link alle pagine dei tenant fatti fuori dai tenant portano alla radice del tenant invece che alla pagina. Aggiungi il campo da :default, o cancella la vista per usare quella predefinita.',
@@ -57,7 +57,6 @@ return [
     'api_tenant' => 'Le rotte dell\'API dell\'app ora sono servite in ogni tenant, in /{tenant}/api/... (nella 1.x "api/*" era escluso dai tenant, e leggevano il database centrale): :routes. I client dell\'API le chiamano con il tenant nell\'URL e si autenticano con i token di quel tenant (Sanctum li tiene nel database del tenant), o, dalle pagine dell\'app, con la sessione del tenant. Anche le richieste cross-origin hanno risposta lì: ogni percorso di cors.paths vale anche subito dopo il segmento di un tenant ("acme/api/*"), e così ogni percorso escluso dal controllo CSRF (validateCsrfTokens(except: [...])). Per tenere centrale un\'API, registrala con Tenant::centralRoutes() o aggiungi \'api/*\' a routes.excluded_patterns.',
     'api_central' => 'routes.excluded_patterns tiene centrale "api/*" (il valore predefinito nella 1.x): :routes leggono il database centrale, anche quando le chiama una pagina di un tenant, e url(\'/\') in una pagina di un tenant ha il tenant (/acme/api/... risponde 404). Togli \'api/*\' da config/easy-multitenancy.php per servire l\'API in ogni tenant.',
     'csrf' => 'I percorsi esclusi dal controllo CSRF (:files) ora valgono anche subito dopo il segmento di un tenant: "webhooks/*" esclude anche /acme/webhooks/.... Verifica che non escludano per sbaglio un modulo dei tenant.',
-    'pulse' => 'La dashboard di Laravel Pulse è servita in ogni tenant (:routes), dove legge il database del tenant: aggiungi \':path\' e \':path/*\' a routes.excluded_patterns in config/easy-multitenancy.php per tenerla in /:path.',
     'well_known' => 'Gli URL well-known sono serviti in ogni tenant (:routes), dove i client non li cercano mai: aggiungi \'.well-known/*\' a routes.excluded_patterns in config/easy-multitenancy.php.',
     'cashier' => ':files collegano route(\'cashier.webhook\'): ora è il /stripe/webhook centrale in ogni contesto (nella 1.x, dentro un tenant, era il webhook del tenant). Ogni evento è gestito nel tenant del suo cliente. Con un account Stripe per tenant, collega route(\'cashier.webhook.tenant\').',
 
