@@ -56,6 +56,17 @@ return [
         'other_local_disks' => env('TENANT_STORAGE_LOCAL_DISKS', true),
     ],
 
+    'context' => [
+        // Configuration a tenant may change at runtime (a sender or mail
+        // credentials read from its settings) put back when the tenant is
+        // left, so the next tenant served by the same process (queue
+        // workers, Octane, tenant:run, the scheduler) does not inherit it.
+        // The rest of the configuration stays as the app set it. Keys in dot
+        // notation: add the ones the app sets for each tenant
+        // ('services.stripe'); [] puts nothing back.
+        'restored_config' => ['mail'],
+    ],
+
     // Track recently visited tenants in a shared cookie (readable via Tenant::getRecentTenants()).
     'track_recent_tenants' => env('TENANT_TRACK_RECENT', false),
 
