@@ -109,8 +109,10 @@ otherwise port the customisations onto the current package view.
 - `schedule:run` runs tasks in every tenant; the check fails until each task of the app is marked:
   `->everyTenant()` for tasks on tenant data, `->inCentral()` for tasks on central data or looping the
   tenants themselves. Ask the user when unsure.
-- Only the `mail` configuration is put back between tenants: if the app sets other keys per tenant
-  (`services.*`), add them to `context.restored_config`.
+- The configuration set by listeners of `TenantIdentified` / `DatabaseSwitched` is now put back when the
+  tenant is left (the check notes the keys): code that read it outside the tenant must set it there.
+  Besides that only `mail` is put back: if the app sets other keys per tenant elsewhere (`services.*`),
+  add them to `context.restored_config`.
 - Scout indexes are per tenant: run the `tenant:run "scout:import ..."` commands the check prints.
 - Other local disks in `storage/` or with a `url` get tenant folders: move existing files (ask the user
   first, they are production data).

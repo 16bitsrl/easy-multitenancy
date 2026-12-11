@@ -21,7 +21,8 @@ compatibility: Requires 16bit/easy-multitenancy ^1.2 on Laravel 13.
   (`statefulApi()`) use the tenant's session at `/{tenant}/api/...`; `config/cors.php` paths also
   match under a tenant.
 - Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`); Pulse writes on the central
-  connection and `tenant:migrate` (and `tenant:run migrate`) skips migrations naming another connection than the tenant one.
+  connection, with users keyed by tenant (`acme:1`), and `tenant:migrate` (and `tenant:run migrate`,
+  also with `--path` or `--database`) skips migrations naming another connection than the tenant one.
   Cashier's webhook is per tenant (`/{tenant}/stripe/webhook`).
   `/` serves the package's tenant picker unless the app declares a central `/`.
 - The `tenant` middleware runs before the session starts. It switches the default database connection to
@@ -126,9 +127,11 @@ Tenant::centralRoutes(function () {
   never build tenant paths by hand.
 - Laravel Scout indexes are per tenant (`scout.prefix` gets `acme_`): import with
   `php artisan tenant:run "scout:import 'App\Models\Post'"`.
-- Mail configuration changed at runtime in a tenant is put back when the tenant changes, and mailers are
-  rebuilt per tenant: set tenant-specific mail config inside the tenant, not once at boot. Other keys set
-  per tenant are put back only when listed in `context.restored_config`.
+- Configuration set by listeners of `TenantIdentified` or `DatabaseSwitched` is put back when the tenant
+  is left (new top-level keys stay). Mail configuration changed anywhere in a tenant is put back too, and
+  mailers and `Mail::extend()` transports are rebuilt per tenant: set tenant-specific mail config inside
+  the tenant, not once at boot. Other keys set per tenant outside those listeners are put back only when
+  listed in `context.restored_config`.
 
 ## Queues
 
@@ -138,16 +141,20 @@ Tenant::centralRoutes(function () {
 - To run an Artisan command in every tenant, use `php artisan tenant:run "reports:send --daily"`
   (`--tenant=acme` to pick tenants). It keeps going when one tenant fails and exits with a failure
   listing them. Quote class names as in a shell: `tenant:run "scout:import 'App\Models\Post'"`.
+  Each tenant gets its own instances of the app's singletons; started from a tenant, it gives that
+  tenant back at the end.
 
 ## Scheduler
 
 - `schedule:run` runs every scheduled task in every tenant (commands through `tenant:run`, callbacks and
   jobs in each tenant in turn); no `tenant:run` needed in `routes/console.php`.
 - Once, outside tenants: commands in `schedule.central_commands` (`tenant:*`, `queue:*`, `backup:*`,
-  `optimize`...), shell commands, `GlobalJob` or `$tenantAware = false` jobs and tasks marked
+  `db:monitor`, `health:*`, `optimize`...), shell commands, `GlobalJob` or `$tenantAware = false` jobs and tasks marked
   `->inCentral()`. `->everyTenant()` runs a central-listed command in every tenant.
   `TENANT_SCHEDULE_AWARE=false` turns it off.
 - Mark callbacks that loop `Tenant::all()` themselves, or work on central data, with `->inCentral()`.
+  An unmarked task that enters another tenant runs in the first tenant only, with a warning; a mark
+  always wins.
 
 ## Running code for a tenant outside a request
 
