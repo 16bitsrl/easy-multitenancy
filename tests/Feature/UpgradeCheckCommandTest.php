@@ -659,6 +659,25 @@ it('reads the declaration of the method, not a comment quoting it', function () 
         ->assertExitCode(1);
 });
 
+// PHP stops at the first override it refuses: only that one is flagged, the
+// others are checked once it is fixed.
+it('flags only the override PHP refuses in a class overriding two methods', function () {
+    file_put_contents($this->scanPath.'/Urls.php', <<<'PHP'
+        <?php
+        class Urls extends \Bit16\EasyMultitenancy\TenantUrlGenerator
+        {
+            protected function resolveTenant(string $parameter): ?string { return null; }
+            protected function prefixGeneratedUrl(string $url, string $tenant, bool $absolute): string { return $url; }
+        }
+        PHP);
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Urls.php:4 overrides TenantUrlGenerator::resolveTenant()')
+        ->doesntExpectOutputToContain('prefixGeneratedUrl')
+        ->assertExitCode(1);
+});
+
 // A class PHP cannot declare alone (an interface missing) is not known to be
 // compatible: flagged, as without the check.
 it('flags the overrides of a class PHP cannot declare for another reason', function () {

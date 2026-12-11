@@ -196,6 +196,31 @@ it('puts back a key of its own a listener set twice for a tenant, with another v
     expect([$central, $globex])->toBe([null, null]);
 });
 
+// Only the keys under one remembered are put back with it, not those whose
+// name starts the same (services.stripe_connect under services.stripe).
+it('puts back a key whose name starts as one remembered already', function () {
+    config()->set('services.stripe', ['secret' => 'sk_platform']);
+    config()->set('services.stripe_connect', ['secret' => 'sk_connect_platform']);
+
+    Event::listen(DatabaseSwitched::class, function (DatabaseSwitched $event) {
+        if ($event->tenant === 'acme') {
+            config(['services.stripe.webhook_secret' => 'whsec_ACME']);
+        }
+    });
+
+    Event::listen(TenantIdentified::class, function (TenantIdentified $event) {
+        if ($event->tenant === 'acme') {
+            config(['services.stripe_connect.secret' => 'sk_connect_ACME']);
+        }
+    });
+
+    Tenant::identify('acme');
+    Tenant::forget();
+
+    expect(config('services.stripe'))->toBe(['secret' => 'sk_platform'])
+        ->and(config('services.stripe_connect'))->toBe(['secret' => 'sk_connect_platform']);
+});
+
 it('puts back the configuration set in three steps, each remembering a key above the last', function () {
     config()->set('services.crm', ['api' => ['token' => 'central', 'url' => 'https://crm.test']]);
 
