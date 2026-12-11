@@ -11,6 +11,7 @@ use Illuminate\Mail\SendQueuedMailable;
 use Illuminate\Notifications\SendQueuedNotifications;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use ReflectionClass;
 
 class QueueTenantInjector
 {
@@ -64,27 +65,37 @@ class QueueTenantInjector
             return false;
         }
 
-        $excludedInterface = config('easy-multitenancy.queue.exclusion_interface');
-
         foreach ($this->jobTargets($command) as $target) {
-            $class = is_object($target) ? get_class($target) : $target;
-
-            if ($this->isJobClassExcluded($class)) {
-                return false;
-            }
-
-            // Interface-based exclusion
-            if ($excludedInterface && is_a($target, $excludedInterface, true)) {
-                return false;
-            }
-
-            // Property-based opt-out
-            if (is_object($target) && property_exists($target, 'tenantAware') && $target->tenantAware === false) {
+            if ($this->isExcluded($target)) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * Whether a job is kept out of tenants: listed in queue.excluded_jobs or
+     * queue.excluded_patterns, implementing queue.exclusion_interface
+     * (GlobalJob), or with $tenantAware = false. A class name (a scheduled
+     * job, a queued listener) is judged by its default $tenantAware.
+     */
+    public function isExcluded(object|string $job): bool
+    {
+        $interface = config('easy-multitenancy.queue.exclusion_interface');
+
+        if ($this->isJobClassExcluded(is_object($job) ? $job::class : $job)
+            || (is_string($interface) && $interface !== '' && is_a($job, $interface, true))) {
+            return true;
+        }
+
+        $tenantAware = match (true) {
+            is_object($job) => property_exists($job, 'tenantAware') ? $job->tenantAware : null,
+            class_exists($job) => (new ReflectionClass($job))->getDefaultProperties()['tenantAware'] ?? null,
+            default => null,
+        };
+
+        return $tenantAware === false;
     }
 
     /**
@@ -109,17 +120,8 @@ class QueueTenantInjector
 
     protected function isJobClassExcluded(string $jobClass): bool
     {
-        if (in_array($jobClass, config('easy-multitenancy.queue.excluded_jobs', []), true)) {
-            return true;
-        }
-
-        foreach (config('easy-multitenancy.queue.excluded_patterns', []) as $pattern) {
-            if (is_string($pattern) && Str::is($pattern, $jobClass)) {
-                return true;
-            }
-        }
-
-        return false;
+        return in_array($jobClass, (array) config('easy-multitenancy.queue.excluded_jobs', []), true)
+            || Str::is(array_filter((array) config('easy-multitenancy.queue.excluded_patterns', []), 'is_string'), $jobClass);
     }
 
     /**

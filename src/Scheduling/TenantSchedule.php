@@ -4,6 +4,7 @@ namespace Bit16\EasyMultitenancy\Scheduling;
 
 use Bit16\EasyMultitenancy\Console\CommandLine;
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
 use Closure;
 use Composer\Autoload\ClassLoader;
 use Illuminate\Console\Application;
@@ -131,7 +132,7 @@ class TenantSchedule
             // otherwise (->name(), ->description()).
             $job = $this->scheduledJob($event) ?? $event->description;
 
-            return ! ((is_object($job) || (is_string($job) && class_exists($job))) && $this->isGlobalJob($job));
+            return ! ((is_object($job) || (is_string($job) && class_exists($job))) && Container::getInstance()->make(QueueTenantInjector::class)->isExcluded($job));
         }
 
         $artisan = $this->artisanCommand($event);
@@ -355,34 +356,5 @@ class TenantSchedule
             $this->callback = $inTenants;
             $this->parameters = [];
         })->call($event);
-    }
-
-    /**
-     * Whether a job is kept out of tenants, as QueueTenantInjector decides.
-     */
-    protected function isGlobalJob(object|string $job): bool
-    {
-        $class = is_object($job) ? $job::class : $job;
-        $interface = config('easy-multitenancy.queue.exclusion_interface');
-
-        if (is_string($interface) && is_a($job, $interface, true)) {
-            return true;
-        }
-
-        if (in_array($class, (array) config('easy-multitenancy.queue.excluded_jobs', []), true)) {
-            return true;
-        }
-
-        $tenantAware = match (true) {
-            is_object($job) => property_exists($job, 'tenantAware') ? $job->tenantAware : null,
-            class_exists($job) => (new ReflectionClass($job))->getDefaultProperties()['tenantAware'] ?? null,
-            default => null,
-        };
-
-        if ($tenantAware === false) {
-            return true;
-        }
-
-        return Str::is(array_filter((array) config('easy-multitenancy.queue.excluded_patterns', []), 'is_string'), $class);
     }
 }

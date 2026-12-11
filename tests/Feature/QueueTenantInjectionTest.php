@@ -3,6 +3,7 @@
 use Bit16\EasyMultitenancy\Contracts\GlobalJob;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
+use Illuminate\Events\CallQueuedListener;
 use Illuminate\Mail\Mailable;
 use Illuminate\Mail\SendQueuedMailable;
 
@@ -17,6 +18,15 @@ class SampleGlobalJob implements GlobalJob
 
 class SampleMailable extends Mailable
 {
+}
+
+class SampleCentralListener
+{
+    public bool $tenantAware = false;
+
+    public function handle(): void
+    {
+    }
 }
 
 /**
@@ -89,6 +99,14 @@ it('does not inject jobs opting out through the tenantAware property', function 
     };
 
     expect($this->injector->shouldInjectTenant(payloadFor($job)))->toBeFalse();
+});
+
+it('does not inject queued listeners opting out through the tenantAware property', function () {
+    $this->createTenant('acme');
+    Tenant::identify('acme');
+
+    expect($this->injector->shouldInjectTenant(payloadFor(new CallQueuedListener(SampleCentralListener::class, 'handle', []))))->toBeFalse()
+        ->and($this->injector->shouldInjectTenant(payloadFor(new CallQueuedListener(SampleTenantJob::class, 'handle', []))))->toBeTrue();
 });
 
 it('applies job exclusions to queued mailables', function () {
