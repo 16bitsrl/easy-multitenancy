@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Single page apps served by Laravel (InvoiceShelf: Vue with `createWebHistory()` and axios) work inside a tenant without changes. Every page under `/{tenant}/` showed the app's own 404, and its requests went to `/api/...` and `/login` without the tenant (only GET requests were redirected). The script of tenant pages, which sent the fixed paths of `@laravel/passkeys` to the tenant, now sends every `fetch()` and `XMLHttpRequest` to a path of the site without the tenant to the tenant of the page, with any method, when a route of the tenant starts like it: paths with the tenant, files of `public/`, central routes and other sites are left alone, and nothing changes once the page shown is outside the tenant. Routers reading `document.querySelector('base')` (vue-router, Angular) get `/{tenant}/` as the start of the app, from a `<base>` that is not in the page, so links, anchors and relative URLs resolve as before. Turn it off with `frontend.tenant_paths` (`TENANT_FRONTEND_PATHS=false`). The script is now `data-easy-multitenancy="tenant-paths"` (was `"passkeys-fetch"`).
+- A GET of a page without the tenant from a tenant page is redirected to the tenant also when a catch-all route below a path of its own answers it (`admin/{vue?}`); a catch-all of every path of the tenant still answers 404.
+
 ## 2.0.1 - 2026-12-16
 
 - Inertia SSR: with `inertiajs/inertia-laravel` 3.0 to 3.5.1, Inertia reuses the first server-rendered page of an application instance, so a test rendering pages of two tenants with SSR gets the first tenant's HTML twice (each request of a web server has its own instance and is not affected). Inertia 3.5.2 fixes it; the package now runs its tests with Inertia 3.5.2 or later.

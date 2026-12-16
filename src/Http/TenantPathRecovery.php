@@ -174,8 +174,10 @@ class TenantPathRecovery
     }
 
     /**
-     * The page of a tenant a GET of the path reaches (not a catch-all), on
-     * the host of the request (routes of a domain).
+     * The page of a tenant a GET of the path reaches, on the host of the
+     * request (routes of a domain). Not a route answering every path of the
+     * tenant: a catch-all below a path of its own ("admin/{vue?}" of a single
+     * page app) is a page.
      */
     protected function tenantPage(Request $request, string $path): ?Route
     {
@@ -186,7 +188,22 @@ class TenantPathRecovery
             return null;
         }
 
-        return TenantParameter::of($route) !== null && ! $this->isCatchAll($route) ? $route : null;
+        return TenantParameter::of($route) !== null && ! $this->answersEveryPath($request, $route, $path) ? $route : null;
+    }
+
+    /**
+     * Whether the route of a tenant answers any path below the tenant: a
+     * catch-all from the root of the tenant ("{page}" with ".*").
+     */
+    protected function answersEveryPath(Request $request, Route $route, string $path): bool
+    {
+        if (! $this->isCatchAll($route)) {
+            return false;
+        }
+
+        $tenant = explode('/', ltrim($path, '/'))[0];
+
+        return $route->matches(Request::create($request->getSchemeAndHttpHost().'/'.$tenant.'/easy-multitenancy-any/path/file.js', 'GET'), false);
     }
 
     /**

@@ -77,8 +77,11 @@ A route that already has its own `{tenant}` parameter, such as a Filament panel 
   send `X-Inertia-Version` with `Inertia::getVersion()` read inside the tenant.
 - A central and a tenant route may share a path; if `wayfinder:generate` says it cannot tell them
   apart, change one of them, never the generated files.
-- `@laravel/passkeys` requests are sent to the tenant by a script on tenant pages. With a CSP, use
-  `Vite::useCspNonce()`.
+- `@laravel/passkeys` requests, and the fixed paths of single page apps (`axios.post('/login')`,
+  `fetch('/api/v1/items')`, any method), are sent to the tenant by a script on tenant pages; routers
+  reading the `<base>` (vue-router's `createWebHistory()`, Angular) start at `/{tenant}/`. Keep fixed
+  paths in the frontend as they are; do not add a `<base>` element or hardcode `/acme`. React Router
+  needs a `basename`. With a CSP, use `Vite::useCspNonce()`. Off with `frontend.tenant_paths`.
 - Tenant names cannot be the first segment of an app route (`settings`, `user`, `register`): when
   adding a route with a new first segment, check `php artisan tenant:list` for a tenant named like it.
   In such a tenant `url('/settings/x')` and `redirect('/settings/x')` miss the tenant; propose a

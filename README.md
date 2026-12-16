@@ -52,7 +52,9 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
   several tenants. The app's own cookies keep their path.
 - **Frontend.** Laravel's Inertia starter kits (React, Vue) work as they are: Wayfinder's routes,
   server-side rendering, `@laravel/passkeys`, Echo (Pusher, Reverb) and Ziggy follow the tenant of
-  the page. Run
+  the page. Single page apps served by Laravel (Vue with vue-router, Angular) work under the tenant
+  too: the fixed paths their scripts call (`/api/v1/users`, `/login`) go to the tenant of the page,
+  and their router starts at `/acme/`. See [Single page apps](#single-page-apps). Run
   `npm run build` (or restart `npm run dev`) once after installing. See
   [Inertia, Wayfinder and SSR](#inertia-wayfinder-and-ssr).
 - **Tenant names.** Names taken by a path the app serves (`api`, `build`, the first segment of a
@@ -225,6 +227,17 @@ return [
         // WebSocket of the app's key it adds the tenant to the channels, and
         // sends the channel authorizations to the tenant.
         'echo_script' => env('TENANT_BROADCASTING_ECHO_SCRIPT', true),
+    ],
+
+    'frontend' => [
+        // A small script on tenant pages sends the paths the page's scripts
+        // call without the tenant ("/api/users", "/login", with fetch() or
+        // XMLHttpRequest, any method) to the tenant of the page, but for the
+        // files of public/ and the central routes. The routers of single
+        // page apps that read the <base> of the document (vue-router's
+        // createWebHistory(), Angular) get the tenant as the start of the
+        // app, without a <base> element in the page.
+        'tenant_paths' => env('TENANT_FRONTEND_PATHS', true),
     ],
 
     'seeders' => [
@@ -746,11 +759,38 @@ Laravel's Inertia starter kits work in tenants without changing a file of the ap
   package still puts the tenant in the links of the HTML and logs a warning once.
   Inertia 3.0 to 3.5.1 reuse the first server-rendered page of an application instance, so a test
   rendering pages of two tenants gets the first one twice: use Inertia 3.5.2 or later.
-- **Passkeys.** `@laravel/passkeys` calls fixed paths (`/user/passkeys`, `/passkeys/login`...). When
-  `laravel/passkeys` is installed, tenant pages get a small inline script that sends only those
-  same-origin requests to the tenant. With a Content Security Policy, call `Vite::useCspNonce()`: the
+- **Passkeys.** `@laravel/passkeys` calls fixed paths (`/user/passkeys`, `/passkeys/login`...): the
+  script of tenant pages (see [Single page apps](#single-page-apps)) sends them to the tenant, even
+  with `frontend.tenant_paths` off. With a Content Security Policy, call `Vite::useCspNonce()`: the
   script carries the nonce.
 - **Ziggy.** `route()` in JavaScript includes the tenant once (Ziggy's `url` is the site root).
+
+### Single page apps
+
+A single page app served by a Laravel route (a Vue, React or Angular app whose pages are all
+`view('app')`) is written for the root of the site: its router reads the path of the page from `/`,
+and it calls fixed paths (`axios.post('/login')`, `fetch('/api/v1/customers')`). Tenant pages get a
+small inline script (with the nonce of `Vite::useCspNonce()`) that, while the page shown is in the
+tenant:
+
+- sends the requests of `fetch()` and `XMLHttpRequest` (axios) to paths of the site without the
+  tenant to the tenant, with any method: `/api/v1/customers` becomes `/acme/api/v1/customers`. Only
+  the paths starting like a route of the tenant change; paths that already have the tenant, the
+  files of `public/` (`/build/...`, `/storage/...`), the central routes and other sites stay as they
+  are;
+- gives the routers that read the `<base>` of the document to know where the app starts
+  (vue-router's `createWebHistory()` without a base, Angular) `/acme/` as that start. The page gets
+  no `<base>` element: its links, anchors (`#top`) and relative URLs resolve as without the package.
+
+A full page load of a path without the tenant (a plain link, `location.assign('/admin/items')`, an
+`<iframe>`) from a tenant page is redirected to the tenant, also for the pages of a catch-all route
+below a path of its own (`admin/{any}`).
+
+Not covered: routers that do not read the `<base>` (React Router needs its `basename`, for example
+from `document.querySelector('meta[name="easy-multitenancy-tenant"]')` with Wayfinder, or from the
+first segment of `location.pathname`), `EventSource`, `navigator.sendBeacon()` and WebSockets other
+than Echo's. Turn the script off with `frontend.tenant_paths` (`TENANT_FRONTEND_PATHS=false`); the
+paths of `@laravel/passkeys` are still sent to the tenant.
 
 The names of the first segment of the app's routes (`settings`, `user`, `register`, `passkeys`...)
 cannot be tenant names: `/settings/profile` would be ambiguous. A route added later with a new first

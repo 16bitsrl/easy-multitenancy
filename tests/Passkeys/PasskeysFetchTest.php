@@ -12,7 +12,9 @@ it('serves the passkey endpoints of laravel/passkeys in tenants', function () {
     $this->getJson('/passkeys/login/options')->assertNotFound();
 });
 
-it('sends the fixed paths of the passkeys client to the tenant of the page', function () {
+it('sends the fixed paths of the passkeys client to the tenant of the page, also with the other paths left alone', function () {
+    config()->set('easy-multitenancy.frontend.tenant_paths', false);
+
     $html = $this->get('/acme/passkey-page')->assertOk()->getContent();
 
     expect($this->runFetchShim(PasskeysTestCase::scriptsOf($html), 'http://localhost/acme/login', [
@@ -21,7 +23,8 @@ it('sends the fixed paths of the passkeys client to the tenant of the page', fun
         'register_options' => '/user/passkeys/options?x=1',
         'register' => ['request' => '/user/passkeys'],
         'confirm' => '/passkeys/confirm',
-        // Only those paths, exactly, on this site.
+        // Only those paths, exactly, on this site, when the other paths of
+        // the page are not sent to the tenant.
         'already_in_tenant' => '/acme/passkeys/login',
         'lookalike' => '/user/passkeys-export',
         'deeper' => '/user/passkeys/7',
@@ -64,7 +67,7 @@ it('prefixes the tenant even when it is named like the first segment of the pass
 it('signs the script with the nonce of the content security policy', function () {
     Vite::useCspNonce('n0nce');
 
-    $this->get('/acme/passkey-page')->assertSee('<script nonce="n0nce" data-easy-multitenancy="passkeys-fetch">', false);
+    $this->get('/acme/passkey-page')->assertSee('<script nonce="n0nce" data-easy-multitenancy="tenant-paths">', false);
 });
 
 it('adds the script to tenant pages only', function () {

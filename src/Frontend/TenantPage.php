@@ -3,6 +3,8 @@
 namespace Bit16\EasyMultitenancy\Frontend;
 
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
+use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Routing\TenantParameter;
 use Bit16\EasyMultitenancy\Wayfinder\WayfinderIntegration;
 use Illuminate\Http\Response as IlluminateResponse;
 use Illuminate\Http\Request;
@@ -18,8 +20,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *
  * - laravel/wayfinder: a meta tag with the tenant, read by the generated
  *   routes to prefix their URLs (see WayfinderIntegration);
- * - laravel/passkeys: a small script sending the fixed paths of its
- *   JavaScript client to the tenant (resources/js/passkeys-fetch.js).
+ * - the scripts of the page (single page apps, laravel/passkeys): a small
+ *   script sending the fixed paths they call ("/api/users") to the tenant,
+ *   and giving the routers reading the <base> of the document the tenant as
+ *   the start of the app (resources/js/tenant-paths.js);
+ * - Echo on Pusher or Reverb: the channels of the tenant (echo-channels.js).
  */
 class TenantPage
 {
@@ -35,6 +40,11 @@ class TenantPage
      * @var array<string, string>
      */
     protected static array $scripts = [];
+
+    /**
+     * The fixed paths the JavaScript client of laravel/passkeys calls.
+     */
+    protected const PASSKEY_PATHS = ['/passkeys/login/options', '/passkeys/login', '/passkeys/confirm/options', '/passkeys/confirm', '/user/passkeys/options', '/user/passkeys'];
 
     /**
      * Whether a page rendered without the SSR gateway was logged.
@@ -59,8 +69,8 @@ class TenantPage
             $tags .= '<meta name="'.WayfinderIntegration::META.'" content="'.e($tenant).'">';
         }
 
-        if (app()->providerIsLoaded('Laravel\Passkeys\PasskeysServiceProvider') && ! $this->hasScript($head, 'passkeys-fetch')) {
-            $tags .= $this->script('passkeys-fetch', [$tenant, rtrim($request->getBasePath(), '/')]);
+        if (! $this->hasScript($head, 'tenant-paths') && ($paths = $this->tenantPaths()) !== null) {
+            $tags .= $this->script('tenant-paths', [$tenant, rtrim($request->getBasePath(), '/'), $paths]);
         }
 
         if (($key = $this->broadcastingKey()) !== null && ! $this->hasScript($head, 'echo-channels')) {
@@ -128,6 +138,108 @@ class TenantPage
     }
 
     /**
+     * The paths the script of tenant pages sends to the tenant: with "all",
+     * the paths of the site without the tenant starting like a tenant route
+     * ("segments": their first segments, null when a route of the tenant
+     * starts with a parameter), but the central routes and the files of
+     * public/ ("exact", "prefixes"); and the fixed paths of the passkeys
+     * client ("always"). Null when there is nothing to send.
+     *
+     * @return array{all: bool, always: array<int, string>, segments: array<int, string>|null, exact: array<int, string>, prefixes: array<int, string>}|null
+     */
+    protected function tenantPaths(): ?array
+    {
+        $all = (bool) config('easy-multitenancy.frontend.tenant_paths', true);
+        $always = app()->providerIsLoaded('Laravel\Passkeys\PasskeysServiceProvider') ? self::PASSKEY_PATHS : [];
+
+        if (! $all && $always === []) {
+            return null;
+        }
+
+        $exact = $prefixes = $segments = [];
+
+        if ($all) {
+            [$central, $segments] = $this->routeUris();
+
+            foreach ($central as $uri) {
+                $path = '/'.ltrim($uri, '/');
+                $parameter = strpos($path, '{');
+
+                if ($parameter === false) {
+                    $exact[] = $path;
+                } elseif ($parameter > 1) {
+                    // A central route answering every path ("{page}") would
+                    // keep every path out of the tenant: left out.
+                    $prefixes[] = substr($path, 0, $parameter);
+                }
+            }
+
+            // The web server serves the files of public/ before the app.
+            foreach (is_dir(public_path()) ? (scandir(public_path()) ?: []) : [] as $name) {
+                if (str_starts_with($name, '.') || $name === 'index.php') {
+                    continue;
+                }
+
+                if (is_dir(public_path($name))) {
+                    $prefixes[] = '/'.rawurlencode($name).'/';
+                } else {
+                    $exact[] = '/'.rawurlencode($name);
+                }
+            }
+        }
+
+        return [
+            'all' => $all,
+            'always' => $always,
+            'segments' => $segments,
+            'exact' => array_values(array_unique($exact)),
+            'prefixes' => array_values(array_unique($prefixes)),
+        ];
+    }
+
+    /**
+     * The URIs of the central routes, but for the tenant picker at "/" (the
+     * app's own "/" is the root page of each tenant), and the first segments
+     * of the routes of tenants below the tenant ("" for its root page; null
+     * when one starts with a parameter, as "{company}/customer").
+     *
+     * @return array{0: array<int, string>, 1: array<int, string>|null}
+     */
+    protected function routeUris(): array
+    {
+        $central = [];
+        $segments = [];
+
+        foreach (app('router')->getRoutes()->getRoutes() as $route) {
+            $parameter = TenantParameter::of($route);
+
+            if ($parameter === null) {
+                if (! str_starts_with($route->getActionName(), CentralHomeController::class.'@')) {
+                    $central[] = $route->uri();
+                }
+
+                continue;
+            }
+
+            // The tenant segment is the first one of the routes the package
+            // prefixes; other tenant routes are left out.
+            if ($segments === null || ! str_starts_with(ltrim($route->uri(), '/'), '{'.$parameter.'}')) {
+                continue;
+            }
+
+            $first = explode('/', (string) TenantParameter::uriWithout($route))[0];
+
+            if (str_starts_with($first, '{')) {
+                $segments = null;
+            } else {
+                $segments[$first] = true;
+            }
+        }
+
+        return [$central, $segments === null ? null : array_map('strval', array_keys($segments))];
+    }
+
+    /**
      * The key of the Pusher or Reverb connection the app broadcasts with,
      * whose channels the script of tenant pages renames for Echo; null when
      * the channels are not renamed.
@@ -150,7 +262,7 @@ class TenantPage
     /**
      * An inline script of resources/js, called with the given arguments.
      *
-     * @param  array<int, string|array<int, string>>  $arguments
+     * @param  array<int, mixed>  $arguments
      */
     protected function script(string $name, array $arguments): string
     {
