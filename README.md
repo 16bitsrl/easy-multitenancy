@@ -848,8 +848,8 @@ and it calls fixed paths (`axios.post('/login')`, `fetch('/api/v1/customers')`).
 small inline script (with the nonce of `Vite::useCspNonce()`) that, while the page shown is in the
 tenant:
 
-- sends the requests of `fetch()` and `XMLHttpRequest` (axios) to paths of the site without the
-  tenant to the tenant, with any method: `/api/v1/customers` becomes `/acme/api/v1/customers`. Only
+- sends the requests the page makes with `fetch()` and `XMLHttpRequest` (axios) to paths of the
+  site without the tenant to the tenant, with any method: `/api/v1/customers` becomes `/acme/api/v1/customers`. Only
   the paths starting like a route of the tenant change; paths that already have the tenant, the
   files of `public/` (`/build/...`, `/storage/...`), the central routes and other sites stay as they
   are;
@@ -865,8 +865,9 @@ below a path of its own (`admin/{any}`).
 
 Not covered: routers that do not read the `<base>` (React Router needs its `basename`, for example
 from `document.querySelector('meta[name="easy-multitenancy-tenant"]')` with Wayfinder, or from the
-first segment of `location.pathname`), `EventSource`, `navigator.sendBeacon()` and WebSockets other
-than Echo's. Turn the script off with `frontend.tenant_paths` (`TENANT_FRONTEND_PATHS=false`); the
+first segment of `location.pathname`), `EventSource`, `navigator.sendBeacon()`, WebSockets other
+than Echo's, and the requests of Web Workers and service workers, which have their own `fetch()`
+(give them the tenant's paths, for example from the page's `location.pathname`). Turn the script off with `frontend.tenant_paths` (`TENANT_FRONTEND_PATHS=false`); the
 paths of `@laravel/passkeys` are still sent to the tenant.
 
 The names of the first segment of the app's routes (`settings`, `user`, `register`, `passkeys`...)
