@@ -2,15 +2,7 @@
 
 ## From 2.0 to the next release
 
-Nothing to change in the code for most apps. Three behaviours change; `php artisan tenant:upgrade-check` notes the first two.
-
-### Database sessions
-
-With `session.use_tenant_db` off (the default) and no central connection (`central.enabled`, off
-by default), database sessions went to the tenant database, against what the option says. They are
-now kept in the app's database (its default connection, where its `sessions` table is), each tenant
-with its own cookie: the users logged in to a tenant sign in again once. To keep them in the tenant
-databases, set `TENANT_SESSION_USE_DB=true`.
+Nothing to change in the code for most apps. Two behaviours change; `php artisan tenant:upgrade-check` notes the first one.
 
 ### Local disks in `public/`
 

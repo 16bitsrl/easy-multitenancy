@@ -2,9 +2,8 @@
 
 ## Unreleased
 
-See [UPGRADE.md](UPGRADE.md#from-20-to-the-next-release) for the three changes of behaviour: database sessions and local disks in `public/`, which `tenant:upgrade-check` notes, and providers booting in the tenant of the request.
+See [UPGRADE.md](UPGRADE.md#from-20-to-the-next-release) for the two changes of behaviour: local disks in `public/`, which `tenant:upgrade-check` notes, and providers booting in the tenant of the request.
 
-- Database sessions of the tenants are kept in the app's database when `session.use_tenant_db` is off (the default), as its documentation says: without a central connection they went to the tenant database. Users logged in to a tenant sign in again once. `session:garbage-collect`, run once outside tenants, now reaches them.
 - A local disk in `public/` without a `url` stays shared by every tenant also when listed in `storage.disks` (BookStack's `local` disk is `public/` itself, its pages link `url('/uploads/images/...')`): its tenant folder moved the files away from the paths the app links. `tenant:upgrade-check` lists these disks.
 - The errors of the API of a tenant stay JSON when the app decides it with `$exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/*'))`: the callback is also asked with the path without the tenant. They were redirects to the login page and HTML pages (Monica's API and MCP server).
 - OAuth discovery of MCP servers (laravel/mcp, Passport): the well-known URLs naming a resource of a tenant after their path (`/.well-known/oauth-protected-resource/acme/mcp`, `/.well-known/oauth-authorization-server/acme`) are answered in that tenant, with its endpoints. A well-known URL linking endpoints of the tenants without a tenant answers 404 instead of failing with an error.

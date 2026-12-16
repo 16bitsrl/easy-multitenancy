@@ -103,7 +103,6 @@ class UpgradeCheckCommand extends Command
         $this->checkLocalDisks();
         $this->checkQueuedJobs();
         $this->checkMigrations();
-        $this->checkSessions();
         $this->checkEcho();
         $this->checkTests();
 
@@ -1036,21 +1035,6 @@ class UpgradeCheckCommand extends Command
         if ($public !== []) {
             $this->notes[] = $this->t('disks_public', ['disks' => implode(', ', $public)]);
         }
-    }
-
-    /**
-     * Until 2.0.1, without a central connection, database sessions went to
-     * the tenant database even with session.use_tenant_db off. They are now
-     * kept in the app's database: the users of the tenants sign in again.
-     */
-    protected function checkSessions(): void
-    {
-        if ($this->firstInstall || config('session.driver') !== 'database' || config('easy-multitenancy.session.use_tenant_db', false)
-            || config('database.connections.'.Tenant::centralConnection()) !== null || ! empty(config('session.connection'))) {
-            return;
-        }
-
-        $this->notes[] = $this->t('sessions_central', ['connection' => config('database.default')]);
     }
 
     /**

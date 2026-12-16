@@ -317,12 +317,10 @@ class TenantManager
         } elseif (config('session.driver') === 'database') {
             $central = $this->centralConnection();
 
+            // Without one, they stay in the tenant database: their rows have
+            // user ids, which repeat from one tenant database to another.
             if (config("database.connections.{$central}") !== null) {
                 Config::set('session.connection', $central);
-            } elseif (empty(config('session.connection'))) {
-                // Without a central connection, the app's own: its sessions
-                // table is there, as for the queues.
-                Config::set('session.connection', $this->snapshot['database.default']);
             }
         }
 

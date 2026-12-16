@@ -56,7 +56,7 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
   migrations. Sessions, every cache store, the `local` and `public` disks (and the app's other local
   disks in `storage/` or with a `url`), Sanctum tokens and Scout indexes are scoped to the tenant. Queued jobs run in
   the tenant that dispatched them, scheduled tasks in every tenant. Database sessions stay in the
-  app's database (one cookie per tenant), unless `session.use_tenant_db` keeps them in the tenant's.
+  tenant database, or on the central connection when enabled (one cookie per tenant).
 - **Settings read at boot.** A web request of a tenant is in the tenant before the app's service
   providers boot, so the settings they read from the database (mail server, PDF driver, instance
   settings) are the tenant's; central pages read the central ones. See [Limitations](#limitations)
@@ -126,11 +126,11 @@ return [
     'session' => [
         'suffix_enabled' => env('TENANT_SESSION_SUFFIX', true),
 
-        // Database sessions are kept in the app's database (the central
-        // connection when enabled), each tenant with its own cookie. Set to
-        // true to keep the sessions in the tenant database instead (each
-        // tenant database then needs the sessions table): the session driver
-        // is then "database" in tenants.
+        // Database sessions are kept in the tenant database, or on the
+        // central connection when enabled, each tenant with its own cookie.
+        // Set to true to keep them in the tenant database also with a central
+        // connection, and to use the "database" session driver in tenants
+        // (each tenant database then needs the sessions table).
         'use_tenant_db' => env('TENANT_SESSION_USE_DB', false),
     ],
 

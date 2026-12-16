@@ -6,11 +6,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /*
- * Database sessions stay in the database of the app (where its sessions
- * table is, and where session:garbage-collect runs once), unless
- * session.use_tenant_db keeps them in the tenant databases. Monica: without
- * a central connection (central.enabled, off by default) they went to the
- * tenant database, as the default connection of the tenant.
+ * Database sessions hold the user id, the IP address and the browser of each
+ * session, and user ids repeat from one tenant database to another. Without
+ * a central connection they stay in the tenant database, so pages listing
+ * or logging out the sessions of a user (Jetstream, Filament Breezy) see
+ * only the tenant's. With a central connection they are kept there, and with
+ * session.use_tenant_db always in the tenant database.
  */
 
 function createSessionsTable(): void
@@ -29,19 +30,27 @@ beforeEach(function () {
     config()->set('session.driver', 'database');
     createSessionsTable();
 
-    $this->createTenant('acme');
-    Tenant::identify('acme');
-    createSessionsTable();
-    Tenant::forget();
+    foreach (['acme', 'globex'] as $tenant) {
+        $this->createTenant($tenant);
+        Tenant::identify($tenant);
+        createSessionsTable();
+        Tenant::forget();
+    }
 });
 
-it('keeps the database sessions of the tenants in the database of the app', function () {
+it('keeps the database sessions of a tenant in its database without a central connection', function () {
     $this->get('/acme/session/put')->assertOk();
+    $this->flushSession();
+    $this->get('/globex/session/put')->assertOk();
 
-    expect(DB::connection('testing')->table('sessions')->count())->toBe(1);
+    expect(DB::connection('testing')->table('sessions')->count())->toBe(0);
 
-    Tenant::identify('acme');
-    expect(DB::table('sessions')->count())->toBe(0);
+    foreach (['acme', 'globex'] as $tenant) {
+        Tenant::identify($tenant);
+        expect(DB::table('sessions')->count())->toBe(1)
+            ->and(base64_decode((string) DB::table('sessions')->value('payload')))->toContain('"'.$tenant.'"');
+        Tenant::forget();
+    }
 });
 
 it('keeps them in the tenant database with session.use_tenant_db', function () {
@@ -55,14 +64,8 @@ it('keeps them in the tenant database with session.use_tenant_db', function () {
     expect(DB::table('sessions')->count())->toBe(1);
 });
 
-it('notes in tenant:upgrade-check that the database sessions of the tenants moved', function () {
+it('notes nothing about database sessions in tenant:upgrade-check', function () {
     app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
-
-    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath.'/none']])
-        ->expectsOutputToContain('Database sessions of the tenants are now kept in the database of the app')
-        ->assertExitCode(0);
-
-    config()->set('easy-multitenancy.session.use_tenant_db', true);
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath.'/none']])
         ->doesntExpectOutputToContain('Database sessions')
