@@ -26,6 +26,10 @@ class BootSettingsServiceProvider extends ServiceProvider
         config([
             'boot.setting' => $host ?? 'none',
             'mail.mailers.smtp.host' => $host ?? 'none',
+            // A disk the app adds, and settings it changes, while booting.
+            'filesystems.disks.media' => ['driver' => 'local', 'root' => storage_path('app/media')],
+            'filesystems.disks.public.url' => 'https://cdn.example/'.($host ?? 'none'),
+            'session.cookie' => 'boot_session',
         ]);
 
         Event::listen(TenantIdentified::class, fn () => config(['boot.identified' => config('boot.identified', 0) + 1]));

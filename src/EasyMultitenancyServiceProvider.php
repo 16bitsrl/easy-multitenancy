@@ -119,8 +119,14 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->app->alias('tenant', TenantManager::class);
 
         // In the tenant of a web request before the app's providers boot (see
-        // TenantBeforeBoot): the HTTP kernel binds the request first.
-        $this->app->booting(fn () => (new TenantBeforeBoot($this->app))->identify());
+        // TenantBeforeBoot): the HTTP kernel binds the request first. The
+        // central connection is a copy of the app's default one, registered
+        // before the tenant replaces it.
+        $this->app->booting(function () {
+            $this->registerCentralConnection();
+
+            (new TenantBeforeBoot($this->app))->identify();
+        });
 
         $this->app->singleton(QueueTenantInjector::class);
         $this->app->singleton(ContainerScopes::class);

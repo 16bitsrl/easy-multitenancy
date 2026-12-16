@@ -122,6 +122,16 @@ it('leaves central the central routes starting with the name of a tenant', funct
     expect($get('/shared/info')->body())->toContain('tenant:none identified:0 switched:0 db:central-smtp');
 });
 
+it('gives the central connection the central database in tenant requests', function () {
+    $get = ($this->serve)(['TENANT_CENTRAL_ENABLED' => 'true']);
+
+    expect($get('/acme/probe')->json())->toMatchArray([
+        'tenant' => 'acme',
+        'central_db' => 'central.sqlite',
+        'central_value' => 'central-smtp',
+    ]);
+});
+
 it('boots the providers outside tenants when turned off', function () {
     $get = ($this->serve)(['TENANT_IDENTIFY_BEFORE_BOOT' => 'false']);
 
