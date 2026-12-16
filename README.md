@@ -847,7 +847,48 @@ The package works with Filament panels, also with Filament's own tenancy (teams 
 and with `php artisan optimize`. Horizon, Telescope and Pulse stay central (their dashboards, and
 Pulse's entries on the central connection, with users keyed by tenant, `acme:1`);
 `tenant:migrate` and `tenant:run migrate` leave out their migrations, also with `--path` and
-`--database`. Laravel Cashier: see [Stripe](#stripe-laravel-cashier) below.
+`--database`. Horizon and Telescope: see [below](#horizon-and-telescope). Laravel Cashier: see
+[Stripe](#stripe-laravel-cashier) below.
+
+### Horizon and Telescope
+
+Their dashboards stay central (`/horizon`, `/telescope`) and show the jobs and entries of every
+tenant; Telescope keeps its entries in the central database.
+
+- What a tenant does is recorded in its tenant. A tenant request stays in its tenant until it ends:
+  the listeners of `RequestHandled` (where Telescope records the request, with the models of its
+  view) and the work after the response run there. A job stays in its tenant until the other
+  listeners of its end have run (Telescope and Horizon read it again, models included), whatever the
+  order of the service providers.
+- The Telescope entries and the Horizon jobs of a tenant are tagged with it, `tenant:acme`: search
+  the tag in Telescope, monitor it in Horizon. Their other tags (`Auth:1`, `App\Models\Invoice:1`)
+  have ids that repeat from one tenant to another.
+
+**Who can open the dashboards.** In the `local` environment anyone, as without the package.
+Elsewhere the gates the install commands added (`viewHorizon` in `HorizonServiceProvider`,
+`viewTelescope` in `TelescopeServiceProvider`) decide, with the user of the central session, never
+with a user of a tenant:
+
+- the session of a tenant is a cookie of its path (`/acme`), which the browser does not send to
+  `/horizon`;
+- it would not be safe: the email a gate checks (`in_array($user->email, [...])`) can be registered
+  in any tenant by whoever signs up there, and the dashboards show the data of every tenant.
+
+So:
+
+- an app with central users, logging in on a [central route](#central-routes), keeps its gates as
+  they are;
+- otherwise, run this on the server:
+
+  ```bash
+  php artisan tenant:dashboard-link            # lands on Horizon (or Telescope without Horizon)
+  php artisan tenant:dashboard-link telescope --minutes=5
+  ```
+
+  It prints a link that works once, within 15 minutes by default, and opens both dashboards to the
+  browser that follows it, until its central session ends. Only someone who can run Artisan on the
+  server gets one, and they can read every database already. The gates of the app are still asked
+  for the other browsers.
 
 ### Stripe (Laravel Cashier)
 

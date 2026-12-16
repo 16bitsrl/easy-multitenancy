@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Laravel Telescope: the pages of a tenant showing models (a list of notes) no longer answer 500 with `Database connection [tenant] not configured`. Telescope records the request once its response is ready (`RequestHandled`), models of the view included, after the tenant middleware had left the tenant. A tenant request now stays in its tenant until it is terminated: the listeners of `RequestHandled` and the global middleware get `Tenant::current()` (it was `null` there), and the tenant is left once the work after the response is done, as before. A request handled without being terminated (a test calling the kernel without `terminate()`) leaves its tenant when the next request is routed.
+- Queue workers: the tenant of a job is left after every other listener of the end of the job (`JobProcessed`, `JobExceptionOccurred`, `JobFailed`), whatever the order of the service providers. Telescope, which reads the job again there (its models too), no longer stops recording in a worker after the first job of a tenant carrying a model, and no longer logs `Database connection [tenant] not configured` for each job.
+- Telescope entries and Horizon jobs of a tenant are tagged with it (`tenant:acme`): their other tags (`Auth:1`, `App\Models\Note:1`) have ids that repeat from one tenant to another.
+- New `php artisan tenant:dashboard-link`: a link, valid for 15 minutes and working once, that opens the Horizon and Telescope dashboards to the browser that follows it, for apps without central users. Outside the `local` environment the gates of the dashboards (`viewHorizon`, `viewTelescope`) get the user of the central session, never one of a tenant: see [Horizon and Telescope](README.md#horizon-and-telescope).
+
 ## 2.0.1 - 2026-12-16
 
 - Inertia SSR: with `inertiajs/inertia-laravel` 3.0 to 3.5.1, Inertia reuses the first server-rendered page of an application instance, so a test rendering pages of two tenants with SSR gets the first tenant's HTML twice (each request of a web server has its own instance and is not affected). Inertia 3.5.2 fixes it; the package now runs its tests with Inertia 3.5.2 or later.

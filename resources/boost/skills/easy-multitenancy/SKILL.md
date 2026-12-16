@@ -20,9 +20,15 @@ compatibility: Requires 16bit/easy-multitenancy ^2.0 on Laravel 13.
   match; use `expectsJson()` or route names (`routeIs()`). SPAs on the session
   (`statefulApi()`) use the tenant's session at `/{tenant}/api/...`; `config/cors.php` paths and CSRF
   exceptions (`validateCsrfTokens(except: ...)`) also hold right after the tenant segment.
-- Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`); Pulse writes on the central
-  connection, with users keyed by tenant (`acme:1`), and `tenant:migrate` (and `tenant:run migrate`,
-  also with `--path` or `--database`) skips migrations naming another connection than the tenant one.
+- Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`, `/telescope`); Pulse writes on the
+  central connection, with users keyed by tenant (`acme:1`), and `tenant:migrate` (and
+  `tenant:run migrate`, also with `--path` or `--database`) skips migrations naming another connection
+  than the tenant one. Telescope entries and Horizon jobs of a tenant are tagged `tenant:acme`.
+  Outside `local` the gates `viewHorizon` / `viewTelescope` get the central user, never a tenant
+  user (the same email can sign up in any tenant): do not open the dashboards to tenant users; without
+  central users run `php artisan tenant:dashboard-link` (single use link, 15 minutes) on the server.
+- A tenant request stays in its tenant until it is terminated (`RequestHandled` listeners, terminable
+  middleware, `defer()`); a queued job until the listeners of its end have run.
   Cashier's webhook stays at `/stripe/webhook` (what `cashier:webhook` registers): each event runs in
   the tenant whose billable model has its customer (the one named by `metadata.tenant` of the
   Stripe object when it has it, or else found by opening the tenant databases in turn), or in the
