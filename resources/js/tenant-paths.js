@@ -9,7 +9,8 @@
 //   central routes of the app, which stay where they are;
 // - a router reading the <base> of the document to know where the app starts
 //   (vue-router's createWebHistory(), Angular) gets the tenant, from a <base>
-//   that is not in the document: the links, anchors ("#top") and relative
+//   that is not in the document, when the page has none or one at the root
+//   of the app (an href of "/"): the links, anchors ("#top") and relative
 //   URLs of the page resolve as they do without the package.
 //
 // With "all" false, only the paths of "always" go to the tenant (passkeys).
@@ -185,17 +186,29 @@
         var querySelector = doc.querySelector;
         var fakeBase = null;
 
+        // A base element at the root of the app (an href of "/", which
+        // Angular needs) says where the app starts, as no base element does.
+        var atAppRoot = function (element) {
+            try {
+                var href = new URL(String(element.getAttribute('href')), w.location.href);
+
+                return href.origin === w.location.origin && href.pathname === base + '/';
+            } catch (e) {
+                return false;
+            }
+        };
+
         doc.querySelector = function (selector) {
             var found = querySelector.apply(this, arguments);
 
-            if (found !== null || typeof selector !== 'string' || !/^\s*base\s*$/i.test(selector) || !state.paths.all) {
+            if (typeof selector !== 'string' || !/^\s*base\s*$/i.test(selector) || !state.paths.all || (found !== null && !atAppRoot(found))) {
                 return found;
             }
 
             var current = currentTenant();
 
             if (current === null) {
-                return null;
+                return found;
             }
 
             // Not added to the document: it changes nothing else.

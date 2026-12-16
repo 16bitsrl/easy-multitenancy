@@ -260,7 +260,8 @@ return [
         // files of public/ and the central routes. The routers of single
         // page apps that read the <base> of the document (vue-router's
         // createWebHistory(), Angular) get the tenant as the start of the
-        // app, without a <base> element in the page.
+        // app, without a <base> element in the page or with one at its root
+        // ("/").
         'tenant_paths' => env('TENANT_FRONTEND_PATHS', true),
     ],
 
@@ -853,8 +854,10 @@ tenant:
   files of `public/` (`/build/...`, `/storage/...`), the central routes and other sites stay as they
   are;
 - gives the routers that read the `<base>` of the document to know where the app starts
-  (vue-router's `createWebHistory()` without a base, Angular) `/acme/` as that start. The page gets
-  no `<base>` element: its links, anchors (`#top`) and relative URLs resolve as without the package.
+  (vue-router's `createWebHistory()` without a base, Angular) `/acme/` as that start, when the page
+  has no `<base>` or one at the root of the app (`<base href="/">`, as in the `index.html` of Angular
+  CLI). The page's own `<base>` is left as it is, and none is added: its links, anchors (`#top`) and
+  relative URLs resolve as without the package.
 
 A full page load of a path without the tenant (a plain link, `location.assign('/admin/items')`, an
 `<iframe>`) from a tenant page is redirected to the tenant, also for the pages of a catch-all route

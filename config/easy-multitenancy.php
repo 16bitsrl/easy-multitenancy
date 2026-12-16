@@ -169,7 +169,8 @@ return [
         // files of public/ and the central routes. The routers of single
         // page apps that read the <base> of the document (vue-router's
         // createWebHistory(), Angular) get the tenant as the start of the
-        // app, without a <base> element in the page.
+        // app, without a <base> element in the page or with one at its root
+        // ("/").
         'tenant_paths' => env('TENANT_FRONTEND_PATHS', true),
     ],
 

@@ -152,6 +152,17 @@ it('gives the routers reading the base of the document the tenant, without a bas
     ]);
 })->skip($node, 'Node 23+ is needed to run the script.');
 
+// Angular needs a base element: the index.html of Angular CLI has
+// <base href="/">, the start of the app at the root of the site.
+it('gives the tenant to the routers of a page whose base element is the root of the app', function () {
+    $scripts = inlineScriptsOf($this->get('/acme/app-login')->getContent());
+
+    expect(runTenantPaths($scripts, 'http://localhost/acme/app-login', ['base' => ['base' => 'base']], baseInPage: '/'))
+        ->toMatchArray(['base' => '/acme/', 'elements_added' => 0])
+        ->and(runTenantPaths($scripts, 'http://localhost/acme/app-login', ['base' => ['base' => 'base']], baseInPage: 'http://localhost/'))
+        ->toMatchArray(['base' => '/acme/']);
+})->skip($node, 'Node 23+ is needed to run the script.');
+
 it('keeps the base element of a page that has one', function () {
     $scripts = inlineScriptsOf($this->get('/acme/app-login')->getContent());
 
