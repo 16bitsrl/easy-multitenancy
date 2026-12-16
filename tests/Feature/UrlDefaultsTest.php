@@ -27,8 +27,8 @@ it('keeps generating tenant route urls after the tenant context is forgotten', f
 it('generates the tenant urls of the response phase through the identify middleware', function () {
     $this->createTenant('acme');
 
-    // Response phase: the tenant context is already forgotten, as when
-    // Livewire injects its assets on RequestHandled.
+    // Response phase, as when Livewire injects its assets on RequestHandled:
+    // the request is still in its tenant (left once it is terminated).
     $generated = null;
     Event::listen(RequestHandled::class, function () use (&$generated) {
         $generated = [Tenant::current(), route('dashboard', [], false)];
@@ -36,5 +36,6 @@ it('generates the tenant urls of the response phase through the identify middlew
 
     $this->get('/acme/dashboard')->assertOk();
 
-    expect($generated)->toBe([null, '/acme/dashboard']);
+    expect($generated)->toBe(['acme', '/acme/dashboard'])
+        ->and(Tenant::current())->toBeNull();
 });

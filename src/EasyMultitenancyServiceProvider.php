@@ -51,6 +51,7 @@ use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Routing\Events\Routing;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Routing\Route;
@@ -200,6 +201,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
     {
         $this->registerCentralConnection();
         $this->registerOctaneResetListeners();
+
+        // A tenant request stays in its tenant until it is terminated.
+        Event::listen(Routing::class, fn (Routing $event) => IdentifyTenant::leaveTenantOfUnterminatedRequest($event->request));
 
         $this->app->booted(function () {
             $router = $this->app->make(Router::class);
@@ -732,11 +736,16 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         });
 
         // Every way an attempt can end: success, an exception (the job may be
-        // released for a retry), or failure.
-        Event::listen(
-            [JobProcessed::class, JobExceptionOccurred::class, JobFailed::class],
-            fn ($event) => $injector->endJob($event->job),
-        );
+        // released for a retry), or failure. After the other listeners, as
+        // above: those of the app and of Telescope or Horizon read the job
+        // again (its models too) in its tenant, whatever their order.
+        foreach ([JobProcessed::class, JobExceptionOccurred::class, JobFailed::class] as $end) {
+            Event::listen($end.'*', function (string $name, array $payload) use ($injector, $end) {
+                if (($payload[0] ?? null) instanceof $end) {
+                    $injector->endJob($payload[0]->job);
+                }
+            });
+        }
     }
 
     /**

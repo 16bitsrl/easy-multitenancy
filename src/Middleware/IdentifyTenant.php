@@ -23,10 +23,17 @@ class IdentifyTenant
     public const TENANT = 'easy-multitenancy.tenant';
 
     /**
-     * The request attribute telling that the tenant is active again for the
-     * work left for after the response.
+     * The request attribute telling that the tenant is still active once the
+     * response is ready ("pending"), then for the work left for after the
+     * response (true).
      */
     protected const AFTER_RESPONSE = 'easy-multitenancy.after-response';
+
+    /**
+     * The request whose tenant stays active once its response is ready, until
+     * the request is terminated.
+     */
+    protected static ?Request $active = null;
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -57,6 +64,7 @@ class IdentifyTenant
         }
 
         $identified = false;
+        $answered = false;
 
         try {
             Tenant::identify($tenant);
@@ -78,6 +86,8 @@ class IdentifyTenant
             $file = app(TenantPathRecovery::class)->publicFileOfCatchAll($request, $route, $tenant);
 
             if ($file !== null) {
+                $answered = true;
+
                 return $file;
             }
 
@@ -85,13 +95,53 @@ class IdentifyTenant
 
             Tenant::scopeQueuedRememberCookies();
 
-            return $this->streamInTenant($response, $tenant);
+            $response = $this->streamInTenant($response, $tenant);
+            $answered = true;
+
+            return $response;
         } catch (TenantNotFoundException $e) {
             abort(404);
         } finally {
             if ($identified) {
-                Tenant::forget();
+                $answered ? $this->stayUntilTerminated($request) : Tenant::forget();
             }
+        }
+    }
+
+    /**
+     * The request stays in its tenant once its response is ready, as the app
+     * without tenants stays on its database: the listeners of the end of the
+     * request (RequestHandled: Telescope records the request there, models of
+     * the view included) and the global middleware read its data. The tenant
+     * is left once the request has been terminated.
+     */
+    protected function stayUntilTerminated(Request $request): void
+    {
+        $request->attributes->set(self::AFTER_RESPONSE, 'pending');
+
+        static::$active = $request;
+    }
+
+    /**
+     * A request handled without being terminated (by a test calling the
+     * kernel without terminate(), for instance) would leave its tenant to the
+     * next one: leave it when the next request is routed.
+     */
+    public static function leaveTenantOfUnterminatedRequest(Request $request): void
+    {
+        $previous = static::$active;
+
+        if ($previous === null || $previous === $request) {
+            return;
+        }
+
+        static::$active = null;
+
+        if ($previous->attributes->get(self::AFTER_RESPONSE) === 'pending') {
+            $previous->attributes->set(self::AFTER_RESPONSE, false);
+
+            Tenant::forget();
+            Tenant::flushSessionState();
         }
     }
 
@@ -144,7 +194,7 @@ class IdentifyTenant
 
         $this->urlGenerator()?->useRequestTenant(null);
 
-        if (! $this->enterForWorkAfterResponse($request, $tenant)) {
+        if (! $this->stayForWorkAfterResponse($request, $tenant)) {
             Tenant::flushSessionState();
         }
     }
@@ -158,16 +208,30 @@ class IdentifyTenant
      * where jobs dispatched after the response wait): leave the tenant in a
      * terminating callback, registered after theirs.
      */
-    protected function enterForWorkAfterResponse(Request $request, string $tenant): bool
+    protected function stayForWorkAfterResponse(Request $request, string $tenant): bool
     {
-        // Gone if the request deleted it.
-        if (Tenant::current() !== null || ! Tenant::exists($tenant)) {
-            return false;
+        if (static::$active === $request) {
+            static::$active = null;
         }
 
-        // Its listeners already ran when it was identified: it comes back
-        // with the configuration the request left it with.
-        Tenant::resume($tenant);
+        $stayed = $request->attributes->get(self::AFTER_RESPONSE) === 'pending';
+        $request->attributes->set(self::AFTER_RESPONSE, false);
+
+        if ($stayed && Tenant::current() === $tenant) {
+            // Gone if the request deleted it.
+            if (! Tenant::exists($tenant)) {
+                Tenant::forget();
+
+                return false;
+            }
+        } elseif (Tenant::current() !== null || ! Tenant::exists($tenant)) {
+            return false;
+        } else {
+            // Left by the request (an exception went through this middleware).
+            // Its listeners already ran when it was identified: it comes back
+            // with the configuration the request left it with.
+            Tenant::resume($tenant);
+        }
 
         $request->attributes->set(self::AFTER_RESPONSE, true);
 
