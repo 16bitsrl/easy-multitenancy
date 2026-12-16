@@ -36,8 +36,11 @@ return [
     'session' => [
         'suffix_enabled' => env('TENANT_SESSION_SUFFIX', true),
 
-        // Store database sessions in the tenant database instead of the central one
-        // (each tenant database then needs the sessions table).
+        // Database sessions are kept in the app's database (the central
+        // connection when enabled), each tenant with its own cookie. Set to
+        // true to keep the sessions in the tenant database instead (each
+        // tenant database then needs the sessions table): the session driver
+        // is then "database" in tenants.
         'use_tenant_db' => env('TENANT_SESSION_USE_DB', false),
     ],
 
@@ -51,8 +54,9 @@ return [
         // Give a tenant folder to the app's other local disks too: those in
         // storage/ and those building the URLs of their files ("url"). Local
         // disks elsewhere (files shipped with the code, or files in public/
-        // whose URLs the app builds itself) are left shared: add them above
-        // once their URLs go through the disk.
+        // whose URLs the app builds itself) are left shared. A local disk in
+        // public/ without a "url" stays shared even when listed above: the
+        // web server serves its files at the paths the app links itself.
         'other_local_disks' => env('TENANT_STORAGE_LOCAL_DISKS', true),
     ],
 

@@ -45,6 +45,27 @@ class TenantPaths
     }
 
     /**
+     * A copy of the request with the path it has in the app without tenants
+     * ("api/users" for "acme/api/users"), or null outside tenants.
+     */
+    public static function withoutTenant(Request $request): ?Request
+    {
+        $tenant = static::tenantOf($request);
+
+        if ($tenant === null) {
+            return null;
+        }
+
+        $path = substr($request->getPathInfo(), strlen('/'.rawurlencode($tenant))) ?: '/';
+        $query = $request->server->get('QUERY_STRING');
+
+        return $request->duplicate(server: [
+            ...$request->server->all(),
+            'REQUEST_URI' => $request->getBaseUrl().$path.(is_string($query) && $query !== '' ? '?'.$query : ''),
+        ]);
+    }
+
+    /**
      * The tenant of the first segment of the path, if it is one.
      */
     public static function tenantOf(Request $request): ?string

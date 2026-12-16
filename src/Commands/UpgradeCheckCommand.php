@@ -20,6 +20,7 @@ use Illuminate\Routing\Route;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Lang;
 use Illuminate\Support\Str;
 use Illuminate\View\FileViewFinder;
 use Composer\Autoload\ClassLoader;
@@ -59,6 +60,14 @@ class UpgradeCheckCommand extends Command
     protected array $uses = [];
 
     /**
+     * Whether the package is installed for the first time: no tenant exists
+     * yet, as after any use of an earlier release. The items are then what
+     * to review for the app to work in tenants, worded without 1.x, and do
+     * not fail the command.
+     */
+    protected bool $firstInstall = false;
+
+    /**
      * The methods of the package that changed in 2.0 (their signature, or
      * null when removed), by class: an app class overriding them breaks.
      */
@@ -75,6 +84,8 @@ class UpgradeCheckCommand extends Command
         $this->findings = [];
         $this->notes = [];
         $this->uses = [];
+        // Any database file counts, also one named as 1.x allowed.
+        $this->firstInstall = (glob(config('easy-multitenancy.database.path', database_path('tenants')).'/*'.config('easy-multitenancy.database.extension', '.sqlite')) ?: []) === [];
 
         $this->checkRouteActions();
         $this->checkSourceCode();
@@ -91,6 +102,8 @@ class UpgradeCheckCommand extends Command
         $this->checkSearchIndexes();
         $this->checkLocalDisks();
         $this->checkQueuedJobs();
+        $this->checkMigrations();
+        $this->checkSessions();
         $this->checkEcho();
         $this->checkTests();
 
@@ -119,6 +132,12 @@ class UpgradeCheckCommand extends Command
             }
 
             $this->newLine();
+        }
+
+        if ($this->firstInstall) {
+            $this->components->info($this->t('first_install'));
+
+            return self::SUCCESS;
         }
 
         $this->components->error($this->t('fix'));
@@ -391,19 +410,59 @@ class UpgradeCheckCommand extends Command
      */
     protected function checkPathComparisons(string $relative, string $content): void
     {
-        if (! preg_match_all('/(?:\brequest\(\)\s*->|\$request\s*->|\bRequest::)\s*is\(((?:[^()]|\((?1)\))*)\)/', $content, $calls, PREG_OFFSET_CAPTURE)) {
-            return;
-        }
+        $request = '(?:\brequest\(\)\s*->|\$request\s*->|\bRequest::)\s*';
+        $path = $request.'path\(\s*\)';
+        $string = '[\'"]([^\'"]*)[\'"]';
+        $comparisons = [];
+
+        // $request->is('api/*', ...), the patterns as they are.
+        preg_match_all('/'.$request.'is\(((?:[^()]|\((?1)\))*)\)/', $content, $calls, PREG_OFFSET_CAPTURE);
 
         foreach ($calls[1] as [$arguments, $offset]) {
-            preg_match_all('/[\'"]([^\'"]*)[\'"]/', $arguments, $patterns);
+            preg_match_all('/'.$string.'/', $arguments, $patterns);
+            $comparisons[] = [$offset, $patterns[1]];
+        }
 
-            if ($patterns[1] === [] || array_filter($patterns[1], fn ($pattern) => str_starts_with($pattern, '*')) !== []) {
+        // str_starts_with($request->path(), 'api/'), Str::startsWith() (with
+        // one prefix or several): the paths starting with the prefix.
+        preg_match_all('/(?:\bstr_starts_with|\bStr::startsWith)\(\s*'.$path.'\s*,\s*(\[[^\]]*\]|'.$string.')/', $content, $calls, PREG_OFFSET_CAPTURE);
+
+        foreach ($calls[1] as [$arguments, $offset]) {
+            preg_match_all('/'.$string.'/', $arguments, $prefixes);
+            $comparisons[] = [$offset, array_map(fn ($prefix) => ltrim($prefix, '/').'*', array_filter($prefixes[1], fn ($prefix) => trim($prefix, '/') !== ''))];
+        }
+
+        // $request->path() === 'api/users' (either side), Str::is('api/*', $request->path()).
+        preg_match_all('/'.$path.'\s*={2,3}\s*'.$string.'|'.$string.'\s*={2,3}\s*'.$path.'|\bStr::is\(\s*'.$string.'\s*,\s*'.$path.'/', $content, $calls, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);
+
+        foreach ($calls[0] as $index => [, $offset]) {
+            $pattern = $calls[1][$index][0] ?? $calls[2][$index][0] ?? $calls[3][$index][0];
+            $comparisons[] = [$offset, $pattern === null ? [] : [$pattern]];
+        }
+
+        $json = $this->shouldRenderJsonWhenCalls($content);
+        $seen = [];
+
+        usort($comparisons, fn ($a, $b) => $a[0] <=> $b[0]);
+
+        foreach ($comparisons as [$offset, $patterns]) {
+            // Asked with the path without the tenant too (see TenantJsonErrors).
+            if (array_filter($json, fn ($call) => $offset >= $call[0] && $offset < $call[1]) !== []) {
+                continue;
+            }
+
+            if ($patterns === [] || array_filter($patterns, fn ($pattern) => str_starts_with($pattern, '*')) !== []) {
                 continue;
             }
 
             $line = $relative.':'.(substr_count($content, "\n", 0, $offset) + 1);
-            $routes = $this->routesOfPatterns($patterns[1]);
+            $routes = $this->routesOfPatterns($patterns);
+
+            if (isset($seen[$line])) {
+                continue;
+            }
+
+            $seen[$line] = true;
 
             if ($routes['tenant']) {
                 $this->findings[$this->t('sections.code')][] = $line.' '.$this->t('code.path_comparison');
@@ -411,6 +470,18 @@ class UpgradeCheckCommand extends Command
                 $this->notes[] = $this->t('path_comparison_note', ['line' => $line]);
             }
         }
+    }
+
+    /**
+     * Where the arguments of the calls to shouldRenderJsonWhen() start and end.
+     *
+     * @return array<int, array{0: int, 1: int}>
+     */
+    protected function shouldRenderJsonWhenCalls(string $content): array
+    {
+        preg_match_all('/shouldRenderJsonWhen(\((?:[^()]|(?1))*\))/', $content, $calls, PREG_OFFSET_CAPTURE);
+
+        return array_map(fn ($call) => [$call[1], $call[1] + strlen($call[0])], $calls[1]);
     }
 
     /**
@@ -769,7 +840,8 @@ class UpgradeCheckCommand extends Command
             $this->notes[] = $this->t('schedule_libraries', ['tasks' => $this->listOf($this->countedTasks($libraries))]);
         }
 
-        if ($locked !== []) {
+        // The locks of a previous release.
+        if ($locked !== [] && ! $this->firstInstall) {
             $this->notes[] = $this->t('schedule_locks', ['tasks' => $this->listOf(array_values(array_unique($locked)))]);
         }
     }
@@ -893,7 +965,8 @@ class UpgradeCheckCommand extends Command
      */
     protected function checkSearchIndexes(): void
     {
-        if (! is_array(config('scout')) || in_array(config('scout.driver'), [null, 'null', 'database', 'collection'], true)) {
+        // Indexes of tenants that do not exist yet.
+        if ($this->firstInstall || ! is_array(config('scout')) || in_array(config('scout.driver'), [null, 'null', 'database', 'collection'], true)) {
             return;
         }
 
@@ -932,13 +1005,18 @@ class UpgradeCheckCommand extends Command
         $scoped = Tenant::tenantDisks();
         $added = [];
         $shared = [];
+        $public = [];
 
         foreach ((array) config('filesystems.disks') as $name => $disk) {
-            if (! is_array($disk) || ($disk['driver'] ?? null) !== 'local' || in_array($name, $listed, true)) {
+            if (! is_array($disk) || ($disk['driver'] ?? null) !== 'local') {
                 continue;
             }
 
-            if (in_array($name, $scoped, true)) {
+            if (Tenant::linkedByTheApp($disk)) {
+                $public[] = $name;
+            } elseif (in_array($name, $listed, true)) {
+                continue;
+            } elseif (in_array($name, $scoped, true)) {
                 $added[] = $name;
             } else {
                 $shared[] = $name;
@@ -954,6 +1032,111 @@ class UpgradeCheckCommand extends Command
         } elseif ($shared !== []) {
             $this->notes[] = $this->t('disks_shared', ['disks' => implode(', ', $shared)]);
         }
+
+        if ($public !== []) {
+            $this->notes[] = $this->t('disks_public', ['disks' => implode(', ', $public)]);
+        }
+    }
+
+    /**
+     * Until 2.0.1, without a central connection, database sessions went to
+     * the tenant database even with session.use_tenant_db off. They are now
+     * kept in the app's database: the users of the tenants sign in again.
+     */
+    protected function checkSessions(): void
+    {
+        if ($this->firstInstall || config('session.driver') !== 'database' || config('easy-multitenancy.session.use_tenant_db', false)
+            || config('database.connections.'.Tenant::centralConnection()) !== null || ! empty(config('session.connection'))) {
+            return;
+        }
+
+        $this->notes[] = $this->t('sessions_central', ['connection' => config('database.default')]);
+    }
+
+    /**
+     * SQL written by hand in the app's migrations that only MySQL or
+     * PostgreSQL run: every tenant database is SQLite. Only what SQLite
+     * never accepts is looked for, outside migrations that check the driver
+     * (DB::getDriverName()); the schema builder writes SQL for SQLite, and
+     * other differences (a NOT NULL column added without a default) only
+     * show when the migrations run: tenant:create then tells why it failed.
+     */
+    protected function checkMigrations(): void
+    {
+        $folder = database_path('migrations');
+
+        if (! is_dir($folder)) {
+            return;
+        }
+
+        $sql = '/\b(?:ENGINE\s*=|FULLTEXT\b|AUTO_INCREMENT\s*=|FOREIGN_KEY_CHECKS\b|CHARACTER\s+SET\b|ON\s+UPDATE\s+CURRENT_TIMESTAMP\b|ALTER\s+TABLE\s+\S+\s+(?:MODIFY|CHANGE)\b|ALTER\s+COLUMN\b|DROP\s+FOREIGN\s+KEY\b|CREATE\s+EXTENSION\b|USING\s+(?:GIN|GIST)\b)|::\s*(?:jsonb|regclass)\b/i';
+        $lines = [];
+
+        foreach (File::allFiles($folder) as $file) {
+            $content = $file->getExtension() === 'php' ? $this->migrationUp($file->getContents()) : '';
+
+            if (preg_match('/getDriverName\s*\(|[\'"](?:mysql|mariadb|pgsql|sqlite)[\'"]/', $content)) {
+                continue;
+            }
+
+            preg_match_all('/(?:DB::|->)(?:statement|unprepared)\(\s*([\'"])((?:\\\\.|(?!\1).)*)\1/s', $content, $calls, PREG_OFFSET_CAPTURE);
+
+            foreach ($calls[2] as [$statement, $offset]) {
+                if (preg_match($sql, $statement)) {
+                    $lines[] = FilePath::relativeTo($file->getPathname(), base_path()).':'.(substr_count($content, "\n", 0, $offset) + 1);
+                }
+            }
+        }
+
+        if ($lines !== []) {
+            $this->notes[] = $this->t('migrations_sql', ['lines' => $this->listOf($lines)]);
+        }
+    }
+
+    /**
+     * The code of a migration that runs when migrating, and fails it: without
+     * its comments, its down() method and what it tries (try { ... }),
+     * blanked with their lines kept.
+     */
+    protected function migrationUp(string $code): string
+    {
+        $kept = '';
+        $depth = null;
+        $function = false;
+        // Entering a block to leave out.
+        $down = false;
+
+        foreach (token_get_all($code) as $token) {
+            $id = is_array($token) ? $token[0] : null;
+            $text = is_array($token) ? $token[1] : $token;
+
+            if ($depth === null && ! in_array($id, [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                $down = $down || ($function && $id === T_STRING && strtolower($text) === 'down') || $id === T_TRY;
+                $function = $id === T_FUNCTION;
+
+                if ($down && $text === '{') {
+                    $depth = 0;
+                }
+            }
+
+            if ($depth !== null) {
+                $depth += match (true) {
+                    $text === '{', $id === T_DOLLAR_OPEN_CURLY_BRACES => 1,
+                    $text === '}' => -1,
+                    default => 0,
+                };
+            }
+
+            $blank = $depth !== null || in_array($id, [T_COMMENT, T_DOC_COMMENT], true);
+            $kept .= $blank ? str_repeat("\n", substr_count($text, "\n")) : $text;
+
+            if ($depth === 0) {
+                $depth = null;
+                $down = false;
+            }
+        }
+
+        return $kept;
     }
 
     /**
@@ -1020,6 +1203,11 @@ class UpgradeCheckCommand extends Command
      */
     protected function t(string $key, array $replace = []): string
     {
+        // Worded for a first install, when the message speaks of 1.x.
+        if ($this->firstInstall && Lang::has('easy-multitenancy::upgrade-check.first.'.$key)) {
+            $key = 'first.'.$key;
+        }
+
         return (string) __('easy-multitenancy::upgrade-check.'.$key, $replace);
     }
 }

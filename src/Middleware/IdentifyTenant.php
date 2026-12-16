@@ -39,7 +39,7 @@ class IdentifyTenant
         // The tenant segment of a route with its own parameter of that name
         // has another one.
         $segment = TenantParameter::of($route) ?? TenantParameter::name();
-        $tenant = $route->parameter($segment);
+        $tenant = $route->parameter($segment) ?? (TenantParameter::of($route) === null ? $this->tenantOfWellKnownPath($request) : null);
 
         if (! is_string($tenant) || $tenant === '') {
             return $next($request);
@@ -93,6 +93,22 @@ class IdentifyTenant
                 Tenant::forget();
             }
         }
+    }
+
+    /**
+     * The tenant following the path of a well-known URL kept at the root of
+     * the site ("/.well-known/oauth-protected-resource/acme/mcp"): such a URL
+     * describes a resource of that tenant (RFC 8414, RFC 9728).
+     */
+    protected function tenantOfWellKnownPath(Request $request): ?string
+    {
+        $segments = explode('/', trim($request->decodedPath(), '/'));
+
+        if ($segments[0] !== '.well-known' || ! isset($segments[2])) {
+            return null;
+        }
+
+        return Tenant::isValid($segments[2]) && Tenant::exists($segments[2]) ? $segments[2] : null;
     }
 
     /**

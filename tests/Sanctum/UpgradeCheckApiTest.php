@@ -8,6 +8,9 @@
 beforeEach(function () {
     $this->scanPath = $this->tenantTestPath.'/app';
     mkdir($this->scanPath, 0755, true);
+
+    // An app upgrading has tenants.
+    touch($this->tenantTestPath.'/acme.sqlite');
 });
 
 it('notes that the api routes moved into the tenants', function () {

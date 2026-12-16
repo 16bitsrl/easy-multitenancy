@@ -16,8 +16,12 @@ compatibility: Requires 16bit/easy-multitenancy ^2.0 on Laravel 13.
   `/` becomes the tenant root `{tenant}`), unless it is a central route or matches
   `routes.excluded_routes` / `routes.excluded_patterns` (`up`, `.well-known/*`, assets...). The API
   (`api/*`) is a tenant route: `/{tenant}/api/...`, Sanctum tokens stored in the tenant database.
-- In a tenant the request path includes the tenant (`acme/api/users`): `$request->is('api/*')` does not
-  match; use `expectsJson()` or route names (`routeIs()`). SPAs on the session
+- In a tenant the request path includes the tenant (`acme/api/users`): `$request->is('api/*')` and
+  `str_starts_with($request->path(), 'api/')` do not match; use `expectsJson()` or route names
+  (`routeIs()`). The callback of `$exceptions->shouldRenderJsonWhen()` is also asked with the path
+  without the tenant, so API errors stay JSON. OAuth discovery of an MCP server works per tenant:
+  `/.well-known/oauth-protected-resource/acme/mcp` and `/.well-known/oauth-authorization-server/acme`
+  are answered in acme. CardDAV/CalDAV of `monicahq/laravel-sabre` answers at `/{tenant}/dav`. SPAs on the session
   (`statefulApi()`) use the tenant's session at `/{tenant}/api/...`; `config/cors.php` paths and CSRF
   exceptions (`validateCsrfTokens(except: ...)`) also hold right after the tenant segment.
 - Pulse, Horizon and Telescope stay central (`/pulse`, `/horizon`); Pulse writes on the central
@@ -129,7 +133,8 @@ Tenant::centralRoutes(function () {
   prefixed (Redis, Memcached), database stores use the tenant database, `file` stores a tenant folder.
 - Disks in `storage.disks` (default `local`, `public`) store under `tenants/{tenant}`; S3-like disks get an
   object prefix. The app's other `local` disks in `storage/` or with a `url` do too
-  (`storage.other_local_disks`); local disks elsewhere stay shared. Use `Storage::disk(...)` normally and
+  (`storage.other_local_disks`); local disks elsewhere stay shared, and so does a local disk in `public/`
+  without a `url`, even when listed. Use `Storage::disk(...)` normally and
   never build tenant paths by hand.
 - Laravel Scout indexes are per tenant (`scout.prefix` gets `acme_`): import with
   `php artisan tenant:run "scout:import 'App\Models\Post'"`.

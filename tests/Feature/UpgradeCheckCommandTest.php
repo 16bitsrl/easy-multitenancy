@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\View;
 
@@ -11,6 +12,28 @@ use Illuminate\Support\Facades\View;
 beforeEach(function () {
     $this->scanPath = $this->tenantPath.'/app';
     mkdir($this->scanPath, 0755, true);
+
+    // An app upgrading has tenants (a first install has none: see below).
+    touch($this->tenantPath.'/acme.sqlite');
+});
+
+// Monica, InvoiceShelf: run right after installing the package, before any
+// tenant, the check spoke of 1.x and failed.
+it('tells a first install what to review, without speaking of 1.x nor failing', function () {
+    unlink($this->tenantPath.'/acme.sqlite');
+
+    file_put_contents($this->scanPath.'/Paths.php', "<?php\n\$admin = \$request->is('admin/*');\n");
+    app(Schedule::class)->command('reports:send')->daily();
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('first install')
+        ->expectsOutputToContain('Paths.php:2 compares the request path')
+        ->expectsOutputToContain('Scheduled tasks of the app run in every tenant')
+        ->expectsOutputToContain('reports:send')
+        ->doesntExpectOutputToContain('1.x')
+        ->doesntExpectOutputToContain('Fix the items above')
+        ->assertExitCode(0);
 });
 
 it('passes when there is nothing to upgrade', function () {
@@ -298,8 +321,8 @@ it('reads bootstrap/app.php, where Laravel apps compare the request path of thei
     file_put_contents($this->tenantPath.'/bootstrap/app.php', <<<'PHP'
         <?php
         return Application::configure(basePath: dirname(__DIR__))
-            ->withExceptions(function (Exceptions $exceptions) {
-                $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*'));
+            ->withMiddleware(function (Middleware $middleware) {
+                $middleware->redirectGuestsTo(fn (Request $request) => $request->is('api/*') ? null : '/login');
             })->create();
         PHP);
 
@@ -308,6 +331,28 @@ it('reads bootstrap/app.php, where Laravel apps compare the request path of thei
         ->expectsOutputToContain('use $request->expectsJson() or routeIs()')
         ->doesntExpectOutputToContain('*/api/*')
         ->assertExitCode(1);
+});
+
+// The callback deciding which errors are JSON is also asked with the path
+// of the request without the tenant (tests/ApiClients/JsonErrorsTest.php).
+it('leaves the request path compared by shouldRenderJsonWhen()', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    app('router')->middleware(['api', 'tenant'])->get('{tenant}/api/items', fn () => []);
+    app('router')->getRoutes()->refreshNameLookups();
+    $this->app->setBasePath($this->tenantPath);
+    mkdir($this->tenantPath.'/bootstrap', 0755, true);
+    file_put_contents($this->tenantPath.'/bootstrap/app.php', <<<'PHP'
+        <?php
+        return Application::configure(basePath: dirname(__DIR__))
+            ->withExceptions(function (Exceptions $exceptions) {
+                $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*')
+                    || str_starts_with($request->path(), 'api/'));
+            })->create();
+        PHP);
+
+    $this->artisan('tenant:upgrade-check')
+        ->doesntExpectOutputToContain('bootstrap/app.php')
+        ->assertExitCode(0);
 });
 
 it('accepts request path comparisons that have the pattern with the tenant segment', function () {
@@ -356,6 +401,68 @@ it('reads the request path comparisons over several lines, and blocks only those
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
         ->expectsOutputToContain('Paths.php:2 compares the request path with patterns of no route')
+        ->assertExitCode(0);
+});
+
+// BookStack: str_starts_with($request->path(), 'api/') decides that the
+// errors of its API are JSON.
+it('reads the other comparisons of the request path', function () {
+    file_put_contents($this->scanPath.'/Paths.php', <<<'PHP'
+        <?php
+        if (str_starts_with($request->path(), 'admin/')) {}
+        if (Str::startsWith(request()->path(), ['admin/', 'other/'])) {}
+        if ($request->path() === 'admin/review' || 'admin/review' == Request::path()) {}
+        if (str_starts_with($request->path(), 'pricing')) {}
+        if (str_starts_with($request->path(), 'dist/')) {}
+        if (Str::is('admin/*', $request->path())) {}
+        if (str_starts_with($request->path(), $prefix)) {}
+        PHP);
+
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->scanPath]])
+        ->expectsOutputToContain('Paths.php:2 compares the request path')
+        ->expectsOutputToContain('Paths.php:3 compares the request path')
+        ->expectsOutputToContain('Paths.php:4 compares the request path')
+        ->doesntExpectOutputToContain('Paths.php:5')
+        ->expectsOutputToContain('Paths.php:6 compares the request path with patterns of no route')
+        ->expectsOutputToContain('Paths.php:7 compares the request path')
+        ->doesntExpectOutputToContain('Paths.php:8')
+        ->assertExitCode(1);
+});
+
+// BookStack: "ALTER TABLE ... ENGINE = InnoDB", "ADD FULLTEXT" in its
+// migrations, which SQLite refuses. Only SQL clearly written for MySQL or
+// PostgreSQL is noted, and not when the migration checks the driver.
+it('notes the migrations running SQL that SQLite does not understand', function () {
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+    $this->app->setBasePath($this->tenantPath);
+    mkdir($this->tenantPath.'/database/migrations', 0755, true);
+
+    $migration = fn (string $up) => "<?php\n\nreturn new class extends Migration\n{\n    public function up(): void\n    {\n{$up}\n    }\n};\n";
+
+    file_put_contents($this->tenantPath.'/database/migrations/2016_01_01_000000_engine.php', $migration(
+        "        DB::statement(\"ALTER TABLE {\$prefix}pages ENGINE = InnoDB;\");"
+    ));
+    file_put_contents($this->tenantPath.'/database/migrations/2016_01_02_000000_fulltext.php', $migration(
+        "        Schema::table('pages', fn (\$table) => \$table->string('slug'));\n        DB::statement('ALTER TABLE pages ADD FULLTEXT search(name)');"
+    ));
+    file_put_contents($this->tenantPath.'/database/migrations/2016_01_03_000000_checked.php', $migration(
+        "        if (DB::getDriverName() === 'mysql') {\n            DB::statement('ALTER TABLE pages ENGINE = InnoDB');\n        }"
+    ));
+    file_put_contents($this->tenantPath.'/database/migrations/2016_01_04_000000_portable.php', $migration(
+        "        DB::statement('UPDATE pages SET name = upper(name)');"
+    ));
+    // Commented out, tried, or undoing it.
+    file_put_contents($this->tenantPath.'/database/migrations/2016_01_05_000000_unused.php', $migration(
+        "        // DB::statement('ALTER TABLE pages ENGINE = InnoDB');\n        try {\n            DB::statement('ALTER TABLE pages ENGINE = InnoDB');\n        } catch (Exception \$e) {\n        }\n        /* DB::statement('ALTER TABLE pages ADD FULLTEXT search(name)'); */\n    }\n\n    public function down(): void\n    {\n        if (true) { DB::statement(\"ALTER TABLE {\$prefix}pages DROP FOREIGN KEY x\"); }\n        DB::statement('ALTER TABLE pages ENGINE = MyISAM');"
+    ));
+
+    $this->artisan('tenant:upgrade-check')
+        ->expectsOutputToContain('2016_01_01_000000_engine.php:7, database/migrations/2016_01_02_000000_fulltext.php:8')
+        ->doesntExpectOutputToContain('2016_01_03_000000_checked.php')
+        ->doesntExpectOutputToContain('2016_01_04_000000_portable.php')
+        ->doesntExpectOutputToContain('2016_01_05_000000_unused.php')
         ->assertExitCode(0);
 });
 

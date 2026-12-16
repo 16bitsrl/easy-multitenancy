@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+See [UPGRADE.md](UPGRADE.md#from-20-to-the-next-release) for the two changes of behaviour (database sessions, local disks in `public/`); `tenant:upgrade-check` notes both.
+
+- Database sessions of the tenants are kept in the app's database when `session.use_tenant_db` is off (the default), as its documentation says: without a central connection they went to the tenant database. Users logged in to a tenant sign in again once. `session:garbage-collect`, run once outside tenants, now reaches them.
+- A local disk in `public/` without a `url` stays shared by every tenant also when listed in `storage.disks` (BookStack's `local` disk is `public/` itself, its pages link `url('/uploads/images/...')`): its tenant folder moved the files away from the paths the app links. `tenant:upgrade-check` lists these disks.
+- The errors of the API of a tenant stay JSON when the app decides it with `$exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/*'))`: the callback is also asked with the path without the tenant. They were redirects to the login page and HTML pages (Monica's API and MCP server).
+- OAuth discovery of MCP servers (laravel/mcp, Passport): the well-known URLs naming a resource of a tenant after their path (`/.well-known/oauth-protected-resource/acme/mcp`, `/.well-known/oauth-authorization-server/acme`) are answered in that tenant, with its endpoints. A well-known URL linking endpoints of the tenants without a tenant answers 404 instead of failing with an error.
+- CardDAV and CalDAV of `monicahq/laravel-sabre` work in tenants: its base URI (`laravelsabre.path`) gets the tenant (`acme/dav`), as its routes.
+- `tenant:upgrade-check` also finds `str_starts_with($request->path(), 'api/')`, `Str::startsWith()`, `Str::is()` and `$request->path() === '...'`, and leaves the paths compared inside `shouldRenderJsonWhen()`.
+- `tenant:upgrade-check` notes the raw SQL of the app's migrations that SQLite does not run (`ENGINE =`, `FULLTEXT`, `ALTER COLUMN`, ...), and `tenant:create` shows the migration that failed and why the migrations must run on SQLite. The README says so among the requirements.
+- `tenant:upgrade-check` on a first install (no tenant yet) lists what to review without speaking of 1.x, and exits with 0.
+
 ## 2.0.1 - 2026-12-16
 
 - Inertia SSR: with `inertiajs/inertia-laravel` 3.0 to 3.5.1, Inertia reuses the first server-rendered page of an application instance, so a test rendering pages of two tenants with SSR gets the first tenant's HTML twice (each request of a web server has its own instance and is not affected). Inertia 3.5.2 fixes it; the package now runs its tests with Inertia 3.5.2 or later.

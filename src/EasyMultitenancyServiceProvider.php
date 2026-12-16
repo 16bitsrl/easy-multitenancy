@@ -19,6 +19,7 @@ use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
 use Bit16\EasyMultitenancy\Http\Middleware\HandleTenantCors;
 use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
+use Bit16\EasyMultitenancy\Http\TenantJsonErrors;
 use Bit16\EasyMultitenancy\Http\TenantPaths;
 use Bit16\EasyMultitenancy\Inertia\TenantResponseFactory;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
@@ -51,6 +52,7 @@ use Illuminate\Queue\Events\JobExceptionOccurred;
 use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Routing\Exceptions\UrlGenerationException;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Routing\Route;
@@ -70,6 +72,7 @@ use Inertia\Ssr\HasHealthCheck;
 use Bit16\EasyMultitenancy\Pulse\TenantUsers as TenantPulseUsers;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
+use Throwable;
 
 class EasyMultitenancyServiceProvider extends PackageServiceProvider
 {
@@ -233,6 +236,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->registerTenantPathRecovery();
 
         $this->registerTenantPaths();
+
+        $this->registerWellKnownOfTenants();
     }
 
     /**
@@ -256,6 +261,49 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
             if ($paths !== []) {
                 (fn () => $this->except = [...(array) $this->except, ...$paths])->call($middleware);
             }
+        });
+
+        // The callback deciding which errors are JSON, before it is asked:
+        // the app may set it after the package booted.
+        $this->callAfterResolving(ExceptionHandler::class, function ($handler) {
+            if (is_object($handler) && method_exists($handler, 'renderable')) {
+                $handler->renderable(function (Throwable $e) use ($handler) {
+                    TenantJsonErrors::wrap($handler);
+
+                    return null;
+                });
+            }
+        });
+    }
+
+    /**
+     * The well-known URLs stay at the root of the site, where clients look
+     * for them. Those naming a resource of a tenant after their own path
+     * (RFC 8414, RFC 9728: /.well-known/oauth-protected-resource/acme/mcp,
+     * /.well-known/oauth-authorization-server/acme, as laravel/mcp serves
+     * the OAuth discovery of an MCP server) are answered in that tenant (see
+     * IdentifyTenant), so they link its endpoints. Without a tenant, a
+     * well-known URL linking endpoints of the tenants has none to give: not
+     * found, rather than an error.
+     */
+    protected function registerWellKnownOfTenants(): void
+    {
+        $this->callAfterResolving(ExceptionHandler::class, function ($handler) {
+            if (! is_object($handler) || ! method_exists($handler, 'map')) {
+                return;
+            }
+
+            $handler->map(function (UrlGenerationException $e) {
+                $path = $this->app->bound('request') ? $this->app->make('request')->decodedPath() : '';
+
+                if (! str_starts_with(ltrim($path, '/'), '.well-known/') || $this->app->make('tenant')->current() !== null
+                    || ! preg_match('/\[Missing parameters?: ([^\]]*)\]/', $e->getMessage(), $missing)
+                    || ! in_array(TenantParameter::name(), array_map('trim', explode(',', $missing[1])), true)) {
+                    return $e;
+                }
+
+                return new NotFoundHttpException($e->getMessage(), $e);
+            });
         });
     }
 
@@ -846,6 +894,10 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
             if ($autoPrefix && $this->shouldPrefixRoute($route, $excludedRoutes, $excludedPatterns)) {
                 $this->prefixRoute($route);
+            } elseif ($autoPrefix && TenantParameter::of($route) === null && preg_match('#^/?\.well-known/[^/]+/\{#', $route->uri())
+                && ! in_array('tenant', (array) $route->getAction('middleware'), true)) {
+                // A tenant may follow its path (see registerWellKnownOfTenants()).
+                $route->middleware('tenant');
             }
         }
 

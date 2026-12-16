@@ -1,5 +1,26 @@
 # Upgrade guide
 
+## From 2.0 to the next release
+
+Nothing to change in the code. Two behaviours change; `php artisan tenant:upgrade-check` notes both.
+
+### Database sessions
+
+With `session.use_tenant_db` off (the default) and no central connection (`central.enabled`, off
+by default), database sessions went to the tenant database, against what the option says. They are
+now kept in the app's database (its default connection, where its `sessions` table is), each tenant
+with its own cookie: the users logged in to a tenant sign in again once. To keep them in the tenant
+databases, set `TENANT_SESSION_USE_DB=true`.
+
+### Local disks in `public/`
+
+A local disk whose root is in `public/` and that has no `url` (the app links its files itself, as
+`url('/uploads/images/...')`) is now shared by every tenant also when listed in `storage.disks`,
+such as a `local` disk set to `public_path()`. Its tenant folder moved the files away from the
+paths the app links. Files written there by the tenants are in `<root>/tenants/<tenant>` (for a
+`local` disk set to `public_path()`, `public/tenants/acme/uploads/...`): move them back to the root
+of the disk.
+
 ## From 1.x to 2.0
 
 Requirements do not change (Laravel 13, PHP 8.4). Update the package, then run the upgrade check:

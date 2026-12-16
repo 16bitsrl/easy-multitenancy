@@ -36,6 +36,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static void flushSessionState()
  * @method static array<int, string> tenantDisks()
  * @method static bool holdsAppFiles(array<string, mixed> $disk)
+ * @method static bool linkedByTheApp(array<string, mixed> $disk)
  *
  * @see \Bit16\EasyMultitenancy\Managers\TenantManager
  */

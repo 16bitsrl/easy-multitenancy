@@ -31,7 +31,8 @@ php artisan tenant:upgrade-check
 ```
 
 It only reads. It lists, with file and line, everything below and exits with code 1 until nothing is
-left; behaviour changes with nothing to fix are listed as notes. Use `--path=` (repeatable) for code
+left; behaviour changes with nothing to fix are listed as notes. On a first install (no tenant yet) it
+lists what to review without failing. Use `--path=` (repeatable) for code
 outside `app`, `bootstrap`, `routes` and `resources/views`. It speaks the app's language (English and
 Italian included).
 
@@ -103,7 +104,8 @@ Flagged by the check (fix them):
   Echo is used and nothing covers it (a `log` or `null` connection only gets a note). A published
   `broadcasting.tenant_channels` set to `false` is flagged: remove the key, there is no setting to
   share channels between tenants.
-- `$request->is('api/*')` checks of tenant routes: use `expectsJson()` or `routeIs()`.
+- `$request->is('api/*')` and `str_starts_with($request->path(), ...)` checks of tenant routes: use
+  `expectsJson()` or `routeIs()` (those inside `shouldRenderJsonWhen()` keep working and are not listed).
 - `schedule:run` runs tasks in every tenant; the check fails until each task of the app is marked:
   `->everyTenant()` for tasks on tenant data, `->inCentral()` for tasks on central data or looping the
   tenants themselves.

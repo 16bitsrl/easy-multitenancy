@@ -263,12 +263,18 @@ class TenantManager
 
             if (config("database.connections.{$central}") !== null) {
                 Config::set('session.connection', $central);
+            } elseif (empty(config('session.connection'))) {
+                // Without a central connection, the app's own: its sessions
+                // table is there, as for the queues.
+                Config::set('session.connection', $this->snapshot['database.default']);
             }
         }
 
         $this->pinDatabaseQueuesToCentral();
 
         $this->pinPulseToCentral();
+
+        $this->prefixDavPath($tenant);
 
         $this->scopeCacheStores($tenant, $connection);
 
@@ -879,6 +885,30 @@ class TenantManager
             $this->snapshot['pulse.storage.database.connection'] = config('pulse.storage.database.connection');
 
             Config::set('pulse.storage.database.connection', $this->snapshot['database.default']);
+        }
+    }
+
+    /**
+     * The DAV server of monicahq/laravel-sabre (CardDAV, CalDAV) takes the
+     * base URI of its requests and of the links it answers from its path
+     * ("dav"), the prefix of its routes: once these are tenant routes, the
+     * base URI of a tenant has the tenant ("acme/dav").
+     */
+    protected function prefixDavPath(string $tenant): void
+    {
+        if (! array_key_exists('laravelsabre.path', $this->snapshot)) {
+            if (! is_string(config('laravelsabre.path'))) {
+                return;
+            }
+
+            // Given back when the tenant is left.
+            $this->snapshot['laravelsabre.path'] = config('laravelsabre.path');
+        }
+
+        $route = app('router')->getRoutes()->getByName('sabre.dav');
+
+        if ($route !== null && TenantParameter::of($route) !== null) {
+            Config::set('laravelsabre.path', $tenant.'/'.trim((string) $this->snapshot['laravelsabre.path'], '/'));
         }
     }
 
@@ -1497,21 +1527,26 @@ class TenantManager
      * files (a "url" option). Other local disks hold files shipped with the
      * code, or files in public/ whose URLs the app builds itself, which would
      * not find them in a tenant folder: tenant:upgrade-check lists them.
+     * Those in public/ stay shared also when listed (an app whose "local"
+     * disk is public/ itself).
      *
      * @return array<int, string>
      */
     public function tenantDisks(): array
     {
-        $disks = array_values(array_filter((array) config('easy-multitenancy.storage.disks', ['local', 'public']), 'is_string'));
+        // As configured by the app, before any tenant folder.
+        $configured = (array) ($this->configuredDisks ?? config('filesystems.disks'));
+
+        $disks = array_values(array_filter(
+            (array) config('easy-multitenancy.storage.disks', ['local', 'public']),
+            fn ($disk) => is_string($disk) && ! (is_array($configured[$disk] ?? null) && $this->linkedByTheApp($configured[$disk]))
+        ));
 
         if (! config('easy-multitenancy.storage.other_local_disks', true)) {
             return $disks;
         }
 
-        // As configured by the app, before any tenant folder.
-        $configured = $this->configuredDisks ?? config('filesystems.disks');
-
-        foreach ((array) $configured as $name => $disk) {
+        foreach ($configured as $name => $disk) {
             if (is_string($name) && is_array($disk) && ! in_array($name, $disks, true) && $this->holdsAppFiles($disk)) {
                 $disks[] = $name;
             }
@@ -1532,6 +1567,20 @@ class TenantManager
         }
 
         return FilePath::isWithin((string) ($disk['root'] ?? storage_path('app')), storage_path()) || ! empty($disk['url']);
+    }
+
+    /**
+     * Whether a disk is a local disk in public/ without a "url": the web
+     * server serves its files at the paths the app builds itself
+     * (url('/uploads/x.png')), which a tenant folder would break.
+     *
+     * @param  array<string, mixed>  $disk
+     */
+    public function linkedByTheApp(array $disk): bool
+    {
+        return ($disk['driver'] ?? null) === 'local'
+            && empty($disk['url'])
+            && FilePath::isWithin((string) ($disk['root'] ?? storage_path('app')), public_path());
     }
 
     protected function storageSegment(string $tenant): string

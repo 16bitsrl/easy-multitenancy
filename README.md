@@ -11,12 +11,23 @@ A simple, drop-in Laravel package for database-per-tenant multitenancy using SQL
 
 - PHP 8.4 or later
 - Laravel 13
+- The app's migrations must run on SQLite: each tenant has a SQLite database, created and migrated
+  with them. An app written for MySQL or PostgreSQL only (BookStack: raw `ALTER TABLE ... ENGINE`,
+  `NOT NULL` columns added without a default, columns dropped with their index) cannot create a
+  tenant until its migrations are made portable. `tenant:create` names the migration that failed;
+  `tenant:upgrade-check` notes the raw SQL that only MySQL or PostgreSQL run (`ENGINE =`,
+  `FULLTEXT`, `ALTER COLUMN`, ...), outside comments, `try` blocks, `down()` and migrations that
+  check `DB::getDriverName()`. It cannot tell the rest without running the migrations, which it
+  never does: the schema builder writes SQL for SQLite, and what SQLite refuses there only shows
+  when a tenant is created. The same goes for queries of the app written for another database.
 
 If the app's `composer.json` pins an older PHP in `config.platform.php` (to stay installable on
 PHP 8.3, as Koel does), `composer require` refuses the package: raise the pin to 8.4 once the
 servers run it.
 
 Upgrading from 1.x or 0.x? See [UPGRADE.md](UPGRADE.md) and run `php artisan tenant:upgrade-check`.
+Installing it for the first time, run it too: before any tenant exists it lists what to review for
+the app to work in tenants, without failing.
 
 ## Installation
 
@@ -44,9 +55,13 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
 - **Data.** Each tenant has a SQLite database in `database/tenants`, migrated with the app's
   migrations. Sessions, every cache store, the `local` and `public` disks (and the app's other local
   disks in `storage/` or with a `url`), Sanctum tokens and Scout indexes are scoped to the tenant. Queued jobs run in
-  the tenant that dispatched them, scheduled tasks in every tenant.
+  the tenant that dispatched them, scheduled tasks in every tenant. Database sessions stay in the
+  app's database (one cookie per tenant), unless `session.use_tenant_db` keeps them in the tenant's.
 - **Paths.** In a tenant the request path starts with the tenant (`acme/api/users`):
-  `$request->is('api/*')` no longer matches; `tenant:upgrade-check` flags these checks.
+  `$request->is('api/*')` and `str_starts_with($request->path(), 'api/')` no longer match;
+  `tenant:upgrade-check` flags these checks. The callback deciding which errors are JSON
+  (`$exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/*'))`) keeps working: it
+  is also asked with the path without the tenant.
 - **Cookies.** The session, `XSRF-TOKEN` and remember-me cookies of a tenant use the tenant path
   (`/acme`, under the folder or prefix of the app's URLs), so one browser can stay logged in to
   several tenants. The app's own cookies keep their path.
@@ -105,8 +120,11 @@ return [
     'session' => [
         'suffix_enabled' => env('TENANT_SESSION_SUFFIX', true),
 
-        // Store database sessions in the tenant database instead of the central one
-        // (each tenant database then needs the sessions table).
+        // Database sessions are kept in the app's database (the central
+        // connection when enabled), each tenant with its own cookie. Set to
+        // true to keep the sessions in the tenant database instead (each
+        // tenant database then needs the sessions table): the session driver
+        // is then "database" in tenants.
         'use_tenant_db' => env('TENANT_SESSION_USE_DB', false),
     ],
 
@@ -120,8 +138,9 @@ return [
         // Give a tenant folder to the app's other local disks too: those in
         // storage/ and those building the URLs of their files ("url"). Local
         // disks elsewhere (files shipped with the code, or files in public/
-        // whose URLs the app builds itself) are left shared: add them above
-        // once their URLs go through the disk.
+        // whose URLs the app builds itself) are left shared. A local disk in
+        // public/ without a "url" stays shared even when listed above: the
+        // web server serves its files at the paths the app links itself.
         'other_local_disks' => env('TENANT_STORAGE_LOCAL_DISKS', true),
     ],
 
@@ -548,7 +567,10 @@ class Organization extends Model
 > too when their root is in `storage/` or they build the URLs of their files (`url`), unless
 > `storage.other_local_disks` is `false`. Add your remote disks to the list to isolate them too. The
 > default disk setting is never changed; the other disks (remote ones not listed, local disks
-> elsewhere without a `url`) are shared.
+> elsewhere without a `url`) are shared. A local disk in `public/` without a `url` (BookStack's
+> `local` disk is `public/` itself, its pages link `url('/uploads/images/...')`) stays shared even
+> when listed: a tenant folder would move its files away from the paths the app links. Its files
+> are public, and `tenant:delete --files` leaves them.
 
 ### Central Routes
 
@@ -600,6 +622,21 @@ To keep an API central (a landlord API, webhooks of a payment provider), declare
 In a tenant the request path starts with the tenant: `$request->path()` is `acme/api/users`, so
 `$request->is('api/*')` does not match. Use `$request->expectsJson()` or route names
 (`routeIs()`): a pattern such as `*/api/*` also matches central paths whose second segment is `api`.
+The callback of `$exceptions->shouldRenderJsonWhen()` is the exception: it is asked with the path
+without the tenant too, so the errors of the API of a tenant stay JSON (401, 422, 404).
+
+**MCP servers and OAuth discovery.** The well-known URLs stay at the root of the site. Those naming
+a resource after their own path (RFC 9728, RFC 8414), as `laravel/mcp` and Passport serve them, are
+answered in that tenant: a client of `/acme/mcp` reads
+`/.well-known/oauth-protected-resource/acme/mcp`, which names the authorization server
+`http://example.com/acme`, described at `/.well-known/oauth-authorization-server/acme` with acme's
+endpoints (`/acme/oauth/token`, `/acme/oauth/register`). Without a tenant in the path
+(`/.well-known/oauth-authorization-server`) there is no authorization server to describe: 404.
+
+**CardDAV and CalDAV.** The DAV server of `monicahq/laravel-sabre` answers in each tenant at
+`/{tenant}/dav`, with the links of that tenant. A central redirect such as
+`/.well-known/carddav` cannot know the tenant: clients are given the address of the tenant
+(`https://example.com/acme/dav`).
 
 ### Recently Visited Tenants
 

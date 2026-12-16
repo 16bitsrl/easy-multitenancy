@@ -1,5 +1,6 @@
 <?php
 
+use Bit16\EasyMultitenancy\Tests\ApiClientsTestCase;
 use Bit16\EasyMultitenancy\Tests\AppTestCase;
 use Bit16\EasyMultitenancy\Tests\BroadcastingTestCase;
 use Bit16\EasyMultitenancy\Tests\CashierAppTestCase;
@@ -39,6 +40,7 @@ uses(InertiaTestCase::class)->in(__DIR__.'/Inertia');
 uses(PasskeysTestCase::class)->in(__DIR__.'/Passkeys');
 uses(PickerWithoutLimitTestCase::class)->in(__DIR__.'/PickerWithoutLimit');
 uses(SanctumTestCase::class)->in(__DIR__.'/Sanctum');
+uses(ApiClientsTestCase::class)->in(__DIR__.'/ApiClients');
 uses(ScoutTestCase::class)->in(__DIR__.'/Scout');
 uses(CashierTestCase::class)->in(__DIR__.'/Cashier');
 uses(TestCase::class)->in(__DIR__.'/Feature');

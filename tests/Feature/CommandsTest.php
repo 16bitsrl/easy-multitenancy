@@ -155,3 +155,15 @@ it('says at the end how to add a user when the app needs more to create one', fu
 
     expect(Tenant::exists('acme'))->toBeTrue();
 });
+
+// BookStack: its migrations are written for MySQL, and tenant:create failed
+// on the first one with nothing but the error of SQLite.
+it('tells why tenant:create fails on migrations SQLite does not run', function () {
+    app('migrator')->path(dirname(__DIR__).'/Fixtures/migrations-mysql');
+
+    $this->artisan('tenant:create', ['name' => 'acme', '--no-user' => true])
+        ->expectsOutputToContain('Each tenant has a SQLite database')
+        ->assertExitCode(1);
+
+    expect(Tenant::exists('acme'))->toBeFalse();
+});

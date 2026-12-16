@@ -73,6 +73,36 @@ it('notes in tenant:upgrade-check the local disks now given tenant folders, and 
 
     $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath.'/docs']])
         ->expectsOutputToContain('The local disks images, media now have a folder for each tenant')
-        ->expectsOutputToContain('are shared by every tenant: covers')
+        ->expectsOutputToContain('shared by every tenant: docs')
+        ->expectsOutputToContain('stay shared by every tenant, also when listed in storage.disks: covers')
+        ->assertExitCode(0);
+});
+
+// BookStack: its "local" disk is public/ itself, and its pages link the
+// images as url('/uploads/images/...'). In a tenant folder the files would
+// be in public/tenants/acme/uploads/..., where those links never look.
+it('leaves a listed disk in public/ whose URLs the app builds shared, as the other ones', function () {
+    config()->set('filesystems.disks.local', ['driver' => 'local', 'root' => public_path()]);
+
+    Route::middleware('web')->post('{tenant}/images', function () {
+        Storage::disk('local')->put('uploads/images/cover.png', 'png of '.Tenant::current());
+
+        return url('/uploads/images/cover.png');
+    })->middleware('tenant');
+
+    $this->post('/acme/images')->assertOk()->assertSee('/acme/uploads/images/cover.png');
+
+    expect(file_get_contents(public_path('uploads/images/cover.png')))->toBe('png of acme')
+        ->and(file_exists(public_path('tenants/acme/uploads/images/cover.png')))->toBeFalse()
+        ->and(Tenant::tenantDisks())->not->toContain('local');
+
+    // The link the app gave finds the file.
+    $this->get('/acme/uploads/images/cover.png')->assertOk();
+    expect(file_get_contents(public_path('uploads/images/cover.png')))->toBe('png of acme');
+
+    app('router')->getRoutes()->getByName('legacy')->setAction(['uses' => fn ($item) => $item]);
+
+    $this->artisan('tenant:upgrade-check', ['--path' => [$this->tenantPath.'/docs']])
+        ->expectsOutputToContain('also when listed in storage.disks: local, covers')
         ->assertExitCode(0);
 });

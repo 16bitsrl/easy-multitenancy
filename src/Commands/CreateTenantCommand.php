@@ -144,6 +144,13 @@ class CreateTenantCommand extends Command
         } catch (\Exception $e) {
             $this->error('Tenant creation failed: ' . $e->getMessage());
 
+            // The app's migrations are written for another database: show
+            // the one that failed.
+            if ($e instanceof QueryException) {
+                $this->line(trim(Artisan::output()));
+                $this->warn(__('easy-multitenancy::commands.sqlite_migrations'));
+            }
+
             if (file_exists($database)) {
                 unlink($database);
                 $this->info('Rolled back: Deleted database file');
