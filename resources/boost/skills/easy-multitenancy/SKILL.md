@@ -139,6 +139,11 @@ Tenant::centralRoutes(function () {
   mailers and `Mail::extend()` transports are rebuilt per tenant: set tenant-specific mail config inside
   the tenant, not once at boot. Other keys set per tenant outside those listeners are put back only when
   listed in `context.restored_config`.
+- A web request of a tenant is in the tenant before the service providers boot (`identify_before_boot`):
+  settings a provider reads from the database in `boot()` are the tenant's on the web. Queue workers,
+  `tenant:run`, the scheduler and tests boot once, outside tenants: apply such settings again in a
+  `TenantIdentified` listener. A provider reading a central-only table at boot must use the central
+  connection.
 
 ## Queues
 

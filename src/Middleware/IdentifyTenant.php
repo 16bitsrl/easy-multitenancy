@@ -45,10 +45,20 @@ class IdentifyTenant
             return $next($request);
         }
 
+        // Identified for the first segment of the path before the app booted
+        // (see TenantBeforeBoot): announced here, as it is identified here
+        // otherwise. Never the tenant of another segment.
+        $early = Tenant::identifiedQuietly();
+
+        if ($early !== null && $early !== $tenant) {
+            Tenant::forget();
+            $early = null;
+        }
+
         // Run again inside a request of a tenant: Livewire replays the
         // persistent middleware of a page in its update request. Only drop the
         // parameter; a page of another tenant is not served here.
-        if (($current = Tenant::current()) !== null) {
+        if ($early === null && ($current = Tenant::current()) !== null) {
             abort_unless($current === $tenant, 404);
 
             $route->forgetParameter($segment);
@@ -59,7 +69,7 @@ class IdentifyTenant
         $identified = false;
 
         try {
-            Tenant::identify($tenant);
+            $early !== null ? Tenant::announceIdentification() : Tenant::identify($tenant);
             $identified = true;
 
             // route() fills the tenant of tenant routes, also in the response

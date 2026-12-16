@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A web request of a tenant is now in the tenant before the app's service providers boot: settings they read from the database at boot (InvoiceShelf's mail server, PDF driver and disk, Monica's instance settings) are the tenant's, where they were the central database's, so a tenant's mail left from the central mail server. The tenant middleware announces the tenant (`TenantIdentified`, `DatabaseSwitched`) once, as before. Central routes, unknown tenants, the console, queue workers and Octane boot outside tenants as before. A provider that reads a table only the central database has, on the default connection, now reads the tenant database in tenant requests: give it the central connection, or set `identify_before_boot` (`TENANT_IDENTIFY_BEFORE_BOOT`) to `false`. Processes that boot once (queue workers, `tenant:run`, the scheduler, the app's tests) keep the settings read at boot: see [Limitations](README.md#limitations).
+
 ## 2.0.1 - 2026-12-16
 
 - Inertia SSR: with `inertiajs/inertia-laravel` 3.0 to 3.5.1, Inertia reuses the first server-rendered page of an application instance, so a test rendering pages of two tenants with SSR gets the first tenant's HTML twice (each request of a web server has its own instance and is not affected). Inertia 3.5.2 fixes it; the package now runs its tests with Inertia 3.5.2 or later.

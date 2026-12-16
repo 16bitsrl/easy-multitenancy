@@ -6,6 +6,9 @@ use Illuminate\Support\Facades\Facade;
 
 /**
  * @method static void identify(string $tenant)
+ * @method static void identifyQuietly(string $tenant)
+ * @method static string|null identifiedQuietly()
+ * @method static void announceIdentification()
  * @method static void whenIdentified(\Closure $callback)
  * @method static void resume(string $tenant)
  * @method static \Closure leaveForAWhile()

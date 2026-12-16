@@ -164,6 +164,12 @@ return [
         ],
     ],
 
+    // A web request of a tenant (its first segment) is in the tenant before
+    // the app's service providers boot, so settings they read from the
+    // database are the tenant's. Set to false to boot them outside tenants,
+    // as in 2.0.
+    'identify_before_boot' => env('TENANT_IDENTIFY_BEFORE_BOOT', true),
+
     'routes' => [
         'parameter' => 'tenant',
         'middleware' => ['web'],

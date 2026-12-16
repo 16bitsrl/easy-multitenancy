@@ -18,6 +18,7 @@ use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
 use Bit16\EasyMultitenancy\Http\Middleware\HandleTenantCors;
+use Bit16\EasyMultitenancy\Http\TenantBeforeBoot;
 use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
 use Bit16\EasyMultitenancy\Http\TenantPaths;
 use Bit16\EasyMultitenancy\Inertia\TenantResponseFactory;
@@ -107,6 +108,10 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         });
 
         $this->app->alias('tenant', TenantManager::class);
+
+        // In the tenant of a web request before the app's providers boot (see
+        // TenantBeforeBoot): the HTTP kernel binds the request first.
+        $this->app->booting(fn () => (new TenantBeforeBoot($this->app))->identify());
 
         $this->app->singleton(QueueTenantInjector::class);
         $this->app->singleton(ContainerScopes::class);

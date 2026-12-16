@@ -1,5 +1,16 @@
 # Upgrade guide
 
+## Unreleased: providers boot in the tenant of the request
+
+A web request of a tenant is in the tenant before the app's service providers boot, so settings they
+read from the database are the tenant's. Nothing to change for most apps. A provider that reads, at
+boot and on the default connection, a table only the central database has (a list of plans, a
+license) now reads the tenant database in tenant requests: read it on the central connection
+(`DB::connection(Tenant::centralConnection())`, or a model with `UsesCentralConnection`), or set
+`identify_before_boot` (`TENANT_IDENTIFY_BEFORE_BOOT=false`) to boot every request outside tenants as
+in 2.0. Queue workers, `tenant:run` and the scheduler still boot once, outside tenants: see
+[Limitations](README.md#limitations).
+
 ## From 1.x to 2.0
 
 Requirements do not change (Laravel 13, PHP 8.4). Update the package, then run the upgrade check:
