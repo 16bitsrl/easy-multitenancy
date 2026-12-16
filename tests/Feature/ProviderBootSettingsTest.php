@@ -132,6 +132,17 @@ it('gives the central connection the central database in tenant requests', funct
     ]);
 });
 
+it('scopes to the tenant the disks and the settings the providers add or change while booting', function () {
+    $get = ($this->serve)();
+
+    expect($get('/acme/probe')->json())->toMatchArray([
+        'media_root' => '/storage/app/media/tenants/acme/',
+        'public_root' => '/storage/app/public/tenants/acme',
+        'public_url' => 'https://cdn.example/acme-smtp/tenants/acme',
+        'session_cookie' => 'boot_session_acme',
+    ]);
+});
+
 it('boots the providers outside tenants when turned off', function () {
     $get = ($this->serve)(['TENANT_IDENTIFY_BEFORE_BOOT' => 'false']);
 

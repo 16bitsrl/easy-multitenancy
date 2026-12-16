@@ -158,6 +158,14 @@ class TenantManager
      */
     protected ?string $quietTenant = null;
 
+    /**
+     * The configuration as identifyQuietly() left it: what differs once the
+     * app has booted was set by its providers.
+     *
+     * @var array<string, mixed>|null
+     */
+    protected ?array $quietConfiguration = null;
+
     public function __construct()
     {
         $this->fakeDisks = new FakeDisks();
@@ -262,6 +270,7 @@ class TenantManager
         }
 
         $this->quietTenant = $tenant;
+        $this->quietConfiguration = Config::all();
     }
 
     /**
@@ -286,8 +295,69 @@ class TenantManager
     public function announceIdentification(): void
     {
         if (($tenant = $this->identifiedQuietly()) !== null) {
+            $this->adoptBootConfiguration();
             $this->identify($tenant);
         }
+    }
+
+    /**
+     * What the providers of the app set while booting in the tenant
+     * identified quietly, in the configuration the package scopes to the
+     * tenant (a disk they add, the URL of a disk or the session cookie they
+     * set), is the app's configuration: scoped to the tenant again from it,
+     * as when the app boots before the tenant is identified.
+     */
+    protected function adoptBootConfiguration(): void
+    {
+        $quiet = $this->quietConfiguration;
+        $this->quietConfiguration = null;
+
+        if ($quiet === null || empty($this->snapshot)) {
+            return;
+        }
+
+        foreach ($this->snapshot as $key => $value) {
+            if (($now = config($key)) !== ($then = Arr::get($quiet, $key))) {
+                $this->snapshot[$key] = $this->withChanges($value, $then, $now);
+            }
+        }
+
+        $disks = (array) ($this->configuredDisks ?? []);
+        $quietDisks = (array) Arr::get($quiet, 'filesystems.disks', []);
+        $current = (array) config('filesystems.disks');
+
+        foreach ($current as $name => $disk) {
+            if (! array_key_exists($name, $quietDisks)) {
+                $disks[$name] = $disk;
+            } elseif ($disk !== $quietDisks[$name]) {
+                $disks[$name] = $this->withChanges($disks[$name] ?? null, $quietDisks[$name], $disk);
+            }
+        }
+
+        $this->configuredDisks = array_intersect_key($disks, $current);
+    }
+
+    /**
+     * A value with the changes made to it from $then to $now: a key of an
+     * array changed takes its new value, the others stay as in $value.
+     */
+    protected function withChanges(mixed $value, mixed $then, mixed $now): mixed
+    {
+        if (! is_array($value) || ! is_array($then) || ! is_array($now) || array_is_list($now)) {
+            return $now;
+        }
+
+        foreach ($now + $then as $key => $unused) {
+            if (! array_key_exists($key, $now)) {
+                unset($value[$key]);
+            } elseif (! array_key_exists($key, $then)) {
+                $value[$key] = $now[$key];
+            } elseif ($now[$key] !== $then[$key]) {
+                $value[$key] = $this->withChanges($value[$key] ?? null, $then[$key], $now[$key]);
+            }
+        }
+
+        return $value;
     }
 
     public function switchDatabase(string $tenant, string $database): void
@@ -1729,5 +1799,6 @@ class TenantManager
         $this->currentTenant = null;
         $this->currentDatabase = null;
         $this->quietTenant = null;
+        $this->quietConfiguration = null;
     }
 }
