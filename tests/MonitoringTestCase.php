@@ -5,6 +5,7 @@ namespace Bit16\EasyMultitenancy\Tests;
 use Bit16\EasyMultitenancy\Tests\Fixtures\MonitoringGatesServiceProvider;
 use Illuminate\Support\Facades\View;
 use Laravel\Horizon\HorizonServiceProvider;
+use Laravel\Telescope\Telescope;
 use Laravel\Telescope\TelescopeServiceProvider;
 
 /**
@@ -32,5 +33,14 @@ class MonitoringTestCase extends TestCase
         parent::setUp();
 
         View::addNamespace('fixtures', __DIR__.'/Fixtures/views');
+    }
+
+    protected function tearDown(): void
+    {
+        // Telescope keeps the entries it has not stored yet in a static
+        // property: those of this test would be stored by the next one.
+        Telescope::flushEntries();
+
+        parent::tearDown();
     }
 }
