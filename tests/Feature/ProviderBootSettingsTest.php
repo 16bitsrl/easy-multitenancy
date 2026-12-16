@@ -143,6 +143,26 @@ it('scopes to the tenant the disks and the settings the providers add or change 
     ]);
 });
 
+// telescope:pause and the pause button of the dashboard keep their flag in the
+// central cache; Telescope reads it while booting.
+it('keeps Telescope paused in tenant requests', function () {
+    $env = ['BOOT_SETTINGS_TELESCOPE' => '1'];
+    $artisan = fn (array $arguments) => Process::path($this->app_path)->env([...$this->env, ...$env])->run([PHP_BINARY, 'artisan', ...$arguments])->throw();
+    $requests = fn () => (int) (new PDO('sqlite:'.$this->app_path.'/database/central.sqlite'))->query("select count(*) from telescope_entries where type = 'request'")->fetchColumn();
+
+    $artisan(['migrate', '--force', '--realpath', '--path='.dirname(__DIR__, 2).'/vendor/laravel/telescope/database/migrations']);
+    $get = ($this->serve)($env);
+
+    $get('/acme/setting');
+    expect($requests())->toBe(1);
+
+    $artisan(['telescope:pause']);
+    $get('/acme/setting');
+    $get('/central');
+
+    expect($requests())->toBe(1);
+});
+
 it('boots the providers outside tenants when turned off', function () {
     $get = ($this->serve)(['TENANT_IDENTIFY_BEFORE_BOOT' => 'false']);
 

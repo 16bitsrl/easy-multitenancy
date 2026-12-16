@@ -56,6 +56,8 @@ class TenantBeforeBoot
             return;
         }
 
+        $telescopePaused = $this->telescopePaused();
+
         try {
             Tenant::identifyQuietly($tenant);
         } catch (Throwable) {
@@ -64,6 +66,11 @@ class TenantBeforeBoot
             Tenant::forget();
 
             return;
+        }
+
+        if ($telescopePaused) {
+            // It reads the flag again while booting, from the cache of the tenant.
+            $this->app->booted(fn () => \Laravel\Telescope\Telescope::stopRecording());
         }
 
         $events = $this->app->make('events');
@@ -75,6 +82,24 @@ class TenantBeforeBoot
         });
 
         $events->listen(RequestHandled::class, fn () => $this->leave());
+    }
+
+    /**
+     * Whether Laravel Telescope is paused (telescope:pause, the button of its
+     * dashboard): a flag of the central cache.
+     */
+    protected function telescopePaused(): bool
+    {
+        if (! class_exists(\Laravel\Telescope\Telescope::class) || ! config('telescope.enabled')) {
+            return false;
+        }
+
+        try {
+            return (bool) $this->app->make('cache')->get('telescope:pause-recording');
+        } catch (Throwable) {
+            // A store the app's providers define: Telescope decides alone.
+            return false;
+        }
     }
 
     /**
