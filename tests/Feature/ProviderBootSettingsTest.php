@@ -119,7 +119,9 @@ it('leaves central the central routes starting with the name of a tenant', funct
 
     $get = ($this->serve)();
 
-    expect($get('/shared/info')->body())->toContain('tenant:none identified:0 switched:0 db:central-smtp');
+    expect($get('/shared/info')->body())->toContain('tenant:none identified:0 switched:0 db:central-smtp')
+        ->and(file_get_contents($this->app_path.'/storage/logs/laravel.log'))
+        ->toContain('the central route shared/info answered a path starting with the name of the tenant shared');
 });
 
 it('gives the central connection the central database in tenant requests', function () {

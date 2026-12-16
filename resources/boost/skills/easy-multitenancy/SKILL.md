@@ -157,7 +157,8 @@ Tenant::centralRoutes(function () {
   settings a provider reads from the database in `boot()` are the tenant's on the web. Queue workers,
   `tenant:run`, the scheduler and tests boot once, outside tenants: apply such settings again in a
   `TenantIdentified` listener. A provider reading a central-only table at boot must use the central
-  connection.
+  connection. Never add a central route whose first segment is the name of an existing tenant: it
+  would boot in that tenant (`tenant:upgrade-check` lists such tenants).
 
 ## Queues
 

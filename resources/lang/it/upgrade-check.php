@@ -35,7 +35,7 @@ return [
     ],
 
     'path_comparison_note' => ':line confronta il percorso della richiesta con pattern di nessuna rotta: in un tenant il percorso comincia con il tenant ("acme/api/users"). Se questo codice gira nei tenant, usa $request->expectsJson() o routeIs()',
-    'reserved_name' => ':name (:file): le sue pagine sono ancora servite e route() le collega, ma gli URL costruiti da un percorso dell\'app che comincia con il suo nome non hanno il tenant: lì dentro url(\'/:name/x\') e redirect(\'/:name/x\') danno /:name/x invece di /:name/:name/x',
+    'reserved_name' => ':name (:file): le sue pagine sono ancora servite e route() le collega, ma gli URL costruiti da un percorso dell\'app che comincia con il suo nome non hanno il tenant: lì dentro url(\'/:name/x\') e redirect(\'/:name/x\') danno /:name/x invece di /:name/:name/x; una pagina centrale che comincia con il suo nome avvia l\'app nel tenant (le impostazioni lette all\'avvio sono quelle del tenant)',
     'view_texts' => ':view ha testi fissi: confrontala con :default, o cancellala per usare la vista predefinita, che segue la lingua dell\'app.',
     'view_to' => ':view non ha il campo "to": i link alle pagine dei tenant fatti fuori dai tenant portano alla radice del tenant invece che alla pagina. Aggiungi il campo da :default, o cancella la vista per usare quella predefinita.',
     'home_excluded' => 'routes.excluded_routes tiene centrale la rotta "home" (/:uri): togli "home" da config/easy-multitenancy.php perché diventi la pagina di ogni tenant ("/" mostra allora la scelta del tenant), o registrala con Tenant::centralRoutes() se deve restare centrale e collega solo rotte centrali.',

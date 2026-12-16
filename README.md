@@ -59,7 +59,8 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
   tenant database, or on the central connection when enabled (one cookie per tenant).
 - **Settings read at boot.** A web request of a tenant is in the tenant before the app's service
   providers boot, so the settings they read from the database (mail server, PDF driver, instance
-  settings) are the tenant's; central pages read the central ones. See [Limitations](#limitations)
+  settings) are the tenant's; central pages read the central ones (but those starting with the name
+  of a tenant). See [Limitations](#limitations)
   for queue workers and the other processes that boot once.
 - **Paths.** In a tenant the request path starts with the tenant (`acme/api/users`):
   `$request->is('api/*')` and `str_starts_with($request->path(), 'api/')` no longer match;
@@ -371,8 +372,11 @@ Event::listen(\Bit16\EasyMultitenancy\Events\TenantIdentified::class,
 
 List the configuration keys they set in `context.restored_config` (`['mail', 'pdf']`), so the next
 tenant does not keep them. A central route whose first segment is also the name of a tenant (a
-tenant created before the route) boots in that tenant, then runs outside it; set
-`identify_before_boot` to `false` to boot every web request outside tenants, as in 2.0.
+tenant created before the route) boots in that tenant, then runs outside it: its page gets the
+settings the providers read from the tenant's database, while the keys of `context.restored_config`
+are back to the central ones. The package logs a warning when it happens and `tenant:upgrade-check`
+lists these tenants: rename the tenant or the route, or set `identify_before_boot` to `false` to boot
+every web request outside tenants, as in 2.0.
 
 ## Features
 
