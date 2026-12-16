@@ -152,6 +152,12 @@ class TenantManager
      */
     protected bool $announce = true;
 
+    /**
+     * The tenant identified without its events (identifyQuietly()), until
+     * they are dispatched (announceIdentification()) or it is left.
+     */
+    protected ?string $quietTenant = null;
+
     public function __construct()
     {
         $this->fakeDisks = new FakeDisks();
@@ -218,6 +224,8 @@ class TenantManager
             $this->switchDatabase($tenant, $database);
 
             if ($this->announce) {
+                $this->quietTenant = null;
+
                 $this->announcing(function () use ($tenant, $database) {
                     foreach ($this->identifiedCallbacks as $callback) {
                         $callback($tenant);
@@ -231,6 +239,54 @@ class TenantManager
             $this->forget();
 
             throw $e;
+        }
+    }
+
+    /**
+     * Identify the tenant of a web request before the service providers of
+     * the app boot, so those reading settings from the database read the
+     * tenant's. Without its events: the listeners of the app are not
+     * registered yet. The tenant middleware announces it
+     * (announceIdentification()).
+     *
+     * @internal
+     */
+    public function identifyQuietly(string $tenant): void
+    {
+        $this->announce = false;
+
+        try {
+            $this->identify($tenant);
+        } finally {
+            $this->announce = true;
+        }
+
+        $this->quietTenant = $tenant;
+    }
+
+    /**
+     * The tenant identified by identifyQuietly() and not announced yet.
+     *
+     * @internal
+     */
+    public function identifiedQuietly(): ?string
+    {
+        return $this->quietTenant === $this->currentTenant ? $this->quietTenant : null;
+    }
+
+    /**
+     * Identify again the tenant identified quietly, now that the app has
+     * booted, with its events: as when a tenant is identified once the app
+     * has booted, what depends on the configuration the app set while
+     * booting (its disks, the root of its URLs) is set again, and the
+     * listeners of the app run.
+     *
+     * @internal
+     */
+    public function announceIdentification(): void
+    {
+        if (($tenant = $this->identifiedQuietly()) !== null) {
+            $this->identify($tenant);
         }
     }
 
@@ -1674,5 +1730,6 @@ class TenantManager
 
         $this->currentTenant = null;
         $this->currentDatabase = null;
+        $this->quietTenant = null;
     }
 }

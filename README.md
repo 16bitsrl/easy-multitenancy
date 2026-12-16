@@ -57,6 +57,10 @@ Your existing tests keep passing (see [Testing Your Application](#testing-your-a
   disks in `storage/` or with a `url`), Sanctum tokens and Scout indexes are scoped to the tenant. Queued jobs run in
   the tenant that dispatched them, scheduled tasks in every tenant. Database sessions stay in the
   app's database (one cookie per tenant), unless `session.use_tenant_db` keeps them in the tenant's.
+- **Settings read at boot.** A web request of a tenant is in the tenant before the app's service
+  providers boot, so the settings they read from the database (mail server, PDF driver, instance
+  settings) are the tenant's; central pages read the central ones. See [Limitations](#limitations)
+  for queue workers and the other processes that boot once.
 - **Paths.** In a tenant the request path starts with the tenant (`acme/api/users`):
   `$request->is('api/*')` and `str_starts_with($request->path(), 'api/')` no longer match;
   `tenant:upgrade-check` flags these checks. The callback deciding which errors are JSON
@@ -252,6 +256,12 @@ return [
         ],
     ],
 
+    // A web request of a tenant (its first segment) is in the tenant before
+    // the app's service providers boot, so settings they read from the
+    // database are the tenant's. Set to false to boot them outside tenants,
+    // as in 2.0.
+    'identify_before_boot' => env('TENANT_IDENTIFY_BEFORE_BOOT', true),
+
     'routes' => [
         'parameter' => 'tenant',
         'middleware' => ['web'],
@@ -327,6 +337,29 @@ $this->app->singleton(\Vendor\Library\Client::class, fn () => new \Vendor\Librar
 Event::listen(\Bit16\EasyMultitenancy\Events\TenantIdentified::class,
     fn () => app()->forgetInstance(\Vendor\Library\Client::class));
 ```
+
+**Settings read while the app boots are those of the first context in processes that boot once.**
+Some apps read settings from their database in the `boot()` of a service provider and put them in
+the configuration (a mail server, a PDF driver, the disk of uploads). A web request served by PHP-FPM
+boots the app in the tenant of its URL (the first segment, when it is an existing tenant), so those
+providers read the tenant's settings; central pages boot outside tenants. Queue workers (Horizon
+included), `tenant:run`, the scheduler and Octane boot the app once, outside tenants, and then serve
+one tenant after the other: those providers have read the central database, and every tenant they
+serve gets the central settings. The tests of the app boot it once too, before their requests. If
+your app reads settings at boot, apply them each time a tenant is entered as well:
+
+```php
+// In AppServiceProvider::boot(): read them again in each tenant.
+$this->app->make(\App\Settings::class)->apply();
+
+Event::listen(\Bit16\EasyMultitenancy\Events\TenantIdentified::class,
+    fn () => $this->app->make(\App\Settings::class)->apply());
+```
+
+List the configuration keys they set in `context.restored_config` (`['mail', 'pdf']`), so the next
+tenant does not keep them. A central route whose first segment is also the name of a tenant (a
+tenant created before the route) boots in that tenant, then runs outside it; set
+`identify_before_boot` to `false` to boot every web request outside tenants, as in 2.0.
 
 ## Features
 
@@ -1008,6 +1041,9 @@ it('lists the invoices of the tenant', function () {
 - With the `array` cache store, each context keeps its cache across the requests of the test:
   throttles and rate limiters count as without tenants, also when the test hits them itself.
 - It works with `Event::fake()`.
+- The app boots once, before the requests of a test, outside tenants: settings a service provider
+  reads from the database while booting are those of the test's default database. See
+  [Limitations](#limitations).
 
 ## Testing
 

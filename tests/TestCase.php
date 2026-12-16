@@ -214,7 +214,8 @@ class TestCase extends Orchestra
             }
 
             $path = $dir.'/'.$item;
-            is_dir($path) ? $this->deleteDirectory($path) : @unlink($path);
+            // A link is removed, never what it points to.
+            is_dir($path) && ! is_link($path) ? $this->deleteDirectory($path) : @unlink($path);
         }
 
         @rmdir($dir);

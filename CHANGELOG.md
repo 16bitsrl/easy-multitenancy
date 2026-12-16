@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-See [UPGRADE.md](UPGRADE.md#from-20-to-the-next-release) for the two changes of behaviour (database sessions, local disks in `public/`); `tenant:upgrade-check` notes both.
+See [UPGRADE.md](UPGRADE.md#from-20-to-the-next-release) for the three changes of behaviour: database sessions and local disks in `public/`, which `tenant:upgrade-check` notes, and providers booting in the tenant of the request.
 
 - Database sessions of the tenants are kept in the app's database when `session.use_tenant_db` is off (the default), as its documentation says: without a central connection they went to the tenant database. Users logged in to a tenant sign in again once. `session:garbage-collect`, run once outside tenants, now reaches them.
 - A local disk in `public/` without a `url` stays shared by every tenant also when listed in `storage.disks` (BookStack's `local` disk is `public/` itself, its pages link `url('/uploads/images/...')`): its tenant folder moved the files away from the paths the app links. `tenant:upgrade-check` lists these disks.
@@ -16,6 +16,7 @@ See [UPGRADE.md](UPGRADE.md#from-20-to-the-next-release) for the two changes of 
 - Queue workers: the tenant of a job is left after every other listener of the end of the job (`JobProcessed`, `JobExceptionOccurred`, `JobFailed`), whatever the order of the service providers. Telescope, which reads the job again there (its models too), no longer stops recording in a worker after the first job of a tenant carrying a model, and no longer logs `Database connection [tenant] not configured` for each job.
 - Telescope entries and Horizon jobs of a tenant are tagged with it (`tenant:acme`): their other tags (`Auth:1`, `App\Models\Note:1`) have ids that repeat from one tenant to another.
 - New `php artisan tenant:dashboard-link`: a link, valid for 15 minutes and working once, that opens the Horizon and Telescope dashboards to the browser that follows it, for apps without central users. Outside the `local` environment the gates of the dashboards (`viewHorizon`, `viewTelescope`) get the user of the central session, never one of a tenant: see [Horizon and Telescope](README.md#horizon-and-telescope).
+- A web request of a tenant is now in the tenant before the app's service providers boot: settings they read from the database at boot (InvoiceShelf's mail server, PDF driver and disk, Monica's instance settings) are the tenant's, where they were the central database's, so a tenant's mail left from the central mail server. The tenant middleware announces the tenant (`TenantIdentified`, `DatabaseSwitched`) once, as before. Central routes, unknown tenants, the console, queue workers and Octane boot outside tenants as before. A provider that reads a table only the central database has, on the default connection, now reads the tenant database in tenant requests: give it the central connection, or set `identify_before_boot` (`TENANT_IDENTIFY_BEFORE_BOOT`) to `false`. Processes that boot once (queue workers, `tenant:run`, the scheduler, the app's tests) keep the settings read at boot: see [Limitations](README.md#limitations).
 
 ## 2.0.1 - 2026-12-16
 

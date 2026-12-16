@@ -85,7 +85,9 @@ class TenantPathRecovery
 
         // Inside a tenant nothing to recover: the files of public/ a
         // catch-all route is asked for are served before it (publicFileOfCatchAll()).
-        if (Tenant::current() !== null) {
+        // A tenant identified before the app booted, for its first segment,
+        // is not one: no route of the tenant was found.
+        if (Tenant::current() !== null && Tenant::identifiedQuietly() === null) {
             return null;
         }
 

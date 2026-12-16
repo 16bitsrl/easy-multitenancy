@@ -2,7 +2,7 @@
 
 ## From 2.0 to the next release
 
-Nothing to change in the code. Two behaviours change; `php artisan tenant:upgrade-check` notes both.
+Nothing to change in the code for most apps. Three behaviours change; `php artisan tenant:upgrade-check` notes the first two.
 
 ### Database sessions
 
@@ -20,6 +20,17 @@ such as a `local` disk set to `public_path()`. Its tenant folder moved the files
 paths the app links. Files written there by the tenants are in `<root>/tenants/<tenant>` (for a
 `local` disk set to `public_path()`, `public/tenants/acme/uploads/...`): move them back to the root
 of the disk.
+
+### Providers boot in the tenant of the request
+
+A web request of a tenant is in the tenant before the app's service providers boot, so settings they
+read from the database are the tenant's. Nothing to change for most apps. A provider that reads, at
+boot and on the default connection, a table only the central database has (a list of plans, a
+license) now reads the tenant database in tenant requests: read it on the central connection
+(`DB::connection(Tenant::centralConnection())`, or a model with `UsesCentralConnection`), or set
+`identify_before_boot` (`TENANT_IDENTIFY_BEFORE_BOOT=false`) to boot every request outside tenants as
+in 2.0. Queue workers, `tenant:run` and the scheduler still boot once, outside tenants: see
+[Limitations](README.md#limitations).
 
 ## From 1.x to 2.0
 
