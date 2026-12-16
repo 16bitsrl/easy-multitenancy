@@ -113,7 +113,10 @@ class IdentifyTenant
             abort(404);
         } finally {
             if ($identified) {
-                $answered ? $this->stayUntilTerminated($request) : Tenant::forget();
+                // A request dispatched by another one (Route::dispatch() in a
+                // central page) is not the request of the kernel, which never
+                // terminates it: its tenant is left once it is answered.
+                $answered && app('request') === $request ? $this->stayUntilTerminated($request) : Tenant::forget();
             }
         }
     }

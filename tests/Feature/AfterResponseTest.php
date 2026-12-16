@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Route;
 
 use function Illuminate\Support\defer;
 
@@ -52,6 +53,22 @@ it('leaves the tenant of a request handled without being terminated once the nex
 
     $this->get('/pricing')->assertOk()->assertSee('pricing:none');
     $this->get('/acme/dashboard')->assertOk()->assertSee('tenant:acme');
+
+    expect(Tenant::current())->toBeNull();
+});
+
+// A central page calling a route of a tenant itself (Route::dispatch()): the
+// kernel only terminates the request of the page.
+it('leaves the tenant of a request dispatched by a central page once it is answered', function () {
+    $cookie = config('session.cookie');
+
+    app('router')->middleware('web')->get('central-sub', function () {
+        $inner = Route::dispatch(Request::create('/acme/dashboard'))->getContent();
+
+        return $inner.' then '.(Tenant::current() ?? 'none').' '.config('database.default').' '.config('session.cookie');
+    });
+
+    $this->get('/central-sub')->assertOk()->assertSee('tenant:acme then none testing '.$cookie);
 
     expect(Tenant::current())->toBeNull();
 });
