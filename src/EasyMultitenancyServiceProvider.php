@@ -6,6 +6,7 @@ use Bit16\EasyMultitenancy\Managers\ContainerScopes;
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcastManager;
 use Bit16\EasyMultitenancy\Commands\CreateTenantCommand;
+use Bit16\EasyMultitenancy\Commands\DashboardLinkCommand;
 use Bit16\EasyMultitenancy\Commands\DeleteTenantCommand;
 use Bit16\EasyMultitenancy\Commands\ListTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\MigrateAllTenantsCommand;
@@ -16,6 +17,7 @@ use Bit16\EasyMultitenancy\Commands\SeedAllTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Http\Controllers\DashboardLinkController;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
 use Bit16\EasyMultitenancy\Http\Middleware\HandleTenantCors;
 use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
@@ -25,6 +27,7 @@ use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGatewayWithOptions;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
+use Bit16\EasyMultitenancy\Monitoring\DashboardAccess;
 use Bit16\EasyMultitenancy\Monitoring\TenantTags;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenantOfStripeEvent;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
@@ -99,6 +102,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                 RenameTenantCommand::class,
                 RunCommand::class,
                 UpgradeCheckCommand::class,
+                DashboardLinkCommand::class,
             ]);
     }
 
@@ -224,6 +228,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->registerCentralLivewireUpdateRoute();
 
         $this->registerCentralStripeWebhook();
+
+        $this->registerDashboardAccess();
 
         $this->reindexRoutesAfterRewrite();
 
@@ -621,6 +627,41 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
             if (! $this->tenantRoutesDeferred) {
                 $this->addCentralStripeWebhook();
             }
+        });
+    }
+
+    /**
+     * The dashboards of Horizon and Telescope stay central, closed to the
+     * users of tenants: the link of tenant:dashboard-link opens them to a
+     * browser (see DashboardAccess).
+     */
+    protected function registerDashboardAccess(): void
+    {
+        if (DashboardAccess::dashboards() === []) {
+            return;
+        }
+
+        $this->app->booted(function () {
+            DashboardAccess::wrapAuthorization();
+
+            if ($this->app->routesAreCached() || $this->tenantRoutesDeferred) {
+                return;
+            }
+
+            $router = $this->app->make(Router::class);
+            $route = null;
+
+            $this->app->make('tenant')->centralRoutes(function () use ($router, &$route) {
+                $route = $router->get('easy-multitenancy/dashboards/{dashboard}', DashboardLinkController::class)
+                    ->middleware('web')
+                    ->name('easy-multitenancy.dashboard-link');
+            });
+
+            /** @var Route $route */
+            $this->processCentralRoute($route);
+
+            $router->getRoutes()->refreshNameLookups();
+            $router->getRoutes()->refreshActionLookups();
         });
     }
 

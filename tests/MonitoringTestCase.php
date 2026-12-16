@@ -2,6 +2,7 @@
 
 namespace Bit16\EasyMultitenancy\Tests;
 
+use Bit16\EasyMultitenancy\Tests\Fixtures\MonitoringGatesServiceProvider;
 use Illuminate\Support\Facades\View;
 use Laravel\Horizon\HorizonServiceProvider;
 use Laravel\Telescope\TelescopeServiceProvider;
@@ -15,7 +16,7 @@ class MonitoringTestCase extends TestCase
     protected function getPackageProviders($app)
     {
         // Discovered in this order in an app: the package first.
-        return [...parent::getPackageProviders($app), TelescopeServiceProvider::class, HorizonServiceProvider::class];
+        return [...parent::getPackageProviders($app), TelescopeServiceProvider::class, HorizonServiceProvider::class, MonitoringGatesServiceProvider::class];
     }
 
     public function getEnvironmentSetUp($app)
