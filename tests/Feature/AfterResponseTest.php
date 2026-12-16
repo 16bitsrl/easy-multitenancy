@@ -4,6 +4,8 @@ use Bit16\EasyMultitenancy\Events\TenantIdentified;
 use Bit16\EasyMultitenancy\Facades\Tenant;
 use Bit16\EasyMultitenancy\Tests\Fixtures\Post;
 use Bit16\EasyMultitenancy\Tests\Fixtures\RecordTenantJob;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
@@ -40,6 +42,17 @@ it('leaves the tenant once the work after the response is done', function () {
 
     // Later requests do not run it again in their tenant.
     $this->get('/acme/dashboard')->assertOk();
+    expect(Tenant::current())->toBeNull();
+});
+
+it('leaves the tenant of a request handled without being terminated once the next one starts', function () {
+    $response = app(HttpKernel::class)->handle(Request::create('/acme/dashboard'));
+
+    expect($response->getContent())->toBe('tenant:acme');
+
+    $this->get('/pricing')->assertOk()->assertSee('pricing:none');
+    $this->get('/acme/dashboard')->assertOk()->assertSee('tenant:acme');
+
     expect(Tenant::current())->toBeNull();
 });
 

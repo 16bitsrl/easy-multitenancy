@@ -91,7 +91,7 @@ it('keeps the URL default the app sets for its own tenant parameter, in the requ
         ->assertOk()
         ->assertExactJson(['settings' => '/acme/app/team-7/settings', 'dashboard' => '/acme/dashboard']);
 
-    expect($generated)->toBe([null, '/acme/dashboard', '/acme/app/team-7/settings']);
+    expect($generated)->toBe(['acme', '/acme/dashboard', '/acme/app/team-7/settings']);
 
     // After the request the tenant is gone; the app's default stays, as without the package.
     expect(URL::getDefaultParameters()['tenant'] ?? null)->toBe('team-7')

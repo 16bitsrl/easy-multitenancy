@@ -5,6 +5,7 @@ namespace Bit16\EasyMultitenancy\Queue;
 use Bit16\EasyMultitenancy\Managers\ContainerScopes;
 use Bit16\EasyMultitenancy\Exceptions\TenantNotFoundException;
 use Bit16\EasyMultitenancy\Facades\Tenant;
+use Bit16\EasyMultitenancy\Monitoring\TenantTags;
 use Illuminate\Broadcasting\BroadcastEvent;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Events\CallQueuedListener;
@@ -135,6 +136,7 @@ class QueueTenantInjector
     {
         $tenantId = Tenant::current();
         $payload['tenant_id'] = $tenantId;
+        $payload = TenantTags::addToPayload($payload);
 
         if (config('easy-multitenancy.queue.debug_logging', false)) {
             Log::debug('Injected tenant into job payload', [

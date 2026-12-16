@@ -6,6 +6,7 @@ use Bit16\EasyMultitenancy\Managers\ContainerScopes;
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcaster;
 use Bit16\EasyMultitenancy\Broadcasting\TenantBroadcastManager;
 use Bit16\EasyMultitenancy\Commands\CreateTenantCommand;
+use Bit16\EasyMultitenancy\Commands\DashboardLinkCommand;
 use Bit16\EasyMultitenancy\Commands\DeleteTenantCommand;
 use Bit16\EasyMultitenancy\Commands\ListTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\MigrateAllTenantsCommand;
@@ -16,6 +17,7 @@ use Bit16\EasyMultitenancy\Commands\SeedAllTenantsCommand;
 use Bit16\EasyMultitenancy\Commands\SeedTenantCommand;
 use Bit16\EasyMultitenancy\Commands\UpgradeCheckCommand;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralHomeController;
+use Bit16\EasyMultitenancy\Http\Controllers\DashboardLinkController;
 use Bit16\EasyMultitenancy\Http\Controllers\CentralLivewireUpdateController;
 use Bit16\EasyMultitenancy\Http\Middleware\HandleTenantCors;
 use Bit16\EasyMultitenancy\Http\TenantPathRecovery;
@@ -26,6 +28,8 @@ use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGatewayWithOptions;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
+use Bit16\EasyMultitenancy\Monitoring\DashboardAccess;
+use Bit16\EasyMultitenancy\Monitoring\TenantTags;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenantOfStripeEvent;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
@@ -53,6 +57,7 @@ use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Queue\Events\JobProcessed;
 use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Routing\Exceptions\UrlGenerationException;
+use Illuminate\Routing\Events\Routing;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Routing\Middleware\ThrottleRequestsWithRedis;
 use Illuminate\Routing\Route;
@@ -100,6 +105,7 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
                 RenameTenantCommand::class,
                 RunCommand::class,
                 UpgradeCheckCommand::class,
+                DashboardLinkCommand::class,
             ]);
     }
 
@@ -204,6 +210,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         $this->registerCentralConnection();
         $this->registerOctaneResetListeners();
 
+        // A tenant request stays in its tenant until it is terminated.
+        Event::listen(Routing::class, fn (Routing $event) => IdentifyTenant::leaveTenantOfUnterminatedRequest($event->request));
+
         $this->app->booted(function () {
             $router = $this->app->make(Router::class);
             $router->aliasMiddleware('tenant', IdentifyTenant::class);
@@ -223,6 +232,8 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
 
         $this->registerCentralStripeWebhook();
 
+        $this->registerDashboardAccess();
+
         $this->reindexRoutesAfterRewrite();
 
         if (config('easy-multitenancy.queue.tenant_aware', true)) {
@@ -230,6 +241,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         }
 
         $this->registerWayfinderIntegration();
+
+        // The ids of users and models repeat from one tenant to another.
+        TenantTags::registerForTelescope();
 
         $this->registerTenantSchedule();
 
@@ -664,6 +678,41 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         });
     }
 
+    /**
+     * The dashboards of Horizon and Telescope stay central, closed to the
+     * users of tenants: the link of tenant:dashboard-link opens them to a
+     * browser (see DashboardAccess).
+     */
+    protected function registerDashboardAccess(): void
+    {
+        if (DashboardAccess::dashboards() === []) {
+            return;
+        }
+
+        $this->app->booted(function () {
+            DashboardAccess::wrapAuthorization();
+
+            if ($this->app->routesAreCached() || $this->tenantRoutesDeferred) {
+                return;
+            }
+
+            $router = $this->app->make(Router::class);
+            $route = null;
+
+            $this->app->make('tenant')->centralRoutes(function () use ($router, &$route) {
+                $route = $router->get('easy-multitenancy/dashboards/{dashboard}', DashboardLinkController::class)
+                    ->middleware('web')
+                    ->name('easy-multitenancy.dashboard-link');
+            });
+
+            /** @var Route $route */
+            $this->processCentralRoute($route);
+
+            $router->getRoutes()->refreshNameLookups();
+            $router->getRoutes()->refreshActionLookups();
+        });
+    }
+
     protected function addCentralStripeWebhook(): void
     {
         $router = $this->app->make(Router::class);
@@ -780,11 +829,16 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         });
 
         // Every way an attempt can end: success, an exception (the job may be
-        // released for a retry), or failure.
-        Event::listen(
-            [JobProcessed::class, JobExceptionOccurred::class, JobFailed::class],
-            fn ($event) => $injector->endJob($event->job),
-        );
+        // released for a retry), or failure. After the other listeners, as
+        // above: those of the app and of Telescope or Horizon read the job
+        // again (its models too) in its tenant, whatever their order.
+        foreach ([JobProcessed::class, JobExceptionOccurred::class, JobFailed::class] as $end) {
+            Event::listen($end.'*', function (string $name, array $payload) use ($injector, $end) {
+                if (($payload[0] ?? null) instanceof $end) {
+                    $injector->endJob($payload[0]->job);
+                }
+            });
+        }
     }
 
     /**
