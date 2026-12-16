@@ -25,6 +25,7 @@ use Bit16\EasyMultitenancy\Inertia\TenantSsrGateway;
 use Bit16\EasyMultitenancy\Inertia\TenantSsrGatewayWithOptions;
 use Bit16\EasyMultitenancy\Managers\TenantManager;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenant;
+use Bit16\EasyMultitenancy\Monitoring\TenantTags;
 use Bit16\EasyMultitenancy\Middleware\IdentifyTenantOfStripeEvent;
 use Bit16\EasyMultitenancy\Middleware\TrackRecentTenant;
 use Bit16\EasyMultitenancy\Queue\QueueTenantInjector;
@@ -231,6 +232,9 @@ class EasyMultitenancyServiceProvider extends PackageServiceProvider
         }
 
         $this->registerWayfinderIntegration();
+
+        // The ids of users and models repeat from one tenant to another.
+        TenantTags::registerForTelescope();
 
         $this->registerTenantSchedule();
 

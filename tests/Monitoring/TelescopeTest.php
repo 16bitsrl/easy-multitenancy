@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
+use Laravel\Telescope\Telescope;
 
 /*
  * An app with the real Laravel Telescope: it records the requests and jobs of
@@ -30,6 +31,20 @@ function addNotes(string $tenant): void
     });
     Note::create(['title' => "first of {$tenant}"]);
     Tenant::forget();
+}
+
+function telescopeTags(string $type): array
+{
+    return DB::connection('testing')->table('telescope_entries')
+        ->where('type', $type)
+        ->orderBy('sequence')
+        ->get()
+        ->map(fn ($entry) => DB::connection('testing')->table('telescope_entries_tags')
+            ->where('entry_uuid', $entry->uuid)
+            ->orderBy('tag')
+            ->pluck('tag')
+            ->all())
+        ->all();
 }
 
 function telescopeEntries(string $type)
@@ -72,6 +87,18 @@ it('leaves the tenant at the end of the request, before the next one', function 
         ->and(config('database.default'))->toBe('testing');
 });
 
+// R12: the ids of users and models repeat from one tenant to another.
+it('tags the entries of a tenant request with the tenant', function () {
+    // What the test recorded while it set up the tenant.
+    Telescope::flushEntries();
+
+    $this->get('/acme/notes')->assertOk();
+    $this->get('/pricing')->assertOk();
+
+    expect(telescopeTags('request'))->toBe([['tenant:acme'], []])
+        ->and(telescopeTags('query'))->toBe([['tenant:acme']]);
+});
+
 describe('in a queue worker', function () {
     beforeEach(function () {
         Schema::connection('testing')->create('jobs', function (Blueprint $table) {
@@ -110,7 +137,12 @@ describe('in a queue worker', function () {
 
         $statuses = telescopeEntries('job')->map(fn ($entry) => json_decode($entry->content, true)['status']);
 
-        expect($statuses->all())->toBe(['processed', 'processed', 'processed']);
+        expect($statuses->all())->toBe(['processed', 'processed', 'processed'])
+            ->and(telescopeTags('job'))->toBe([
+                [Note::class.':1', 'tenant:acme'],
+                [Note::class.':1', 'tenant:globex'],
+                [Note::class.':1', 'tenant:acme'],
+            ]);
 
         Tenant::identify('acme');
         expect(Note::firstOrFail()->title)->toBe('first of acme processed processed');
