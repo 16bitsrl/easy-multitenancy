@@ -80,18 +80,18 @@ it('renames once when the script runs again, for the tenant of the last page', f
 it('adds the script to tenant pages of apps broadcasting with Pusher or Reverb only', function () {
     $this->get('/acme/page')->assertSee('"tenant@",["/broadcasting/auth","/broadcasting/user-auth","/api/broadcasting/auth"]);</script>', false)->assertSee('"pusher-key"', false);
     $this->get('/page')->assertDontSee('<script', false);
-    $this->get('/acme/channel-name')->assertDontSee('<script', false);
+    $this->get('/acme/channel-name')->assertDontSee('data-easy-multitenancy="echo-channels"', false);
 
     config()->set('broadcasting.connections.reverb', ['driver' => 'reverb', 'key' => 'reverb-key']);
     config()->set('broadcasting.default', 'reverb');
     $this->get('/acme/page')->assertSee('"reverb-key"', false);
 
     config()->set('broadcasting.default', 'log');
-    $this->get('/acme/page')->assertDontSee('<script', false);
+    $this->get('/acme/page')->assertDontSee('data-easy-multitenancy="echo-channels"', false);
 
     config()->set('broadcasting.default', 'reverb');
     config()->set('easy-multitenancy.broadcasting.echo_script', false);
-    $this->get('/acme/page')->assertDontSee('<script', false);
+    $this->get('/acme/page')->assertDontSee('data-easy-multitenancy="echo-channels"', false);
 
 });
 
@@ -116,7 +116,7 @@ it('carries the CSP nonce of the app', function () {
 it('adds the script to a page whose layout has the meta tag of the tenant', function () {
     $html = $this->get('/acme/page-with-meta')->assertOk()->getContent();
 
-    expect(BroadcastingTestCase::scriptsOf($html))->toHaveCount(1);
+    expect(substr_count($html, 'data-easy-multitenancy="echo-channels"'))->toBe(1);
 });
 
 it('adds the script once to a page decorated twice', function () {
@@ -126,5 +126,5 @@ it('adds the script once to a page decorated twice', function () {
 
     $html = $page->decorate($request, $page->decorate($request, $response, 'acme'), 'acme')->getContent();
 
-    expect(BroadcastingTestCase::scriptsOf($html))->toHaveCount(1);
+    expect(substr_count($html, 'data-easy-multitenancy="echo-channels"'))->toBe(1);
 });

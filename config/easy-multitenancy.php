@@ -162,6 +162,17 @@ return [
         'echo_script' => env('TENANT_BROADCASTING_ECHO_SCRIPT', true),
     ],
 
+    'frontend' => [
+        // A small script on tenant pages sends the paths the page's scripts
+        // call without the tenant ("/api/users", "/login", with fetch() or
+        // XMLHttpRequest, any method) to the tenant of the page, but for the
+        // files of public/ and the central routes. The routers of single
+        // page apps that read the <base> of the document (vue-router's
+        // createWebHistory(), Angular) get the tenant as the start of the
+        // app, without a <base> element in the page.
+        'tenant_paths' => env('TENANT_FRONTEND_PATHS', true),
+    ],
+
     'seeders' => [
         'on_create' => [
             // eventual Seeder to run after new tenant database creation
