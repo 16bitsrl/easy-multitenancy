@@ -142,8 +142,8 @@ class TenantPage
      * the paths of the site without the tenant starting like a tenant route
      * ("segments": their first segments, null when a route of the tenant
      * starts with a parameter), but the central routes and the files of
-     * public/ ("exact", "prefixes"); and the fixed paths of the passkeys
-     * client ("always"). Null when there is nothing to send.
+     * public/ starting like them ("exact", "prefixes"); and the fixed paths
+     * of the passkeys client ("always"). Null when there is nothing to send.
      *
      * @return array{all: bool, always: array<int, string>, segments: array<int, string>|null, exact: array<int, string>, prefixes: array<int, string>}|null
      */
@@ -192,9 +192,42 @@ class TenantPage
             'all' => $all,
             'always' => $always,
             'segments' => $segments,
-            'exact' => array_values(array_unique($exact)),
-            'prefixes' => array_values(array_unique($prefixes)),
+            'exact' => $this->startingLikeTheTenant(array_unique($exact), $segments),
+            'prefixes' => $this->startingLikeTheTenant(array_unique($prefixes), $segments, prefixes: true),
         ];
+    }
+
+    /**
+     * The paths a path of the tenant may start like: the others stay where
+     * they are anyway, and every visitor of a tenant page would read them
+     * (central paths kept out of sight, stray files of public/).
+     *
+     * @param  array<int, string>  $paths
+     * @param  array<int, string>|null  $segments
+     * @return array<int, string>
+     */
+    protected function startingLikeTheTenant(array $paths, ?array $segments, bool $prefixes = false): array
+    {
+        if ($segments === null) {
+            return array_values($paths);
+        }
+
+        return array_values(array_filter($paths, function (string $path) use ($segments, $prefixes) {
+            $parts = explode('/', ltrim($path, '/'));
+            $first = rawurldecode($parts[0]);
+
+            // A prefix ending inside its first segment ("/files-" for
+            // "files-{id}") is the start of a segment.
+            $partial = $prefixes && count($parts) === 1;
+
+            foreach ($segments as $segment) {
+                if ($segment === $first || ($partial && str_starts_with($segment, $first))) {
+                    return true;
+                }
+            }
+
+            return false;
+        }));
     }
 
     /**

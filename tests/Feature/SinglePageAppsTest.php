@@ -171,6 +171,34 @@ it('keeps the base element of a page that has one', function () {
     ], baseInPage: '/acme/app/'))->toMatchArray(['base' => '/acme/app/']);
 })->skip($node, 'Node 23+ is needed to run the script.');
 
+// Every visitor of a tenant page reads the script: hidden central paths and
+// stray files of public/ stay out of it.
+it('lists on tenant pages only the central paths and the files of public/ a path of the tenant starts like', function () {
+    file_put_contents(public_path('backup.zip'), 'zip');
+    app('router')->middleware('web')->get('api/health', fn () => 'ok');
+    app('router')->middleware('web')->get('internal-admin/{page}', fn () => 'admin');
+    app('router')->getRoutes()->refreshNameLookups();
+
+    $html = $this->get('/acme/admin/dashboard')->getContent();
+
+    expect($html)->not->toContain('"/pricing"')
+        ->not->toContain('internal-admin')
+        ->not->toContain('backup.zip')
+        ->not->toContain('favicon.ico');
+
+    expect(runTenantPaths(inlineScriptsOf($html), 'http://localhost/acme/admin/dashboard', [
+        'central' => ['url' => '/api/health'],
+        'tenant' => ['url' => '/api/items/1'],
+        'hidden' => ['url' => '/internal-admin/x'],
+        'file' => ['url' => '/backup.zip'],
+    ]))->toMatchArray([
+        'central' => '/api/health',
+        'tenant' => 'http://localhost/acme/api/items/1',
+        'hidden' => '/internal-admin/x',
+        'file' => '/backup.zip',
+    ]);
+})->skip($node, 'Node 23+ is needed to run the script.');
+
 it('changes nothing once the page shown is outside the tenant, reached without reloading', function () {
     $scripts = inlineScriptsOf($this->get('/acme/admin/dashboard')->getContent());
 
