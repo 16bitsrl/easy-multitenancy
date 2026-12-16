@@ -29,6 +29,17 @@ const element = (tag, attributes = {}) => ({
     },
 });
 
+// A Request as browsers make it: one given a stream as its body (as
+// new Request(url, request) gives it the body of the request it copies) is a
+// streaming upload, which Chromium refuses over HTTP/1.1 ("Failed to fetch")
+// and Firefox does not support.
+class BrowserRequest extends Request {
+    constructor(input, init = undefined) {
+        super(input, init);
+        this.streamed = init !== null && typeof init === 'object' && init.body instanceof ReadableStream;
+    }
+}
+
 const inPage = { base: baseInPage === null ? null : element('base', { href: baseInPage }), div: element('div') };
 const added = [];
 
@@ -48,15 +59,19 @@ const window = {
     location: new URL(href),
     document,
     XMLHttpRequest,
-    fetch(resource) {
-        reached.push(resource instanceof Request ? resource.method + ' ' + resource.url : String(resource));
+    async fetch(resource) {
+        if (resource instanceof BrowserRequest && resource.streamed) {
+            throw new TypeError('Failed to fetch');
+        }
 
-        return Promise.resolve(new Response('{}'));
+        reached.push(resource instanceof Request ? resource.method + ' ' + resource.url + (resource.body === null ? '' : ' ' + (await resource.text())) : String(resource));
+
+        return new Response('{}');
     },
 };
 window.window = window;
 
-const context = vm.createContext({ window, URL, Request, Response, console });
+const context = vm.createContext({ window, URL, Request: BrowserRequest, Response, console });
 
 for (const script of scripts) {
     vm.runInContext(script, context);
@@ -81,7 +96,14 @@ for (const [key, call] of Object.entries(calls)) {
     if (call.xhr) {
         new context.window.XMLHttpRequest().open(call.method || 'GET', call.xhr, true);
     } else if (call.request) {
-        await context.window.fetch(new Request(new URL(call.request, window.location.href), { method: call.method || 'POST', body: '{}' }), {});
+        const method = call.method || 'POST';
+        const body = method === 'GET' || method === 'HEAD' ? null : (call.body ?? '{}');
+
+        try {
+            await context.window.fetch(new BrowserRequest(new URL(call.request, window.location.href), { method, body, headers: call.headers || {} }), {});
+        } catch (e) {
+            reached.push('failed: ' + e.message);
+        }
     } else {
         await context.window.fetch(call.url instanceof Object ? call.url : call.url, {});
     }

@@ -75,10 +75,25 @@ it('sends the fixed paths the scripts of a tenant page call to its tenant, with 
     ]))->toMatchArray([
         'api' => 'http://localhost/acme/api/v1/customers?page=2',
         'full_url' => 'http://localhost/acme/api/v1/customers',
-        'login_post' => 'POST http://localhost/acme/login',
+        'login_post' => 'POST http://localhost/acme/login {}',
         'xhr_put' => 'http://localhost/acme/api/items/1',
         'xhr_delete' => 'http://localhost/acme/api/items/1',
         'root' => 'http://localhost/acme',
+    ]);
+})->skip($node, 'Node 23+ is needed to run the script.');
+
+// ky, and any code giving fetch() a Request: its body is sent, not streamed.
+it('sends the requests given to fetch() to the tenant with their body', function () {
+    $scripts = inlineScriptsOf($this->get('/acme/admin/dashboard')->getContent());
+
+    expect(runTenantPaths($scripts, 'http://localhost/acme/admin/dashboard', [
+        'post' => ['request' => '/api/items', 'body' => 'hello'],
+        'put' => ['request' => '/api/items/1', 'method' => 'PUT', 'body' => 'a=1&b=2', 'headers' => ['Content-Type' => 'application/x-www-form-urlencoded']],
+        'get' => ['request' => '/api/items?page=2', 'method' => 'GET'],
+    ]))->toMatchArray([
+        'post' => 'POST http://localhost/acme/api/items hello',
+        'put' => 'PUT http://localhost/acme/api/items/1 a=1&b=2',
+        'get' => 'GET http://localhost/acme/api/items?page=2',
     ]);
 })->skip($node, 'Node 23+ is needed to run the script.');
 

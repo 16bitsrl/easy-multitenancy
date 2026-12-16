@@ -105,6 +105,35 @@
         }
     };
 
+    // A Request at another URL. Its body is read first: given as it is, a
+    // stream, browsers would send a streaming upload, which Chromium refuses
+    // over HTTP/1.1 and Firefox does not support.
+    var copyRequest = function (request, url) {
+        var init = {
+            method: request.method,
+            headers: request.headers,
+            mode: request.mode === 'navigate' ? 'same-origin' : request.mode,
+            credentials: request.credentials,
+            cache: request.cache,
+            redirect: request.redirect,
+            referrer: request.referrer,
+            referrerPolicy: request.referrerPolicy,
+            integrity: request.integrity,
+            keepalive: request.keepalive,
+            signal: request.signal
+        };
+
+        if (request.method === 'GET' || request.method === 'HEAD' || request.body === null) {
+            return Promise.resolve(new Request(url, init));
+        }
+
+        return request.clone().blob().then(function (body) {
+            init.body = body;
+
+            return new Request(url, init);
+        });
+    };
+
     var fetch = w.fetch;
 
     if (typeof fetch === 'function') {
@@ -112,15 +141,24 @@
             var isRequest = typeof Request !== 'undefined' && resource instanceof Request;
             var url = tenantUrl(isRequest ? resource.url : resource);
 
-            if (url !== null) {
-                try {
-                    resource = isRequest ? new Request(url, resource) : url;
-                } catch (e) {
-                    // A request that cannot be copied goes as it is.
-                }
+            if (url === null) {
+                return fetch.call(w, resource, options);
             }
 
-            return fetch.call(w, resource, options);
+            if (!isRequest) {
+                return fetch.call(w, url, options);
+            }
+
+            var original = resource;
+
+            return Promise.resolve().then(function () {
+                return copyRequest(original, url);
+            }).then(function (copy) {
+                return fetch.call(w, copy, options);
+            }, function () {
+                // A request that cannot be copied goes as it is.
+                return fetch.call(w, original, options);
+            });
         };
     }
 
